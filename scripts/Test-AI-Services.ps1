@@ -54,7 +54,7 @@ $rows += Invoke-Timed 'speech round trip' {
     $json = & curl.exe -s -F "file=@$wav" "$base/v1/audio/transcriptions"
     $back = $json | ConvertFrom-Json
     Remove-Item $wav -ErrorAction SilentlyContinue
-    "spoke with $($back.model) ($($back.backend)): '$($back.text)'"
+    "spoken with the default voice (F1), transcribed by $($back.model) ($($back.backend)): '$($back.text)'"
 }
-$rows | Format-Table -AutoSize
+$rows | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 Write-Host "All checks answered. Times above include model loading on a cold service; warm calls are faster (see docs\npu.md)."
