@@ -1,0 +1,9 @@
+{
+  "ModelsDir": "%USERPROFILE%\\models\\surface-ultra",
+  "LlamaServer": "bin\\llama.cpp\\llama-server.exe",
+  "RouterPort": 9930,
+  "ListenAddress": "127.0.0.1",
+  "HfCacheDir": "",
+  "ServicesDir": "%USERPROFILE%\\models\\surface-ultra\\services",
+  "ServicesPort": 9940
+}

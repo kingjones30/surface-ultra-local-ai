@@ -1,0 +1,526 @@
+﻿"""Local AI services: embeddings, re-ranking, speech-to-text and text-to-speech.
+
+Embeddings and re-ranking run on the RTX Spark N1X's NPU (an NVIDIA DLA) in FP16 through the npu runtime in this
+repo (cuDLA + precompiled TensorRT DLA loadables; see docs/npu.md). Models (pick with "model"; defaults first):
+  embeddings  nemotron-3-embed-1b (default, 2048-dim, "dimensions" can shorten it; NPU only, inputs cut at 512 tokens)
+              qwen3-embedding-0.6b (1024-dim; NPU, CPU INT8 fallback for long inputs or a missing NPU)
+  re-ranking  bge-reranker-v2-m3 (default; NPU, CPU INT8 fallback) | llama-nemotron-rerank-1b-v2 (NPU only, best quality)
+The default embedder never silently falls back to a different model: without the NPU it returns 503.
+  speech-to-text  granite-speech-5.0-470m-turboctc (default with the NPU: IBM, CTC, whole network on the NPU;
+                  en fr de es pt it ja) | parakeet-tdt-0.6b-v3 (CPU INT8; 25 European languages; default without NPU)
+  text-to-speech  supertonic-3 (default: Supertone, 31 languages, voices M1-M5/F1-F5, 44.1 kHz; flow-matching vector
+                  estimator + vocoder on the NPU) | kokoro-82m (CPU INT8, 24 kHz; also used when a request names a
+                  Kokoro voice such as af_heart without a model)
+Set AI_SERVICES_NPU=0 to use the CPU for everything.
+
+OpenAI-style endpoints (default http://127.0.0.1:9940):
+  GET  /health, /v1/models, /v1/audio/voices[?model=]
+  POST /v1/embeddings            {"input": str | [str], "input_type": "document" | "query", "instruction": str?}
+  POST /v1/rerank                {"query": str, "documents": [str], "top_n": int?, "return_documents": bool?}
+  POST /v1/audio/transcriptions  multipart: file=<audio>, model=?, response_format=json|text
+  POST /v1/audio/speech          {"input": str, "model": ?, "voice": "af_heart", "speed": 1.0, "lang": ?,
+                                  "response_format": "wav"}
+"""
+import io
+import os
+import threading
+import time
+
+import numpy as np
+import onnxruntime as ort
+import soundfile as sf
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import PlainTextResponse, Response
+from pydantic import BaseModel
+from tokenizers import Tokenizer
+
+# Data folder (weights, compiled NPU loadables, CPU ONNX models, logs): SURFACE_ULTRA_SERVICESDIR from
+# config/settings.json via Start-AI-Services.ps1, default %USERPROFILE%\models\surface-ultra\services.
+# AI_SERVICES_ROOT is still honoured as an alias. The npu package lives at the repo root, one level up.
+ROOT = os.path.expandvars(os.environ.get("SURFACE_ULTRA_SERVICESDIR") or os.environ.get("AI_SERVICES_ROOT")
+                          or os.path.join(os.path.expanduser("~"), "models", "surface-ultra", "services"))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+THREADS = int(os.environ.get("AI_SERVICES_THREADS", "8"))
+EMBED_DIR = os.path.join(ROOT, "cpu", "qwen3-embedding-0.6b")
+RERANK_DIR = os.path.join(ROOT, "cpu", "bge-reranker-v2-m3")
+ASR_DIR = os.path.join(ROOT, "cpu", "parakeet-tdt-0.6b-v3")
+TTS_DIR = os.path.join(ROOT, "cpu", "kokoro")
+DEFAULT_QUERY_INSTRUCTION = "Given a web search query, retrieve relevant passages that answer the query"
+NPU_ENABLED = os.environ.get("AI_SERVICES_NPU", "1") == "1"
+NPU_ERROR = None
+
+
+def opt_out_of_power_throttling() -> bool:
+    """Windows throttles background processes without a window (EcoQoS: efficiency cores, low clocks), which made CPU
+    inference here several times slower than in a foreground script. Opt this process out (its own setting only)."""
+    if os.name != "nt":
+        return False
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class PowerThrottling(ctypes.Structure):
+        _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    state = PowerThrottling(1, 0x1, 0)  # PROCESS_POWER_THROTTLING_EXECUTION_SPEED controlled, and off
+    return bool(k.SetProcessInformation(wintypes.HANDLE(k.GetCurrentProcess()), 4, ctypes.byref(state), ctypes.sizeof(state)))
+
+
+def make_session(path: str) -> ort.InferenceSession:
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = THREADS
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
+
+
+class Lazy:
+    """Loads a model on first use (thread-safe) and records how long loading took."""
+
+    def __init__(self, loader):
+        self._loader, self._lock, self._obj, self.load_seconds = loader, threading.Lock(), None, None
+
+    def get(self):
+        if self._obj is None:
+            with self._lock:
+                if self._obj is None:
+                    t = time.perf_counter()
+                    self._obj = self._loader()
+                    self.load_seconds = round(time.perf_counter() - t, 2)
+        return self._obj
+
+    @property
+    def loaded(self):
+        return self._obj is not None
+
+
+# ---------- embeddings: Qwen3-Embedding-0.6B (INT8), last-token pooling ----------
+def _load_embed():
+    sess = make_session(os.path.join(EMBED_DIR, "onnx", "model_int8.onnx"))
+    tok = Tokenizer.from_file(os.path.join(EMBED_DIR, "tokenizer.json"))
+    tok.enable_truncation(max_length=8192)
+    past = [i for i in sess.get_inputs() if i.name.startswith("past_key_values")]
+    return sess, tok, past
+
+
+EMBED = Lazy(_load_embed)
+
+
+# ---------- NPU back ends (this repo's npu package): FP16 embeddings and re-ranking on the DLA ----------
+def _load_npu():
+    global NPU_ERROR
+    if not NPU_ENABLED:
+        return None
+    try:
+        import sys  # noqa: PLC0415
+        if REPO_ROOT not in sys.path:
+            sys.path.insert(0, REPO_ROOT)
+        from npu.services import NpuServices  # noqa: PLC0415
+        return NpuServices()
+    except Exception as e:  # noqa: BLE001
+        NPU_ERROR = f"{type(e).__name__}: {e}"
+        print(f"NPU unavailable, using the CPU: {NPU_ERROR}", flush=True)
+        return None
+
+
+NPU = Lazy(_load_npu)
+
+
+CPU_EMBED_MODEL, CPU_RERANK_MODEL = "qwen3-embedding-0.6b", "bge-reranker-v2-m3"
+DEFAULT_EMBED_MODEL = "nemotron-3-embed-1b"  # what a request without "model" gets (the NPU manifest's default)
+
+
+def _backend(n_cpu: int, n: int) -> str:
+    return "npu" if n_cpu == 0 else ("cpu" if n_cpu == n else "npu+cpu")
+
+
+def embed_texts(texts: list[str], model: str | None = None, input_type: str = "document",
+                instruction: str | None = None) -> tuple[np.ndarray, str, str]:
+    """NPU first (any embedding model in the NPU manifest); texts longer than the model's largest bucket go to the
+    CPU model when one exists (Qwen3). Returns (vectors, backend, model)."""
+    instruction = instruction or DEFAULT_QUERY_INSTRUCTION
+    npu = NPU.get()
+    if npu is not None and npu.embedders:
+        model = model or npu.default_embedder
+        emb = npu.embedders.get(model)
+        if emb is None:
+            raise HTTPException(400, f"unknown embedding model {model!r}; see /v1/models")
+        formatted = emb.format(texts, input_type, instruction)
+        vecs = emb.embed(formatted)
+        todo = [i for i, v in enumerate(vecs) if v is None]
+        if todo:
+            if model != CPU_EMBED_MODEL:
+                raise HTTPException(400, f"input longer than {emb.max_tokens} tokens for {model}")
+            for i, v in zip(todo, embed_texts_cpu([formatted[i] for i in todo])):
+                vecs[i] = v
+        return np.stack(vecs), _backend(len(todo), len(texts)), model
+    if model != CPU_EMBED_MODEL:  # includes the default: never hand back vectors from a different model
+        raise HTTPException(503, f"{model or DEFAULT_EMBED_MODEL} runs only on the NPU, which is unavailable ({NPU_ERROR}); "
+                                 f"send \"model\": \"{CPU_EMBED_MODEL}\" for the CPU model")
+    if input_type == "query":
+        texts = [f"Instruct: {instruction}\nQuery:{t}" for t in texts]
+    return embed_texts_cpu(texts), "cpu", CPU_EMBED_MODEL
+
+
+def embed_texts_cpu(texts: list[str]) -> np.ndarray:
+    sess, tok, past = EMBED.get()
+    out = []
+    for start in range(0, len(texts), 16):
+        encs = tok.encode_batch(texts[start:start + 16])
+        n, width = len(encs), max(len(e.ids) for e in encs)
+        ids = np.zeros((n, width), dtype=np.int64)  # right padding; causal attention keeps real tokens unaffected
+        mask = np.zeros((n, width), dtype=np.int64)
+        for i, e in enumerate(encs):
+            ids[i, :len(e.ids)] = e.ids
+            mask[i, :len(e.ids)] = 1
+        pos = np.clip(np.cumsum(mask, axis=1) - 1, 0, None)
+        feed = {"input_ids": ids, "attention_mask": mask, "position_ids": pos}
+        for p in past:  # empty KV cache: [batch, kv_heads, 0, head_dim]
+            feed[p.name] = np.zeros((n, p.shape[1], 0, p.shape[3]), dtype=np.float32)
+        hidden = sess.run(["last_hidden_state"], feed)[0]
+        last = mask.sum(axis=1) - 1
+        vec = hidden[np.arange(n), last]
+        out.append(vec / np.linalg.norm(vec, axis=1, keepdims=True))
+    return np.concatenate(out)
+
+
+# ---------- re-ranking: bge-reranker-v2-m3 (INT8) cross-encoder ----------
+def _load_rerank():
+    sess = make_session(os.path.join(RERANK_DIR, "onnx", "model_int8.onnx"))
+    tok = Tokenizer.from_file(os.path.join(RERANK_DIR, "tokenizer.json"))
+    tok.enable_truncation(max_length=1024)
+    tok.enable_padding(pad_id=1, pad_token="<pad>")
+    return sess, tok
+
+
+RERANK = Lazy(_load_rerank)
+
+
+def rerank_scores(query: str, docs: list[str], model: str | None = None) -> tuple[list[float], str, str]:
+    """NPU first (any re-ranker in the NPU manifest); pairs longer than the model's largest bucket go to the CPU
+    model when one exists (bge-reranker-v2-m3). Returns (scores, backend, model)."""
+    npu = NPU.get()
+    if npu is not None and npu.rerankers:
+        model = model or npu.default_reranker
+        rr = npu.rerankers.get(model)
+        if rr is None:
+            raise HTTPException(400, f"unknown re-ranking model {model!r}; see /v1/models")
+        scores = rr.scores(query, docs)
+        todo = [i for i, s in enumerate(scores) if s is None]
+        if todo:
+            if model != CPU_RERANK_MODEL:
+                raise HTTPException(400, f"pair longer than {rr.max_tokens} tokens for {model}")
+            for i, s in zip(todo, rerank_scores_cpu(query, [docs[i] for i in todo])):
+                scores[i] = s
+        return scores, _backend(len(todo), len(docs)), model
+    if model not in (None, CPU_RERANK_MODEL):
+        raise HTTPException(503, f"{model} runs only on the NPU, which is unavailable ({NPU_ERROR})")
+    return rerank_scores_cpu(query, docs), "cpu", CPU_RERANK_MODEL
+
+
+def rerank_scores_cpu(query: str, docs: list[str]) -> list[float]:
+    sess, tok = RERANK.get()
+    scores = []
+    for start in range(0, len(docs), 16):
+        encs = tok.encode_batch([(query, d) for d in docs[start:start + 16]])
+        ids = np.array([e.ids for e in encs], dtype=np.int64)
+        mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
+        logits = sess.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0][:, 0]
+        scores.extend((1 / (1 + np.exp(-logits))).tolist())
+    return scores
+
+
+# ---------- speech-to-text: NVIDIA Parakeet TDT 0.6B v3 (INT8) via onnx-asr ----------
+def _load_asr():
+    import onnx_asr
+    return onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", ASR_DIR, quantization="int8",
+                               providers=["CPUExecutionProvider"])
+
+
+ASR = Lazy(_load_asr)
+
+
+def to_16k_mono(data: np.ndarray, sr: int) -> np.ndarray:
+    if data.ndim > 1:
+        data = data.mean(axis=1)
+    data = data.astype(np.float32)
+    if sr != 16000:
+        n = int(round(len(data) * 16000 / sr))
+        data = np.interp(np.linspace(0, len(data) - 1, n), np.arange(len(data)), data).astype(np.float32)
+    return data
+
+
+# ---------- text-to-speech: Kokoro-82M v1.0 (INT8) via kokoro-onnx ----------
+def _load_tts():
+    from kokoro_onnx import Kokoro
+    sess = make_session(os.path.join(TTS_DIR, "kokoro-v1.0.int8.onnx"))
+    return Kokoro.from_session(sess, os.path.join(TTS_DIR, "voices-v1.0.bin"))
+
+
+TTS = Lazy(_load_tts)
+
+
+# ---------- NPU speech (this repo's npu package): Granite Speech 5.0 470M TurboCTC and Supertonic-3 ----------
+GRANITE_MODEL, SUPERTONIC_MODEL = "granite-speech-5.0-470m-turboctc", "supertonic-3"
+CPU_ASR_MODEL, CPU_TTS_MODEL = "parakeet-tdt-0.6b-v3", "kokoro-82m"
+GRANITE_DIR = os.path.join(ROOT, "weights", "ibm-granite--granite-speech-5.0-470m-turboctc")
+SUPERTONIC_DIR = os.path.join(ROOT, "weights", "Supertone--supertonic-3")
+TTS_DEFAULT = os.environ.get("AI_SERVICES_TTS_DEFAULT", SUPERTONIC_MODEL)
+SUPERTONIC_VOICES = {f"{g}{i}" for g in "MF" for i in range(1, 6)}
+SUPERTONIC_LANGS = {"en-us": "en", "en-gb": "en", "pt-br": "pt", "es-419": "es"}
+
+
+def _load_asr_npu():
+    npu = NPU.get()
+    if npu is None or not os.path.isdir(GRANITE_DIR):
+        return None
+    from npu.granite_speech import GraniteSpeechNPU  # noqa: PLC0415
+    asr = GraniteSpeechNPU(GRANITE_DIR, npu.dev, log=lambda m: print(m, flush=True))
+    idle = float(os.environ.get("NPU_IDLE_UNLOAD_SECONDS", "600"))
+    if idle > 0:  # its length buckets are ~1 GB each: keep the 10 s one, free the others when idle
+        def unloader():
+            while True:
+                time.sleep(60)
+                with npu.lock:
+                    freed = asr.unload_idle(idle)
+                if freed:
+                    print(f"NPU: unloaded idle {GRANITE_MODEL} buckets {freed}", flush=True)
+        threading.Thread(target=unloader, daemon=True, name="granite-idle-unload").start()
+    return asr
+
+
+ASR_NPU = Lazy(_load_asr_npu)
+
+
+def _load_supertonic():
+    npu = NPU.get()
+    from npu.supertonic_tts import SupertonicTTS  # noqa: PLC0415
+    tts = SupertonicTTS(SUPERTONIC_DIR, dev=npu.dev if npu else None, vocoder="npu" if npu else "cpu",
+                        threads=THREADS, log=lambda m: print(m, flush=True), lock=npu.lock if npu else None)
+    idle = float(os.environ.get("NPU_IDLE_UNLOAD_SECONDS", "600"))
+    if npu is not None and tts.ve_npu is not None and idle > 0:  # ~300 MB per length bucket: free unused ones
+        def unloader():
+            while True:
+                time.sleep(60)
+                with npu.lock:
+                    freed = tts.ve_npu.unload_idle(idle)
+                if freed:
+                    print(f"NPU: unloaded idle {SUPERTONIC_MODEL} buckets {freed}", flush=True)
+        threading.Thread(target=unloader, daemon=True, name="supertonic-idle-unload").start()
+    return tts
+
+
+TTS_ST = Lazy(_load_supertonic)
+
+# ---------- HTTP API ----------
+app = FastAPI(title="Local AI services (NPU + CPU)")
+MODELS = {"qwen3-embedding-0.6b": EMBED, "bge-reranker-v2-m3": RERANK,
+          "parakeet-tdt-0.6b-v3": ASR, "kokoro-82m": TTS}
+SPEECH_MODELS = {GRANITE_MODEL: ("speech-to-text", "npu", ASR_NPU), SUPERTONIC_MODEL: ("text-to-speech", "npu+cpu", TTS_ST)}
+
+
+@app.get("/health")
+def health():
+    npu = NPU._obj
+    asr = ASR_NPU._obj
+    return {"status": "ok", "threads": THREADS,
+            "npu": {"enabled": NPU_ENABLED, "ready": npu is not None, "error": NPU_ERROR,
+                    "models": npu.status() if npu is not None else None,
+                    "speech": {GRANITE_MODEL: {"loaded": ASR_NPU.loaded, "buckets_s": [round(b * 0.02, 2) for b in asr.buckets] if asr else None,
+                                               "loaded_buckets_s": [round(b * 0.02, 2) for b in sorted(asr.loaded)] if asr else None},
+                               SUPERTONIC_MODEL: {"loaded": TTS_ST.loaded}}},
+            "cpu_models_loaded": {k: v.loaded for k, v in MODELS.items()}}
+
+
+@app.get("/v1/models")
+def models():
+    data = [{"id": k, "object": "model", "owned_by": "local", "device": "cpu",
+             "loaded": v.loaded, "load_seconds": v.load_seconds} for k, v in MODELS.items()]
+    data += [{"id": k, "object": "model", "owned_by": "local", "device": dev if NPU._obj is not None else "cpu", "type": kind,
+              "loaded": lz.loaded, "load_seconds": lz.load_seconds} for k, (kind, dev, lz) in SPEECH_MODELS.items()
+             if NPU._obj is not None or k == SUPERTONIC_MODEL]
+    npu = NPU._obj
+    if npu is not None:
+        for kind, info in npu.status().items():
+            for name, m in info.items():
+                data.append({"id": name, "object": "model", "owned_by": "local", "device": "npu", "type": kind[:-1],
+                             "default": m["default"], "buckets": m["buckets"], "loaded_buckets": m["loaded_buckets"]})
+    return {"object": "list", "data": data}
+
+
+class EmbeddingRequest(BaseModel):
+    input: str | list[str]
+    model: str | None = None  # default: nemotron-3-embed-1b; also qwen3-embedding-0.6b
+    input_type: str | None = "document"
+    instruction: str | None = None  # Qwen3 query instruction (Nemotron uses its fixed "query: " prompt)
+    dimensions: int | None = None   # Nemotron only (Matryoshka): keep the first N dimensions, re-normalised
+
+
+@app.post("/v1/embeddings")
+def embeddings(req: EmbeddingRequest):
+    texts = [req.input] if isinstance(req.input, str) else list(req.input)
+    if not texts:
+        raise HTTPException(400, "input is empty")
+    vecs, backend, model = embed_texts(texts, req.model, req.input_type or "document", req.instruction)
+    if req.dimensions:
+        npu = NPU._obj
+        info = npu.status()["embedders"].get(model, {}) if npu is not None else {}
+        if not info.get("matryoshka"):
+            raise HTTPException(400, f"{model} doesn't support 'dimensions'")
+        if not 32 <= req.dimensions <= vecs.shape[1]:
+            raise HTTPException(400, f"dimensions must be between 32 and {vecs.shape[1]}")
+        vecs = vecs[:, : req.dimensions]
+        vecs = vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
+    return {"object": "list", "model": model, "backend": backend,
+            "data": [{"object": "embedding", "index": i, "embedding": v.tolist()} for i, v in enumerate(vecs)],
+            "usage": {"prompt_tokens": 0, "total_tokens": 0}}
+
+
+class RerankRequest(BaseModel):
+    query: str
+    documents: list[str]
+    model: str | None = None  # default: bge-reranker-v2-m3; also llama-nemotron-rerank-1b-v2 (NPU only)
+    top_n: int | None = None
+    return_documents: bool | None = False
+
+
+@app.post("/v1/rerank")
+def rerank(req: RerankRequest):
+    if not req.documents:
+        raise HTTPException(400, "documents is empty")
+    scores, backend, model = rerank_scores(req.query, req.documents, req.model)
+    order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[: req.top_n or len(scores)]
+    results = []
+    for i in order:
+        item = {"index": i, "relevance_score": scores[i]}
+        if req.return_documents:
+            item["document"] = {"text": req.documents[i]}
+        results.append(item)
+    return {"model": model, "backend": backend, "results": results}
+
+
+def transcribe(audio: np.ndarray, model: str | None) -> tuple[str, str, str]:
+    """Granite on the NPU by default (Parakeet on the CPU without the NPU, or when asked for). -> (text, model, backend)"""
+    if model in (None, "", "whisper-1", GRANITE_MODEL):
+        asr = ASR_NPU.get()
+        if asr is not None:
+            from npu.dla import keep_awake  # noqa: PLC0415
+            with NPU.get().lock, keep_awake():
+                return asr.transcribe(audio), GRANITE_MODEL, "npu"
+        if model == GRANITE_MODEL:
+            raise HTTPException(503, f"{GRANITE_MODEL} runs only on the NPU, which is unavailable ({NPU_ERROR})")
+        model = CPU_ASR_MODEL
+    if model != CPU_ASR_MODEL:
+        raise HTTPException(400, f"unknown speech-to-text model {model!r}; use {GRANITE_MODEL} or {CPU_ASR_MODEL}")
+    return ASR.get().recognize(audio, sample_rate=16000), CPU_ASR_MODEL, "cpu"
+
+
+@app.post("/v1/audio/transcriptions")
+async def transcriptions(file: UploadFile = File(...), model: str | None = Form(None),
+                         response_format: str = Form("json")):
+    raw = await file.read()
+    try:
+        data, sr = sf.read(io.BytesIO(raw), always_2d=False)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"could not read audio ({e}); send wav, flac, ogg or mp3")
+    audio = to_16k_mono(np.asarray(data), sr)
+    t = time.perf_counter()
+    text, used, backend = transcribe(audio, model)
+    elapsed = time.perf_counter() - t
+    if response_format == "text":
+        return PlainTextResponse(text)
+    return {"text": text, "model": used, "backend": backend, "duration_seconds": round(len(audio) / 16000, 2),
+            "processing_seconds": round(elapsed, 2)}
+
+
+class SpeechRequest(BaseModel):
+    input: str
+    model: str | None = None     # default: AI_SERVICES_TTS_DEFAULT (kokoro-82m); also supertonic-3
+    voice: str | None = None     # kokoro: af_heart ...; supertonic-3: M1-M5, F1-F5
+    speed: float | None = None   # kokoro default 1.0; supertonic default 1.05 (0.7-2.0)
+    lang: str | None = None      # kokoro: en-us ...; supertonic-3: en, ko, ja, de, fr, es, ... (31 languages)
+    steps: int | None = None     # supertonic-3 flow-matching steps (default 8; fewer is faster)
+    response_format: str | None = "wav"
+
+
+@app.post("/v1/audio/speech")
+def speech(req: SpeechRequest):
+    if not req.input.strip():
+        raise HTTPException(400, "input is empty")
+    model = req.model
+    if model in (None, "", "tts-1", "tts-1-hd"):
+        # no model named: a Kokoro voice name (af_heart, bm_george, ...) keeps working as before
+        model = CPU_TTS_MODEL if (req.voice and req.voice not in SUPERTONIC_VOICES) else TTS_DEFAULT
+    t = time.perf_counter()
+    if model == SUPERTONIC_MODEL:
+        tts = TTS_ST.get()
+        voice = req.voice or "M1"
+        if voice not in tts.a.voices():
+            raise HTTPException(400, f"unknown voice {voice!r} for {model}; see /v1/audio/voices?model={model}")
+        lang = (req.lang or "en").lower()
+        lang = SUPERTONIC_LANGS.get(lang, lang.split("-")[0])
+        from supertonic.config import AVAILABLE_LANGUAGES  # noqa: PLC0415
+        if lang not in AVAILABLE_LANGUAGES:
+            raise HTTPException(400, f"unsupported language {lang!r} for {model}: {', '.join(AVAILABLE_LANGUAGES)}")
+        speed = req.speed or 1.05
+        if not 0.7 <= speed <= 2.0:
+            raise HTTPException(400, "speed must be between 0.7 and 2.0 for supertonic-3")
+        samples, sr = tts.synthesize(req.input, voice=voice, lang=lang, steps=req.steps or 8, speed=speed), tts.a.sr
+        backend = "npu+cpu" if tts.voc_npu is not None else "cpu"
+    elif model == CPU_TTS_MODEL:
+        tts = TTS.get()
+        voice = req.voice or "af_heart"
+        if voice not in tts.get_voices():
+            raise HTTPException(400, f"unknown voice {voice!r}; see /v1/audio/voices")
+        samples, sr = tts.create(req.input, voice=voice, speed=req.speed or 1.0, lang=req.lang or "en-us")
+        backend = "cpu"
+    else:
+        raise HTTPException(400, f"unknown text-to-speech model {model!r}; use {CPU_TTS_MODEL} or {SUPERTONIC_MODEL}")
+    fmt = (req.response_format or "wav").lower()
+    if fmt not in ("wav", "flac"):
+        raise HTTPException(400, "response_format must be wav or flac")
+    buf = io.BytesIO()
+    sf.write(buf, samples, sr, format=fmt.upper())
+    return Response(buf.getvalue(), media_type=f"audio/{fmt}",
+                    headers={"X-Model": model, "X-Backend": backend, "X-Processing-Seconds": f"{time.perf_counter() - t:.2f}",
+                             "X-Audio-Seconds": f"{len(samples) / sr:.2f}"})
+
+
+@app.get("/v1/audio/voices")
+def voices(model: str | None = None):
+    if (model or TTS_DEFAULT) == SUPERTONIC_MODEL:
+        return {"model": SUPERTONIC_MODEL, "voices": TTS_ST.get().a.voices()}
+    return {"model": CPU_TTS_MODEL, "voices": sorted(TTS.get().get_voices())}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    print(f"power throttling opt-out: {opt_out_of_power_throttling()}", flush=True)
+    if os.environ.get("AI_SERVICES_PRELOAD", "1") == "1":
+        npu = NPU.get()
+        if npu is not None:
+            print(f"NPU ready in {NPU.load_seconds}s: embedders {list(npu.embedders)}, rerankers {list(npu.rerankers)}", flush=True)
+            t = time.perf_counter()  # warm the default models' buckets that short queries and typical pairs use
+            embed_texts(["warm-up"])
+            rerank_scores("warm-up", ["warm-up " * 40])
+            print(f"NPU warm-up {time.perf_counter() - t:.1f}s", flush=True)
+            if ASR_NPU.get() is not None:
+                t = time.perf_counter()
+                transcribe(np.zeros(16000, np.float32), None)  # loads the 10 s bucket
+                print(f"loaded {GRANITE_MODEL} (NPU) in {time.perf_counter() - t:.1f}s", flush=True)
+        if TTS_DEFAULT == SUPERTONIC_MODEL:
+            TTS_ST.get()
+            print(f"loaded {SUPERTONIC_MODEL} in {TTS_ST.load_seconds}s", flush=True)
+        for name, lazy in MODELS.items():
+            if npu is not None and ((lazy is EMBED and CPU_EMBED_MODEL in npu.embedders)
+                                    or (lazy is RERANK and CPU_RERANK_MODEL in npu.rerankers)
+                                    or (lazy is ASR and ASR_NPU._obj is not None)):
+                continue  # CPU fallback models load on first use
+            if lazy is TTS and TTS_DEFAULT != CPU_TTS_MODEL:
+                continue
+            lazy.get()
+            print(f"loaded {name} in {lazy.load_seconds}s", flush=True)
+    _port = os.environ.get("SURFACE_ULTRA_SERVICESPORT") or os.environ.get("AI_SERVICES_PORT", "9940")
+    uvicorn.run(app, host=os.environ.get("AI_SERVICES_HOST", "127.0.0.1"), port=int(_port))
+
+

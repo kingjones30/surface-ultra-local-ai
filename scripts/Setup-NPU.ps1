@@ -1,0 +1,242 @@
+# Sets up the NPU speech + search services: checks this PC, unpacks the NPU compiler from the TensorRT zip
+# you downloaded, fetches cuDLA, creates the Python environment, downloads the model weights and compiles
+# the NPU files. Every step skips work that is already done; -WhatIf prints the plan and changes nothing.
+# NVIDIA's TensorRT for Windows on Arm64 (which contains the NPU compiler) is licence-gated: download it
+# yourself from developer.nvidia.com (step 2 below) - it is never redistributed by this repo.
+#   .\scripts\Setup-NPU.ps1 -TensorRtZip C:\Downloads\TensorRT-11.5-Windows-ARM64.zip
+#   .\scripts\Setup-NPU.ps1 -TensorRtZip <path> -AllModels   (also Qwen3 embedder + Llama-Nemotron re-ranker)
+#   .\scripts\Setup-NPU.ps1 -WhatIf                          (print the plan only)
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [string]$TensorRtZip,
+    [switch]$AllModels,
+    [string]$CudaVersion = '13.5.25'
+)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\common.ps1"
+$settings = Get-SurfaceUltraSettings
+$root = $settings.RepoRoot
+$servicesDir = $settings.ServicesDir
+$venvPython = $settings.ServicesPython
+$tensorRtDir = $settings.TensorRtDir
+$cudlaDll = $settings.CudlaDll
+$redistBase = 'https://developer.download.nvidia.com/compute/cuda/redist'
+
+Write-Host "Surface Ultra NPU services - setup"
+Write-Host "Services folder : $servicesDir (weights, compiled NPU files and logs live here)"
+Write-Host "Services port   : $($settings.ServicesPort)"
+Write-Host ""
+
+# --- 1. Checks: Windows on Arm64, the NVIDIA NPU, Python 3.13, uv or venv ---
+Write-Host "1. Checking this PC ..."
+$arch = $env:PROCESSOR_ARCHITECTURE
+if ($arch -ne 'ARM64') {
+    Write-Host "  Windows on Arm64: not detected (PROCESSOR_ARCHITECTURE=$arch). These services target Windows on Arm64." -ForegroundColor Red
+    exit 1
+}
+Write-Host "  Windows on Arm64: ok"
+$driveRoot = [IO.Path]::GetPathRoot($servicesDir)
+$drive = Get-PSDrive -Name $driveRoot.Substring(0, 1) -ErrorAction SilentlyContinue
+if ($drive) { Write-Host ("  Free disk on {0} {1:N1} GB (weights plus compiled NPU files need several GB)" -f $driveRoot, ($drive.Free / 1GB)) }
+
+$pythonCmd = $null
+$pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+if ($pyLauncher) {
+    try { & py -3.13 --version > $null 2>&1; if ($LASTEXITCODE -eq 0) { $pythonCmd = 'py -3.13' } } catch {}
+}
+if (-not $pythonCmd) {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) {
+        try { if ((& python --version 2>&1 | Out-String) -match '3\.13') { $pythonCmd = 'python' } } catch {}
+    }
+}
+if ($pythonCmd) {
+    Write-Host "  Python 3.13: ok ($pythonCmd)"
+} else {
+    Write-Host "  Python 3.13 (Arm64) not found. Install Python 3.13 for Windows on Arm64, then run this again." -ForegroundColor Red
+    exit 1
+}
+$uv = Get-Command uv -ErrorAction SilentlyContinue
+if ($uv) { Write-Host "  Environment tool: uv ($($uv.Source))" }
+else { Write-Host "  Environment tool: venv (uv not found; using python -m venv + pip)" }
+
+$probe = Join-Path $root 'npu\cudla_probe.py'
+if ($PSCmdlet.ShouldProcess('NVIDIA NPU', 'probe with npu\cudla_probe.py')) {
+    Write-Host "  Probing the NVIDIA NPU (npu\cudla_probe.py) ..."
+    if ($pythonCmd -eq 'py -3.13') { $probeOut = & py -3.13 $probe 2>&1 | Out-String }
+    else { $probeOut = & python $probe 2>&1 | Out-String }
+    if ($probeOut -match 'DLA devices:\s*([1-9])') {
+        Write-Host "  NVIDIA NPU: ok ($($Matches[0].Trim()))"
+    } else {
+        Write-Host "  NVIDIA NPU: the probe did not report a DLA device. Check the NVIDIA driver and that a CUDA runtime (cudart64_*.dll) is on PATH, then run this again. Probe said:" -ForegroundColor Yellow
+        Write-Host ($probeOut -split "`n" | Select-Object -Last 6 | Out-String)
+    }
+}
+
+# --- 2. TensorRT: the user downloads it from NVIDIA under NVIDIA's licence ---
+Write-Host ""
+Write-Host "2. NVIDIA TensorRT for Windows on Arm64 (contains the NPU compiler, nvdla_compiler.dll)"
+Write-Host "   TensorRT is licence-gated by NVIDIA and is not redistributed here. Download 'TensorRT 11.5 for"
+Write-Host "   Windows 11 on Arm64 (CUDA 13.5)' from https://developer.nvidia.com/tensorrt/download - you will"
+Write-Host "   sign in with an NVIDIA developer account and accept NVIDIA's licence there. Then re-run:"
+Write-Host "     .\scripts\Setup-NPU.ps1 -TensorRtZip <path to the downloaded zip>"
+$compilerDll = Join-Path $tensorRtDir 'nvdla_compiler.dll'
+$wheel = Get-ChildItem $tensorRtDir -Filter '*.whl' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ((Test-Path $compilerDll) -and $wheel) {
+    Write-Host "  Already unpacked in bin\tensorrt\ ($($wheel.Name)); skipping."
+} elseif (-not $TensorRtZip) {
+    if ($PSCmdlet.ShouldProcess('https://developer.nvidia.com/tensorrt/download', 'open in the browser')) {
+        Start-Process 'https://developer.nvidia.com/tensorrt/download'
+        Write-Host "  Opened the TensorRT download page. Download the zip, then re-run with -TensorRtZip." -ForegroundColor Yellow
+    } else {
+        Write-Host "  (would open the TensorRT download page; download the zip, then re-run with -TensorRtZip)"
+    }
+    exit 0
+} elseif (-not (Test-Path $TensorRtZip)) {
+    Write-Host "  TensorRT zip not found: $TensorRtZip" -ForegroundColor Red
+    exit 1
+} else {
+    # --- 3. Unpack only what is needed: the compiler DLLs and the matching Python wheel ---
+    Write-Host ""
+    Write-Host "3. Unpacking the NPU compiler from the TensorRT zip (only the compiler DLLs + Python wheel) ..."
+    if ($PSCmdlet.ShouldProcess($TensorRtZip, "unpack compiler + wheel into bin\tensorrt\")) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $TensorRtZip).Path)
+        try {
+            $wantDll = @('nvdla_compiler.dll', 'nvinfer_11.dll', 'nvonnxparser_11.dll')
+            $dllEntries = $zip.Entries | Where-Object { $wantDll -contains $_.Name }
+            $wheelEntry = $zip.Entries | Where-Object { $_.Name -like '*bindings*.whl' -and $_.Name -match 'cp313' } | Select-Object -First 1
+            if (-not $wheelEntry) { $wheelEntry = $zip.Entries | Where-Object { $_.Name -like '*.whl' } | Select-Object -First 1 }
+            if ($dllEntries.Count -eq 0 -or -not $wheelEntry) {
+                Write-Host "  This zip does not look like TensorRT for Windows on Arm64 (compiler DLLs or Python wheel not found inside)." -ForegroundColor Red
+                exit 1
+            }
+            New-Item -ItemType Directory -Force $tensorRtDir | Out-Null
+            foreach ($e in @($dllEntries) + @($wheelEntry)) {
+                $dest = Join-Path $tensorRtDir $e.Name
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)
+                Write-Host "  bin\tensorrt\$($e.Name)"
+            }
+            $wheel = Get-Item (Join-Path $tensorRtDir $wheelEntry.Name)
+        } finally { $zip.Dispose() }
+    }
+}
+
+# --- 4. cuDLA: URL + SHA-256 read from NVIDIA's redist manifest at run time ---
+Write-Host ""
+Write-Host "4. cuDLA runtime (from NVIDIA's public CUDA redistributables) ..."
+if (Test-Path $cudlaDll) {
+    Write-Host "  bin\cudla\bin\arm64\cudla.dll already present; skipping."
+} elseif ($PSCmdlet.ShouldProcess("cuDLA $CudaVersion", 'download, SHA-256 check and unpack into bin\cudla\')) {
+    $manifestUrl = "$redistBase/redistrib_$CudaVersion.json"
+    Write-Host "  Reading $manifestUrl ..."
+    $manifest = Invoke-RestMethod $manifestUrl -TimeoutSec 120
+    $entry = $manifest.libcudla.'windows-arm64'
+    if (-not $entry) { Write-Host "  libcudla for windows-arm64 not found in NVIDIA's manifest for CUDA $CudaVersion." -ForegroundColor Red; exit 1 }
+    $zipUrl = "$redistBase/$($entry.relative_path)"
+    $tmpZip = Join-Path $env:TEMP "libcudla-$CudaVersion.zip"
+    Write-Host "  Downloading $zipUrl (SHA-256 from the manifest: $($entry.sha256)) ..."
+    & curl.exe -L --fail -s -S -C - -o $tmpZip $zipUrl
+    $got = (Get-FileHash $tmpZip -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne ([string]$entry.sha256).ToLower()) {
+        Write-Host "  SHA-256 mismatch for cuDLA (got $got). Nothing was unpacked; re-run to resume the download." -ForegroundColor Red
+        exit 1
+    }
+    $tmpDir = Join-Path $env:TEMP "libcudla-$CudaVersion"
+    Expand-Archive -Force $tmpZip $tmpDir
+    $found = Get-ChildItem $tmpDir -Recurse -Filter 'cudla.dll' | Select-Object -First 1
+    if (-not $found) { Write-Host "  cudla.dll not found inside the downloaded archive." -ForegroundColor Red; exit 1 }
+    $binDir = Split-Path (Split-Path $found.FullName -Parent) -Parent
+    $destBin = Join-Path $root 'bin\cudla\bin'
+    New-Item -ItemType Directory -Force (Split-Path $destBin -Parent) | Out-Null
+    Copy-Item -Recurse -Force $binDir $destBin
+    Write-Host "  cuDLA unpacked to bin\cudla\ (SHA-256 verified)."
+}
+
+# --- 5. Python environment + requirements (TensorRT wheel from the zip, not PyPI) ---
+Write-Host ""
+Write-Host "5. Python environment (services\.venv) and packages ..."
+$wheelNow = Get-ChildItem $tensorRtDir -Filter '*.whl' -ErrorAction SilentlyContinue | Select-Object -First 1
+$envReady = $false
+if (Test-Path $venvPython) {
+    try { & $venvPython -c "import tensorrt_bindings" > $null 2>&1; if ($LASTEXITCODE -eq 0) { $envReady = $true } } catch {}
+}
+if ($envReady) {
+    Write-Host "  services\.venv already has the TensorRT bindings; skipping."
+} elseif ($PSCmdlet.ShouldProcess('services\.venv', 'create environment and install services\requirements.txt + the TensorRT wheel')) {
+    $venvDir = Split-Path $venvPython -Parent | Split-Path -Parent
+    if (-not (Test-Path $venvPython)) {
+        if ($uv) { & uv venv --python 3.13 $venvDir }
+        elseif ($pythonCmd -eq 'py -3.13') { & py -3.13 -m venv $venvDir }
+        else { & python -m venv $venvDir }
+        if (-not (Test-Path $venvPython)) { Write-Host "  Could not create services\.venv." -ForegroundColor Red; exit 1 }
+    }
+    $req = Join-Path $root 'services\requirements.txt'
+    if ($uv) {
+        & uv pip install --python $venvPython -r $req
+        if ($wheelNow) { & uv pip install --python $venvPython $wheelNow.FullName }
+    } else {
+        & $venvPython -m pip install -r $req
+        if ($wheelNow) { & $venvPython -m pip install $wheelNow.FullName }
+    }
+    Write-Host "  Installed services\requirements.txt plus the TensorRT wheel from bin\tensorrt\."
+}
+
+# --- 6. Model weights from Hugging Face (resumed by huggingface-hub) ---
+Write-Host ""
+Write-Host "6. Model weights from Hugging Face (into the services folder; interrupted downloads resume) ..."
+Write-Host "   This can take a while. Default set: Granite Speech, Supertonic-3, Nemotron-3-Embed-1B, bge-reranker-v2-m3."
+$weightRepos = @(
+    @{ Repo = 'ibm-granite/granite-speech-5.0-470m-turboctc'; Slug = 'ibm-granite--granite-speech-5.0-470m-turboctc'; Marker = 'model.safetensors' },
+    @{ Repo = 'Supertone/supertonic-3'; Slug = 'Supertone--supertonic-3'; Marker = 'onnx\tts.json' },
+    @{ Repo = 'nvidia/Nemotron-3-Embed-1B-BF16'; Slug = 'nvidia--Nemotron-3-Embed-1B-BF16'; Marker = 'model.safetensors' },
+    @{ Repo = 'BAAI/bge-reranker-v2-m3'; Slug = 'BAAI--bge-reranker-v2-m3'; Marker = 'model.safetensors' }
+)
+if ($AllModels) {
+    Write-Host "   -AllModels adds: Qwen3-Embedding-0.6B and Llama-Nemotron-Rerank-1B-v2."
+    $weightRepos += @(
+        @{ Repo = 'Qwen/Qwen3-Embedding-0.6B'; Slug = 'Qwen--Qwen3-Embedding-0.6B'; Marker = 'model.safetensors' },
+        @{ Repo = 'nvidia/llama-nemotron-rerank-1b-v2'; Slug = 'nvidia--llama-nemotron-rerank-1b-v2'; Marker = 'model.safetensors' }
+    )
+}
+$weightsDir = Join-Path $servicesDir 'weights'
+foreach ($w in $weightRepos) {
+    $dest = Join-Path $weightsDir $w.Slug
+    if (Test-Path (Join-Path $dest $w.Marker)) {
+        Write-Host "  $($w.Repo): already downloaded; skipping."
+        continue
+    }
+    if ($PSCmdlet.ShouldProcess($w.Repo, "download weights into $dest")) {
+        if (-not (Test-Path $venvPython)) { Write-Host "  services\.venv is missing, so weights cannot be downloaded yet (see step 5)." -ForegroundColor Red; exit 1 }
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        $env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
+        & $venvPython -c "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1], local_dir=sys.argv[2])" $w.Repo $dest
+        if (-not $?) { Write-Host "  Download of $($w.Repo) did not finish. Run this command again to resume it." -ForegroundColor Red; exit 1 }
+        Write-Host "  $($w.Repo): ok"
+    }
+}
+
+# --- 7. Compile the NPU files (embeddings + re-ranking; speech compiles on first use) ---
+Write-Host ""
+Write-Host "7. Compiling the NPU files (npu\build_service_models.py) ..."
+Write-Host "   This can take a while (each length bucket is compiled separately). Speech loadables compile on first use."
+$manifestFile = Join-Path $servicesDir 'cache\services.json'
+if (Test-Path $manifestFile) {
+    Write-Host "  cache\services.json already exists; skipping (delete the cache folder to force a rebuild)."
+} elseif ($PSCmdlet.ShouldProcess('NPU loadables', "compile into $servicesDir\cache")) {
+    if (-not (Test-Path $venvPython)) { Write-Host "  services\.venv is missing, so the NPU files cannot be compiled yet (see step 5)." -ForegroundColor Red; exit 1 }
+    $env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
+    $env:NPU_TRT_BIN = $tensorRtDir
+    $env:NPU_CUDLA_BIN = Join-Path $root 'bin\cudla\bin\arm64'
+    Push-Location $root
+    try {
+        & $venvPython 'npu\build_service_models.py'
+        if (-not $?) { Write-Host "  Compiling did not finish. Check the messages above, then run this command again (finished buckets are kept)." -ForegroundColor Red; exit 1 }
+    } finally { Pop-Location }
+}
+
+Write-Host ""
+Write-Host "Done. The services work without the NPU too (CPU models):" -ForegroundColor Green
+Write-Host "  $venvPython services\download_models.py   # CPU INT8 fallbacks (embeddings, re-ranking, Parakeet)"
+Write-Host "Start them with .\scripts\Start-AI-Services.ps1, check with .\scripts\Test-AI-Services.ps1, stop with .\scripts\Stop-AI-Services.ps1"
+

@@ -1,0 +1,88 @@
+// Main-process mirror of src/lib/catalog.ts: both sides must agree on the
+// catalog shape before a live copy is trusted over the bundled one.
+
+export interface CatalogValidation { ok: boolean; errors: string[] }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export function validateCatalogShape(value: unknown): CatalogValidation {
+  const errors: string[] = [];
+  if (!isRecord(value)) return { ok: false, errors: ['catalog is not an object'] };
+  if (value.defaults !== undefined && !isRecord(value.defaults)) errors.push('catalog.defaults must be an object');
+  if (!Array.isArray(value.recipes) || value.recipes.length === 0) {
+    errors.push('catalog.recipes must be a non-empty array');
+    return { ok: false, errors };
+  }
+  const seenIds = new Set<string>();
+  value.recipes.forEach((recipe, index) => {
+    const at = `recipes[${index}]`;
+    if (!isRecord(recipe)) { errors.push(`${at} must be an object`); return; }
+    if (!isNonEmptyString(recipe.id)) errors.push(`${at}.id must be a non-empty string`);
+    else if (seenIds.has(recipe.id as string)) errors.push(`${at}.id duplicates an earlier recipe id`);
+    else seenIds.add(recipe.id as string);
+    if (!isNonEmptyString(recipe.title)) errors.push(`${at}.title must be a non-empty string`);
+    if (!isNonEmptyString(recipe.summary)) errors.push(`${at}.summary must be a non-empty string`);
+    if (typeof recipe.memoryGB !== 'number' || !(recipe.memoryGB > 0)) errors.push(`${at}.memoryGB must be a positive number`);
+    if (!Array.isArray(recipe.files) || recipe.files.length === 0) { errors.push(`${at}.files must be a non-empty array`); return; }
+    recipe.files.forEach((file, fileIndex) => {
+      const fat = `${at}.files[${fileIndex}]`;
+      if (!isRecord(file)) { errors.push(`${fat} must be an object`); return; }
+      for (const key of ['role', 'repo', 'path', 'saveAs'] as const) {
+        if (!isNonEmptyString(file[key])) errors.push(`${fat}.${key} must be a non-empty string`);
+      }
+      if (typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size <= 0) errors.push(`${fat}.size must be a positive number`);
+      if (!isNonEmptyString(file.sha256) || !SHA256_RE.test(file.sha256 as string)) errors.push(`${fat}.sha256 must be a 64-character hex string`);
+    });
+    if (!isRecord(recipe.copilot)) errors.push(`${at}.copilot must be an object`);
+    else {
+      if (!isNonEmptyString(recipe.copilot.name)) errors.push(`${at}.copilot.name must be a non-empty string`);
+      if (typeof recipe.copilot.vision !== 'boolean') errors.push(`${at}.copilot.vision must be a boolean`);
+      if (typeof recipe.copilot.maxPromptTokens !== 'number' || recipe.copilot.maxPromptTokens <= 0) errors.push(`${at}.copilot.maxPromptTokens must be a positive number`);
+    }
+  });
+  return { ok: errors.length === 0, errors };
+}
+
+export function catalogVersionMarker(catalog: unknown): string | null {
+  if (!isRecord(catalog)) return null;
+  if (typeof catalog.version === 'string' && catalog.version) return catalog.version;
+  if (typeof catalog.version === 'number') return String(catalog.version);
+  if (typeof catalog.updatedAt === 'string' && catalog.updatedAt) return catalog.updatedAt;
+  if (typeof catalog.updated === 'string' && catalog.updated) return catalog.updated;
+  return null;
+}
+
+export function isCatalogNewer(remote: unknown, bundled: unknown): boolean {
+  if (!validateCatalogShape(remote).ok) return false;
+  const remoteMarker = catalogVersionMarker(remote);
+  const bundledMarker = catalogVersionMarker(bundled);
+  if (remoteMarker !== null || bundledMarker !== null) {
+    if (remoteMarker === null) return false;
+    if (bundledMarker === null) return true;
+    const remoteDate = Date.parse(remoteMarker);
+    const bundledDate = Date.parse(bundledMarker);
+    if (!Number.isNaN(remoteDate) && !Number.isNaN(bundledDate)) return remoteDate > bundledDate;
+    return remoteMarker > bundledMarker;
+  }
+  return JSON.stringify(remote) !== JSON.stringify(bundled);
+}
+
+export function parseGitHubRepo(repoUrl: string): { owner: string; repo: string } | null {
+  const match = /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+?)(?:\.git)?\/?$/.exec(repoUrl.trim());
+  if (!match) return null;
+  return { owner: match[1], repo: match[2] };
+}
+
+export function rawCatalogUrl(repoUrl: string, branch = 'main'): string | null {
+  const parsed = parseGitHubRepo(repoUrl);
+  if (!parsed) return null;
+  return `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${branch}/recipes/catalog.json`;
+}

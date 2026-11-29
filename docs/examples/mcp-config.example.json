@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "context7": { "type": "http", "url": "https://mcp.context7.com/mcp", "tools": ["*"] },
+    "microsoft-learn": { "type": "http", "url": "https://learn.microsoft.com/api/mcp", "tools": ["*"] },
+    "huggingface-hf-mcp-server": { "type": "sse", "url": "https://huggingface.co/mcp?login", "tools": ["*"] },
+    "io-github-microsoft-EnterpriseMCP": { "type": "http", "url": "https://mcp.svc.cloud.microsoft/enterprise", "tools": ["*"] },
+    "markitdown": { "type": "local", "command": "markitdown-mcp", "tools": ["*"] },
+    "windows-mcp": { "type": "local", "command": "windows-mcp", "args": ["serve", "--exclude-tools", "Registry"], "tools": ["*"] },
+    "playwright": { "type": "local", "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "msedge"], "tools": ["*"] }
+  }
+}

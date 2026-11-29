@@ -1,0 +1,97 @@
+name: Weekly
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 8 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  weekly:
+    runs-on: windows-11-arm
+    env:
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+      UPDATE_CHANNEL: latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install, typecheck, lint and test
+        shell: pwsh
+        working-directory: app
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+      - name: Read the latest engine release into brand.json for this build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $brandPath = 'app/brand.json'
+          $brand = Get-Content $brandPath -Raw | ConvertFrom-Json
+          $brand.repoUrl = 'https://github.com/${{ github.repository }}'
+          $engineTag = gh release list --json tagName --jq '[.[] | select(.tagName | startswith("engine-"))][0].tagName'
+          if ($engineTag) {
+            gh release download $engineTag --pattern engine.json --dir . --clobber
+            $engine = Get-Content engine.json -Raw | ConvertFrom-Json
+            $brand.engineUrl = $engine.url
+            $brand.engineSha256 = $engine.sha256
+          }
+          $brand | ConvertTo-Json | Set-Content $brandPath -Encoding utf8
+      - name: Bump the patch version and generate release notes
+        id: version
+        shell: pwsh
+        working-directory: app
+        run: |
+          git fetch --tags --quiet
+          $base = (Get-Content package.json -Raw | ConvertFrom-Json).version -replace '-.*$', ''
+          $parts = $base.Split('.')
+          $version = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
+          npm pkg set "version=$version"
+          $last = git tag --list 'v*' --sort=-v:refname | Select-Object -First 1
+          $range = if ($last) { "$last..HEAD" } else { 'HEAD' }
+          $notes = git log $range --pretty=format:'- %s (%h)'
+          if (-not $notes) { $notes = '- No changes since the last weekly release.' }
+          Set-Content ../weekly-notes.md $notes -Encoding utf8
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+      - name: Commit the version bump
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app/package.json app/package-lock.json
+          git commit -m 'Bump version to ${{ steps.version.outputs.version }}'
+          git push
+      - name: Build and sign
+        shell: pwsh
+        working-directory: app
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          npm run build
+          npx electron-builder --win nsis --arm64 --config electron-builder.config.cjs --publish never
+      - name: Publish the weekly release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $signed = [bool]$env:AZURE_SIGNING_ENDPOINT -and [bool]$env:AZURE_SIGNING_ACCOUNT -and [bool]$env:AZURE_SIGNING_PROFILE
+          $signingLine = if ($signed) { 'Signed (publisher: King Jones).' } else { 'unsigned build: Windows may warn' }
+          $notes = (Get-Content weekly-notes.md -Raw) + "`n" + $signingLine
+          $assets = Get-ChildItem app/dist -File | Where-Object { $_.Name -match '\.(exe|blockmap)$' -or $_.Name -eq 'latest.yml' } | ForEach-Object FullName
+          gh release create '${{ steps.version.outputs.tag }}' $assets --title '${{ steps.version.outputs.tag }}' --notes $notes
+

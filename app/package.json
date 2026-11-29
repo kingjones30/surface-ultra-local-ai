@@ -1,0 +1,46 @@
+{
+  "name": "super-ultra",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local AI for the Surface Laptop Ultra",
+  "author": "King Jones",
+  "license": "MIT",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:web": "vite --host 127.0.0.1 --port 5173",
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build:main": "tsc -p tsconfig.node.json",
+    "build": "npm run build:main && vite build",
+    "dist": "npm run build && electron-builder --win nsis --arm64 --config electron-builder.config.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "lint": "eslint src electron tests --ext .ts,.tsx",
+    "test": "vitest run",
+    "icons": "python scripts/make-icons.py"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "framer-motion": "^14.14.0",
+    "lucide-react": "^0.544.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9.0.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.0.0",
+    "vite": "^8.4.0",
+    "vitest": "^3.0.0",
+    "yaml": "^2.9.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

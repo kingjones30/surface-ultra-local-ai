@@ -1,0 +1,323 @@
+{
+  "defaults": {
+    "n-gpu-layers": 999,
+    "flash-attn": "on",
+    "jinja": true,
+    "parallel": 1,
+    "batch-size": 2048,
+    "ubatch-size": 2048
+  },
+  "recipes": [
+    {
+      "id": "qwen3.8-27b-fast",
+      "title": "Qwen3.8-27B fast",
+      "family": "qwen3.8-27b",
+      "summary": "Qwen3.8-27B Q4_K_M with DFlash2 speculative decoding (7 drafted tokens), 128K context.",
+      "highlight": "short chat 46-52 tok/s",
+      "memoryGB": 36,
+      "files": [
+        {
+          "role": "model",
+          "repo": "ggml-org/Qwen3.8-27B-GGUF",
+          "path": "Qwen3.8-27B-Q4_K_M.gguf",
+          "saveAs": "Qwen3.8-27B-Q4_K_M.gguf",
+          "size": 19403684480,
+          "sha256": "d15d4b6de55f662ac40e867702d31afe738d032fa06b829b2b1a21a49d4a48ee"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.8-27B-GGUF",
+          "path": "dflash-Qwen3.8-27B-Q4_0.gguf",
+          "saveAs": "dflash-Qwen3.8-27B-Q4_0.gguf",
+          "size": 1094346272,
+          "sha256": "bf17875d04efdf643909f641958c701147294bd74145fc3d3f77ed40b48d5849"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash2",
+        "spec-draft-n-max": 7,
+        "spec-draft-ngl": "all",
+        "ctx-size": 131072,
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen 27B fast",
+        "vision": false,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "nemotron-3.5-lightning-fast",
+      "title": "Nemotron 3.5 Lightning fast",
+      "family": "nemotron-3.5-lightning",
+      "summary": "NVIDIA Nemotron 3.5 Lightning 30B-A3B NVFP4 with its own MTP head (2 drafted tokens), 256K context.",
+      "highlight": "code edit 117 tok/s",
+      "memoryGB": 26.5,
+      "files": [
+        {
+          "role": "model",
+          "repo": "tngtech/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4-GGUF",
+          "path": "Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+          "saveAs": "Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+          "size": 18492469952,
+          "sha256": "de8e437c5908da82a4d8f94bd90e307d80aeda30642223cef298bf0f3e46e577"
+        },
+        {
+          "role": "draft",
+          "repo": "tngtech/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4-GGUF",
+          "path": "mtp-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+          "saveAs": "mtp-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+          "size": 1999229408,
+          "sha256": "6dec1ab8d9eedfe82255d06bd634e82b2a9c2408557d06f508d4ff8742396a8e"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-ngl": "all",
+        "ctx-size": 262144,
+        "temp": 1.0,
+        "top-p": 0.95
+      },
+      "copilot": {
+        "name": "Nemotron Lightning fast",
+        "vision": false,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "muse-glimmer-30b-fast",
+      "title": "Muse Glimmer 30B fast",
+      "family": "muse-glimmer-30b",
+      "summary": "Muse Glimmer 30B NVFP4 with DFlash draft (15 drafted tokens) and vision projector, 128K context.",
+      "highlight": "code edit 56.9 tok/s",
+      "memoryGB": 28,
+      "files": [
+        {
+          "role": "model",
+          "repo": "esatapedico/Muse-Glimmer-30B-NVFP4-GGUF",
+          "path": "Muse-Glimmer-30B-NVFP4-MID-HIGH.gguf",
+          "saveAs": "Muse-Glimmer-30B-NVFP4-MID-HIGH.gguf",
+          "size": 17031167936,
+          "sha256": "6e10d73630bd30456e74a1781f0eb2c8de49317a30821828da054b65d62d3e21"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Muse-Glimmer-30B-GGUF",
+          "path": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
+          "saveAs": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
+          "size": 2051685312,
+          "sha256": "4797521d0f9a3d2fea6323b8b6c739e74ae2583cb2987280de56ae98bedfe218"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Muse-Glimmer-30B-GGUF",
+          "path": "dflash-Muse-Glimmer-30B-Q4_0.gguf",
+          "saveAs": "dflash-Muse-Glimmer-30B-Q4_0.gguf",
+          "size": 1451097504,
+          "sha256": "765c7a8e1b9ff6386c6e5747f846df2a728b82ecacfa7551f3bc124618650f73"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 15,
+        "spec-draft-ngl": "all",
+        "ctx-size": 131072,
+        "temp": 1.0,
+        "top-p": 0.95
+      },
+      "copilot": {
+        "name": "Muse Glimmer fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "inkling-2-mini-fast",
+      "title": "Inkling 2 Mini fast",
+      "family": "inkling-2-mini",
+      "summary": "Inkling 2 Mini UD-Q4_K_XL (original NVFP4 experts) with n-gram drafting and vision, 128K context, micro-batch 512.",
+      "highlight": "code edit 36.9 tok/s",
+      "memoryGB": 35,
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/Inkling-2-Mini-GGUF",
+          "path": "Mainline_Support/Inkling-2-Mini-UD-Q4_K_XL.gguf_file",
+          "saveAs": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+          "size": 17629760736,
+          "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/Inkling-2-Mini-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-Inkling-2-Mini-F16.gguf",
+          "size": 639348160,
+          "sha256": "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 131072,
+        "ubatch-size": 512,
+        "temp": 1.0,
+        "top-p": 1.0,
+        "top-k": 0,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Inkling 2 Mini fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "minicpm-v-4.7-fast",
+      "title": "MiniCPM-V 4.7 fast",
+      "family": "minicpm-v-4.7",
+      "summary": "MiniCPM-V 4.7 35B-A3B NVFP4 with DSpark draft (3 drafted tokens), vision, instruct mode, 256K context.",
+      "highlight": "code edit 126.4 tok/s",
+      "memoryGB": 35,
+      "files": [
+        {
+          "role": "model",
+          "repo": "esatapedico/MiniCPM-V-4.7-35B-A3B-NVFP4-GGUF",
+          "path": "MiniCPM-V-4.7-35B-A3B-NVFP4-MID-HIGH.gguf",
+          "saveAs": "MiniCPM-V-4.7-35B-A3B-NVFP4-MID-HIGH.gguf",
+          "size": 20098628640,
+          "sha256": "0354adc81e9637edefd2d7c45ecce6efaeb46104af25174bae0d1662353350ea"
+        },
+        {
+          "role": "mmproj",
+          "repo": "esatapedico/MiniCPM-V-4.7-35B-A3B-NVFP4-GGUF",
+          "path": "mmproj-MiniCPM-V-4.7-35B-A3B.gguf",
+          "saveAs": "mmproj-MiniCPM-V-4.7-35B-A3B.gguf",
+          "size": 1119575968,
+          "sha256": "cf2bfabfeb6cc9af830b3bbbbfc1c71cbe392a3d445f50c13e38902f119a0b4c"
+        },
+        {
+          "role": "draft",
+          "repo": "openbmb/MiniCPM-V-4.7-35B-A3B-DSpark-gguf",
+          "path": "dspark-MiniCPM-V-4_7-35B-A3B-Q8_0.gguf",
+          "saveAs": "dspark-MiniCPM-V-4_7-35B-A3B-Q8_0.gguf",
+          "size": 424572928,
+          "sha256": "8c0ee456b4b6fb3b67eee42dd515d97f7c8f7353bc4be9aafe9c4ff68a780c16"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dspark",
+        "spec-draft-n-max": 3,
+        "spec-draft-ngl": "all",
+        "ctx-size": 262144,
+        "reasoning": "off",
+        "temp": 0.7,
+        "top-p": 0.95,
+        "top-k": 100,
+        "min-p": 0.0,
+        "repeat-penalty": 1.03
+      },
+      "copilot": {
+        "name": "MiniCPM-V 4.7 fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "minicpm-v-4.7-thinking",
+      "title": "MiniCPM-V 4.7 thinking",
+      "family": "minicpm-v-4.7",
+      "summary": "MiniCPM-V 4.7 35B-A3B NVFP4 with DSpark draft (3 drafted tokens), vision, thinking on, 256K context.",
+      "highlight": "code edit 126.4 tok/s",
+      "memoryGB": 35,
+      "files": [
+        {
+          "role": "model",
+          "repo": "esatapedico/MiniCPM-V-4.7-35B-A3B-NVFP4-GGUF",
+          "path": "MiniCPM-V-4.7-35B-A3B-NVFP4-MID-HIGH.gguf",
+          "saveAs": "MiniCPM-V-4.7-35B-A3B-NVFP4-MID-HIGH.gguf",
+          "size": 20098628640,
+          "sha256": "0354adc81e9637edefd2d7c45ecce6efaeb46104af25174bae0d1662353350ea"
+        },
+        {
+          "role": "mmproj",
+          "repo": "esatapedico/MiniCPM-V-4.7-35B-A3B-NVFP4-GGUF",
+          "path": "mmproj-MiniCPM-V-4.7-35B-A3B.gguf",
+          "saveAs": "mmproj-MiniCPM-V-4.7-35B-A3B.gguf",
+          "size": 1119575968,
+          "sha256": "cf2bfabfeb6cc9af830b3bbbbfc1c71cbe392a3d445f50c13e38902f119a0b4c"
+        },
+        {
+          "role": "draft",
+          "repo": "openbmb/MiniCPM-V-4.7-35B-A3B-DSpark-gguf",
+          "path": "dspark-MiniCPM-V-4_7-35B-A3B-Q8_0.gguf",
+          "saveAs": "dspark-MiniCPM-V-4_7-35B-A3B-Q8_0.gguf",
+          "size": 424572928,
+          "sha256": "8c0ee456b4b6fb3b67eee42dd515d97f7c8f7353bc4be9aafe9c4ff68a780c16"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dspark",
+        "spec-draft-n-max": 3,
+        "spec-draft-ngl": "all",
+        "ctx-size": 262144,
+        "reasoning": "on",
+        "temp": 0.7,
+        "top-p": 0.95,
+        "top-k": 100,
+        "min-p": 0.0,
+        "repeat-penalty": 1.03
+      },
+      "copilot": {
+        "name": "MiniCPM-V 4.7 thinking",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "inkling-2-mini-lossless",
+      "title": "Inkling 2 Mini lossless",
+      "family": "inkling-2-mini",
+      "summary": "Inkling 2 Mini UD-Q8_K_XL (lossless copy of the official checkpoint) with n-gram drafting and vision, 128K context, micro-batch 512.",
+      "highlight": "code edit 26.1 tok/s",
+      "memoryGB": 40,
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/Inkling-2-Mini-GGUF",
+          "path": "Mainline_Support/Inkling-2-Mini-UD-Q8_K_XL.gguf_file",
+          "saveAs": "Inkling-2-Mini-UD-Q8_K_XL.gguf",
+          "size": 22867452896,
+          "sha256": "2da51788d43a17e1f033bec420fa83ba9cb87ac1f0130dc9135a4d2ed2678b68"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/Inkling-2-Mini-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-Inkling-2-Mini-F16.gguf",
+          "size": 639348160,
+          "sha256": "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 131072,
+        "ubatch-size": 512,
+        "temp": 1.0,
+        "top-p": 1.0,
+        "top-k": 0,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Inkling 2 Mini lossless",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    }
+  ]
+}

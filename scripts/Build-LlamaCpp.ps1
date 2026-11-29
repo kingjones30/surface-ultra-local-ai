@@ -1,0 +1,154 @@
+# Builds the llama.cpp CUDA binaries used by the recipes: fetches exactly the
+# pinned DSpark merge (build 12613, commit e196c7593, DSpark
+# draft pull request 32218 on llama.cpp master), builds for the RTX Spark GPU
+# (sm_121a) with CUDA, and copies the binaries into bin\llama.cpp\.
+# Needs Visual Studio Build Tools (Arm64), a CUDA toolkit with nvcc, CMake,
+# Ninja and git; prints what is missing instead of failing obscurely.
+#   .\scripts\Build-LlamaCpp.ps1
+param(
+    [string]$SourceDir = '',
+    [string]$CudaRoot = '',
+    [int]$Jobs = 16,
+    # -Portable: build CPU code for a baseline every recent Arm64 Windows laptop has, instead of tuning it to the
+    # machine doing the build. Use it for builds made on another computer (the GitHub engine workflow does).
+    [switch]$Portable
+)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\common.ps1"
+$settings = Get-SurfaceUltraSettings
+$root = $settings.RepoRoot
+if (-not $SourceDir) { $SourceDir = Join-Path $root 'build\llama.cpp-e196c75' }
+$outDir = Join-Path $root 'bin\llama.cpp'
+$pinnedCommit = 'e196c7593'
+$buildNumber = '12613'
+
+$missing = @()
+
+# --- Visual Studio Build Tools (Arm64 vcvarsall) ---
+$vcvars = $null
+$vswhereCandidates = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe')
+)
+foreach ($vswhere in $vswhereCandidates) {
+    if (Test-Path $vswhere) {
+        $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath 2>$null | Select-Object -First 1
+        if ($installPath) {
+            $candidate = Join-Path $installPath 'VC\Auxiliary\Build\vcvarsall.bat'
+            if (Test-Path $candidate) { $vcvars = $candidate }
+        }
+    }
+}
+if (-not $vcvars) {
+    foreach ($edition in 'BuildTools', 'Community', 'Professional', 'Enterprise') {
+        $candidate = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\2022\$edition\VC\Auxiliary\Build\vcvarsall.bat"
+        if (Test-Path $candidate) { $vcvars = $candidate; break }
+    }
+}
+if (-not $vcvars) {
+    $missing += "Visual Studio 2022 Build Tools with the VC tools for Arm64: install with 'winget install Microsoft.VisualStudio.2022.BuildTools', choose the 'Desktop development with C++' workload and the Arm64 build tools component, plus a Windows 11 SDK."
+}
+
+# --- CUDA toolkit (nvcc) ---
+$nvcc = $null
+if ($CudaRoot -and (Test-Path (Join-Path $CudaRoot 'bin\nvcc.exe'))) {
+    $nvcc = Join-Path $CudaRoot 'bin\nvcc.exe'
+}
+elseif ($env:CUDA_PATH -and (Test-Path (Join-Path $env:CUDA_PATH 'bin\nvcc.exe'))) {
+    $CudaRoot = $env:CUDA_PATH; $nvcc = Join-Path $CudaRoot 'bin\nvcc.exe'
+}
+else {
+    $cmd = Get-Command nvcc -ErrorAction SilentlyContinue
+    if ($cmd) { $nvcc = $cmd.Source; $CudaRoot = Split-Path (Split-Path $nvcc -Parent) -Parent }
+}
+if (-not $CudaRoot) { $CudaRoot = $env:CUDA_PATH }
+if (-not $nvcc) {
+    $missing += "CUDA toolkit for Windows on Arm64 (nvcc not found): the winget CUDA package is x64-only, so unzip the CUDA 13.5 windows-arm64 redistributables (cuda_nvcc, cuda_crt, libnvvm, cuda_cudart, cccl, libcublas, cuda_nvrtc, libnvptxcompiler, libnvjitlink, libnvfatbin, cuda_profiler_api, cuda_nvml_dev) into one folder and pass it as -CudaRoot <folder>."
+}
+
+$cmake = Get-Command cmake -ErrorAction SilentlyContinue
+if (-not $cmake) { $missing += "CMake: install it (for example 'pip install cmake' in a Python venv, or 'winget install Kitware.CMake') and make sure cmake is on PATH." }
+$ninja = Get-Command ninja -ErrorAction SilentlyContinue
+if (-not $ninja) { $missing += "Ninja: install it (for example 'pip install ninja') and make sure ninja is on PATH." }
+$git = Get-Command git -ErrorAction SilentlyContinue
+if (-not $git) { $missing += "git: install it with 'winget install Git.Git'." }
+
+if ($missing.Count -gt 0) {
+    Write-Host "Cannot build yet. Missing:" -ForegroundColor Red
+    $missing | ForEach-Object { Write-Host "  - $_" -ForegroundColor Yellow }
+    exit 1
+}
+
+# --- Fetch exactly the pinned commit (shallow) ---
+# e196c7593 is GitHub's test merge of the DSpark draft pull request (#32218) onto llama.cpp master, made on
+# 2026-11-21. GitHub still serves it by its full hash, so fetch just that commit instead of cloning the whole history.
+$fullCommit = 'e196c75939fa002cc635d9ca7d4f60de9a7d0ebd'
+$repoDir = Join-Path $SourceDir 'llama.cpp'
+New-Item -ItemType Directory -Force $repoDir | Out-Null
+Push-Location $repoDir
+try {
+    if (-not (Test-Path '.git')) {
+        & $git.Source init -q
+        & $git.Source remote add origin https://github.com/ggml-org/llama.cpp.git
+    }
+    & $git.Source fetch --depth 1 origin $fullCommit
+    if ($LASTEXITCODE -ne 0) { throw "Could not fetch llama.cpp commit $fullCommit from GitHub." }
+    & $git.Source checkout -q --force FETCH_HEAD
+    if ($LASTEXITCODE -ne 0) { throw "Could not check out llama.cpp commit $fullCommit." }
+
+    # --- Configure and build (same flags as the original build) ---
+    $buildDir = Join-Path $repoDir 'build-cuda'
+    $configureArgs = @(
+        '-S', '.', '-B', 'build-cuda', '-G', 'Ninja',
+        '-DCMAKE_BUILD_TYPE=Release',
+        '-DGGML_CUDA=ON',
+        '-DCMAKE_CUDA_ARCHITECTURES=121a-real',
+        "-DCUDAToolkit_ROOT=$CudaRoot",
+        "-DCMAKE_CUDA_COMPILER=$nvcc",
+        # Portable: the compiler's baseline Arm64 target (the GPU does the heavy work either way).
+        $(if ($Portable) { '-DGGML_NATIVE=OFF' } else { '-DGGML_NATIVE=ON' }),
+        '-DLLAMA_CURL=OFF',
+        '-DLLAMA_BUILD_TESTS=OFF',
+        '-DLLAMA_BUILD_EXAMPLES=OFF',
+        "-DLLAMA_BUILD_NUMBER=$buildNumber",
+        "-DLLAMA_BUILD_COMMIT=$pinnedCommit"
+    )
+    $buildScript = Join-Path $SourceDir 'build-run.cmd'
+    $lines = @(
+        '@echo off',
+        "call `"$vcvars`" arm64",
+        "set `"CUDA_PATH=$CudaRoot`"",
+        "set `"PATH=$CudaRoot\bin;$CudaRoot\bin\arm64;%PATH%`"",
+        "cd /d `"$repoDir`"",
+        "cmake $($configureArgs -join ' ')",
+        'if errorlevel 1 exit /b 1',
+        "cmake --build build-cuda --config Release --target llama-server llama-bench llama-perplexity -j $Jobs",
+        'exit /b %errorlevel%'
+    )
+    Set-Content -Path $buildScript -Value $lines -Encoding ascii
+    & cmd.exe /c $buildScript
+    if ($LASTEXITCODE -ne 0) { Write-Host "Build failed. See the output above." -ForegroundColor Red; exit 1 }
+
+    # --- Copy the binaries next to where the scripts expect them ---
+    $binDir = Join-Path $buildDir 'bin'
+    if (-not (Test-Path $binDir)) { $binDir = $buildDir }
+    New-Item -ItemType Directory -Force $outDir | Out-Null
+    foreach ($exe in 'llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe') {
+        $src = Join-Path $binDir $exe
+        if (Test-Path $src) { Copy-Item $src $outDir -Force; Write-Host "copied $exe" }
+    }
+    Get-ChildItem $binDir -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName $outDir -Force }
+    # CUDA runtime DLLs, when the toolkit folder carries them.
+    foreach ($dll in 'cudart64_13.dll', 'cublas64_13.dll', 'cublasLt64_13.dll') {
+        $src = Join-Path $CudaRoot "bin\$dll"
+        if (Test-Path $src) { Copy-Item $src $outDir -Force }
+    }
+}
+finally { Pop-Location }
+
+if (Test-Path (Join-Path $outDir 'llama-server.exe')) {
+    Write-Host "Build ok: $(Join-Path $outDir 'llama-server.exe')" -ForegroundColor Green
+}
+else {
+    Write-Host "Build finished but llama-server.exe was not found in $outDir." -ForegroundColor Red
+    exit 1
+}

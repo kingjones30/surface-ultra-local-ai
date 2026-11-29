@@ -1,0 +1,112 @@
+name: Engine
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/Build-LlamaCpp.ps1']
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  engine:
+    runs-on: windows-11-arm
+    env:
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install CMake and Ninja
+        shell: pwsh
+        run: pip install cmake ninja
+      - name: Read the pinned llama build from the build script
+        id: pin
+        shell: pwsh
+        run: |
+          $text = Get-Content scripts/Build-LlamaCpp.ps1 -Raw
+          $build = [regex]::Match($text, "\`$buildNumber\s*=\s*'([^']+)'").Groups[1].Value
+          $commit = [regex]::Match($text, "\`$fullCommit\s*=\s*'([^']+)'").Groups[1].Value
+          if (-not $build -or -not $commit) { throw 'Could not read the pinned build from scripts/Build-LlamaCpp.ps1' }
+          "build=$build" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+      - name: Fetch CUDA 13.5 Windows Arm64 redistributables
+        shell: pwsh
+        run: |
+          $components = @('cuda_nvcc', 'cuda_crt', 'libnvvm', 'cuda_cudart', 'cccl', 'libcublas', 'cuda_nvrtc', 'libnvptxcompiler', 'libnvjitlink', 'libnvfatbin', 'cuda_profiler_api', 'cuda_nvml_dev')
+          $manifest = $null; $manifestVersion = $null
+          foreach ($version in @('13.5.1', '13.5.0')) {
+            try { $manifest = Invoke-RestMethod "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_$version.json"; $manifestVersion = $version; break } catch { continue }
+          }
+          if (-not $manifest) { throw 'Could not read the NVIDIA redistrib_13.5 manifest' }
+          $base = 'https://developer.download.nvidia.com/compute/cuda/redist/'
+          $cudaRoot = Join-Path $PWD 'cuda-redist'
+          $stage = Join-Path $PWD 'cuda-stage'
+          New-Item -ItemType Directory -Force $cudaRoot, $stage | Out-Null
+          foreach ($name in $components) {
+            $entry = $manifest.$name.'windows-arm64'
+            if (-not $entry -and $manifest.$name.windows) { $entry = $manifest.$name.windows.'arm64' }
+            if (-not $entry -or -not $entry.relative_path -or -not $entry.sha256) { throw "No windows-arm64 entry for $name in redistrib_$manifestVersion" }
+            $file = Join-Path $stage ($entry.relative_path -replace '/', '_')
+            Invoke-WebRequest ($base + $entry.relative_path) -OutFile $file
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $entry.sha256.ToLower()) { throw "SHA-256 mismatch for $name" }
+            $extract = Join-Path $stage "x-$name"
+            Expand-Archive $file $extract -Force
+            Get-ChildItem $extract -Recurse -Directory | Out-Null
+            Copy-Item (Join-Path $extract '*') $cudaRoot -Recurse -Force
+            # Redist zips nest one component folder; merge its contents too.
+            Get-ChildItem $cudaRoot -Directory | Where-Object { $_.Name -like "$name*" } | ForEach-Object { Copy-Item (Join-Path $_.FullName '*') $cudaRoot -Recurse -Force }
+          }
+          if (-not (Test-Path (Join-Path $cudaRoot 'bin/nvcc.exe'))) {
+            $found = Get-ChildItem $cudaRoot -Recurse -Filter nvcc.exe | Select-Object -First 1
+            if ($found) { $foundRoot = Split-Path (Split-Path $found.FullName -Parent) -Parent; Get-ChildItem $foundRoot | Copy-Item -Destination $cudaRoot -Recurse -Force }
+          }
+          if (-not (Test-Path (Join-Path $cudaRoot 'bin/nvcc.exe'))) { throw 'nvcc.exe not found after merging the CUDA redistributables' }
+          "CUDA_ROOT=$cudaRoot" >> $env:GITHUB_ENV
+      - name: Build the llama.cpp CUDA engine
+        shell: pwsh
+        # -Portable: the runner's CPU is not the laptop's, so build for a common Arm64 baseline.
+        run: ./scripts/Build-LlamaCpp.ps1 -CudaRoot $env:CUDA_ROOT -Portable
+      - name: Sign the engine with Azure Artifact Signing
+        if: ${{ vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          Install-Module TrustedSigning -Scope CurrentUser -Force
+          Import-Module TrustedSigning
+          # Only our binaries: the named exes and the llama/ggml/mtmd DLLs we
+          # build. NVIDIA's CUDA DLLs are already signed by NVIDIA.
+          $files = @()
+          foreach ($exe in 'llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe') { $p = Join-Path 'bin/llama.cpp' $exe; if (Test-Path $p) { $files += (Resolve-Path $p).Path } }
+          $files += Get-ChildItem 'bin/llama.cpp/*.dll' | Where-Object { $_.Name -match '^(llama|ggml|mtmd)' } | ForEach-Object FullName
+          if (-not $files) { throw 'No engine files found to sign' }
+          Invoke-TrustedSigning -Endpoint $env:AZURE_SIGNING_ENDPOINT -CodeSigningAccountName $env:AZURE_SIGNING_ACCOUNT -CertificateProfileName $env:AZURE_SIGNING_PROFILE -Files $files -FileDigest SHA256 -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256
+      - name: Package the engine and write engine.json
+        id: package
+        shell: pwsh
+        run: |
+          ./app/scripts/Package-Engine.ps1 -EngineDir bin/llama.cpp -OutFile super-ultra-engine-win-arm64.zip
+          $sha = (Get-FileHash super-ultra-engine-win-arm64.zip -Algorithm SHA256).Hash.ToLower()
+          $tag = 'engine-${{ steps.pin.outputs.build }}'
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/super-ultra-engine-win-arm64.zip"
+          @{ url = $url; sha256 = $sha; build = '${{ steps.pin.outputs.build }}'; commit = '${{ steps.pin.outputs.commit }}' } | ConvertTo-Json | Set-Content engine.json -Encoding utf8
+          "sha256=$sha" >> $env:GITHUB_OUTPUT
+      - name: Publish the engine release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'engine-${{ steps.pin.outputs.build }}'
+          gh release view $tag 2>$null; if ($LASTEXITCODE -eq 0) { gh release delete $tag --yes --cleanup-tag }
+          $notes = if ($env:AZURE_SIGNING_ENDPOINT) { 'Signed with Azure Artifact Signing (publisher: King Jones).' } else { 'unsigned build: Windows may warn' }
+          gh release create $tag super-ultra-engine-win-arm64.zip engine.json --title "Engine ${{ steps.pin.outputs.build }}" --notes $notes

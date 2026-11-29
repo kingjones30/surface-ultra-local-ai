@@ -1,0 +1,54 @@
+# Starts the local AI services (embeddings, re-ranking, speech-to-text, text-to-speech) on
+# http://127.0.0.1:9940 (port from config\settings.json: ServicesPort). With the NPU set up
+# (.\scripts\Setup-NPU.ps1) the default models run on the NPU in FP16; without it the CPU INT8
+# models from services\download_models.py answer instead (name "qwen3-embedding-0.6b" for
+# embeddings - the NPU-only default embedder returns 503 without the NPU, it never swaps models
+# silently). The GPU stays free for the chat models either way.
+#   .\scripts\Start-AI-Services.ps1
+#   $env:AI_SERVICES_NPU = '0'; .\scripts\Start-AI-Services.ps1   (CPU for everything)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\common.ps1"
+$settings = Get-SurfaceUltraSettings
+$base = Get-ServicesBase $settings
+$servicesDir = $settings.ServicesDir
+$logDir = Join-Path $servicesDir 'logs'
+$log = Join-Path $logDir 'ai-services.log'
+$serverPy = Join-Path $settings.RepoRoot 'services\server.py'
+
+if (Test-ServicesRunning $settings) {
+    Write-Host "AI services are already running at $base."
+    exit 0
+}
+$python = $settings.ServicesPython
+if (-not (Test-Path $python)) {
+    $python = (Get-Command python -ErrorAction SilentlyContinue).Source
+    if (-not $python) {
+        Write-Host "No Python found for the services. Run .\scripts\Setup-NPU.ps1 first (it creates services\.venv), or install Python 3.13." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "services\.venv not found; using $python. For the NPU models run .\scripts\Setup-NPU.ps1." -ForegroundColor Yellow
+}
+if (-not (Test-Path $serverPy)) { Write-Host "Missing file: $serverPy" -ForegroundColor Red; exit 1 }
+
+New-Item -ItemType Directory -Force $logDir, $settings.ConfigDir | Out-Null
+$env:PYTHONIOENCODING = 'utf-8'
+$env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
+$env:SURFACE_ULTRA_SERVICESPORT = "$($settings.ServicesPort)"
+Write-Host "Starting AI services on $($settings.ServicesPort) (data folder: $servicesDir) ..."
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$proc = Start-Process -FilePath $python -ArgumentList @($serverPy) -WorkingDirectory $settings.RepoRoot -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
+Set-Content -Path $settings.ServicesPidPath -Value $proc.Id -Encoding ascii
+while (-not $proc.HasExited -and $sw.Elapsed.TotalSeconds -lt 240) {
+    try { if ((Invoke-RestMethod "$base/health" -TimeoutSec 2).status -eq 'ok') { break } } catch {}
+    Start-Sleep -Milliseconds 500
+}
+if ($proc.HasExited -or -not (Test-ServicesRunning $settings)) {
+    Write-Host "AI services did not start. Last log lines ($log.err):" -ForegroundColor Red
+    if (Test-Path "$log.err") { Get-Content "$log.err" -Tail 25 }
+    exit 1
+}
+Write-Host ("Ready in {0:N0}s: {1}  (PID {2}, log {3})" -f $sw.Elapsed.TotalSeconds, $base, $proc.Id, $log) -ForegroundColor Green
+$health = Invoke-RestMethod "$base/health" -TimeoutSec 5
+if ($health.npu.ready) { Write-Host "NPU: ready (defaults and buckets: GET $base/v1/models)" }
+else { Write-Host "NPU: not ready ($($health.npu.error)); CPU models will answer. Embeddings need `"model`": `"qwen3-embedding-0.6b`" without the NPU." -ForegroundColor Yellow }
+exit 0
