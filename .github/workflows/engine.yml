@@ -87,7 +87,7 @@ jobs:
           # Only our binaries: the named exes and the llama/ggml/mtmd DLLs we
           # build. NVIDIA's CUDA DLLs are already signed by NVIDIA.
           $files = @()
-          foreach ($exe in 'llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe') { $p = Join-Path 'bin/llama.cpp' $exe; if (Test-Path $p) { $files += (Resolve-Path $p).Path } }
+          foreach ($exe in 'llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe', 'llama-quantize.exe') { $p = Join-Path 'bin/llama.cpp' $exe; if (Test-Path $p) { $files += (Resolve-Path $p).Path } }
           $files += Get-ChildItem 'bin/llama.cpp/*.dll' | Where-Object { $_.Name -match '^(llama|ggml|mtmd)' } | ForEach-Object FullName
           if (-not $files) { throw 'No engine files found to sign' }
           Invoke-TrustedSigning -Endpoint $env:AZURE_SIGNING_ENDPOINT -CodeSigningAccountName $env:AZURE_SIGNING_ACCOUNT -CertificateProfileName $env:AZURE_SIGNING_PROFILE -Files $files -FileDigest SHA256 -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256

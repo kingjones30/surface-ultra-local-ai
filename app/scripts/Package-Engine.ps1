@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path (Join-Path $EngineDir 'llama-server.exe'))) {
     Write-Host "llama-server.exe not found in $EngineDir" -ForegroundColor Red; exit 1
 }
-$names = @('llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe')
+$names = @('llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe', 'llama-quantize.exe')
 $files = @()
 foreach ($n in $names) { $p = Join-Path $EngineDir $n; if (Test-Path $p) { $files += $p } }
 $files += Get-ChildItem (Join-Path $EngineDir '*.dll') -File | ForEach-Object FullName

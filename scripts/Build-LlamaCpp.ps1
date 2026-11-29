@@ -121,7 +121,7 @@ try {
         "cd /d `"$repoDir`"",
         "cmake $($configureArgs -join ' ')",
         'if errorlevel 1 exit /b 1',
-        "cmake --build build-cuda --config Release --target llama-server llama-bench llama-perplexity -j $Jobs",
+        "cmake --build build-cuda --config Release --target llama-server llama-bench llama-perplexity llama-quantize -j $Jobs",
         'exit /b %errorlevel%'
     )
     Set-Content -Path $buildScript -Value $lines -Encoding ascii
@@ -132,7 +132,7 @@ try {
     $binDir = Join-Path $buildDir 'bin'
     if (-not (Test-Path $binDir)) { $binDir = $buildDir }
     New-Item -ItemType Directory -Force $outDir | Out-Null
-    foreach ($exe in 'llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe') {
+    foreach ($exe in 'llama-server.exe', 'llama-bench.exe', 'llama-perplexity.exe', 'llama-quantize.exe') {
         $src = Join-Path $binDir $exe
         if (Test-Path $src) { Copy-Item $src $outDir -Force; Write-Host "copied $exe" }
     }

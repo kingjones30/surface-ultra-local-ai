@@ -16,8 +16,11 @@ One chat model is loaded on the GPU at a time (25–35 GB each; see [docs/hardwa
 | Muse Glimmer 30B fast | Vision plus fast prompt reading | code edit 56.9 tok/s (NVFP4 + DFlash, 15 tokens) | 28.1 GB at 128K | Yes | [Muse Glimmer 30B](docs/recipes/muse-glimmer-30b.md) |
 | Inkling 2 Mini fast | Compact vision MoE, original NVFP4 experts kept | code edit 36.9 tok/s (n-gram drafting) | 35–36 GB at 128K | Yes | [Inkling 2 Mini](docs/recipes/inkling-2-mini.md) |
 | Inkling 2 Mini lossless | Same model, near-lossless weights | code edit 26.1 tok/s (Q8_K_XL, no drafting) | 40–41 GB at 128K | Yes | [Inkling 2 Mini](docs/recipes/inkling-2-mini.md) |
-| MiniCPM-V 4.7 fast | Vision, strongest code-edit drafting, instruct mode | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
+| MiniCPM-V 4.7 fast | Vision, strong code-edit drafting, instruct mode | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
 | MiniCPM-V 4.7 thinking | Same file as fast, reasoning on | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
+| Gemma 4 26B-A4B fast | Best all-round quality of the Gemmas, vision | prose 87.3, code edit 285.8 tok/s (n-gram + MTP 2) | 24.4 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 12B fast | Dense mid-size, vision (build the file yourself for now) | prose 59.1, code edit 298.5 tok/s (n-gram + MTP 3) | 16.9 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 E4B fast | Small and fastest, vision (build the file yourself for now) | prose 107.3, code edit 475.8 tok/s (n-gram + MTP 3) | 8.6 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
 
 Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page.
 

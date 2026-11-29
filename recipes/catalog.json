@@ -318,6 +318,58 @@
         "vision": true,
         "maxPromptTokens": 122880
       }
+    },
+    {
+      "id": "gemma-4-26b-a4b-fast",
+      "title": "Gemma 4 26B-A4B fast",
+      "family": "gemma-4",
+      "summary": "Gemma 4 26B-A4B (MoE, vision) with NVIDIA's calibrated NVFP4 experts and Q8_0 attention, Google's MTP draft head plus n-gram drafting, 256K context.",
+      "highlight": "code edit 285.8 tok/s",
+      "memoryGB": 24.4,
+      "files": [
+        {
+          "role": "model",
+          "repo": "catlilface/Gemma-4-26B-A4B-NVFP4-GGUF",
+          "path": "Gemma4-26b-NVFP4Q8.gguf",
+          "saveAs": "Gemma4-26b-NVFP4Q8.gguf",
+          "size": 15440954816,
+          "sha256": "62e1590ef5aeba9a2101508eb461083f1e050e97a68d61d86ba003c0a857a895"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-gemma-4-26B-A4B-it-F16.gguf",
+          "size": 1193058784,
+          "sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"
+        },
+        {
+          "role": "draft",
+          "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+          "path": "MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf",
+          "saveAs": "mtp-gemma-4-26B-A4B-it-Q8_0.gguf",
+          "size": 461766816,
+          "sha256": "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 64,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Gemma 4 26B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
     }
   ]
 }
