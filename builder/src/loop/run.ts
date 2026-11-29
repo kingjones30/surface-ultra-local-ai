@@ -4,6 +4,7 @@ import { localProviderForRecipe } from '../copilot/driver.js';
 import { buildPrompt } from '../copilot/prompt.js';
 import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch } from '../mxc/decision.js';
 import { previewIsolation } from '../mxc/runtime.js';
+import { loadStandard } from '../gates/standard.js';
 import { getRecipe, loadSettings } from '../settings.js';
 import type { BuildEvent, BuildOptions, GateId, GateReport, RecipeId } from '../types.js';
 import { createLoopDeps, type LoopDeps, type ToolResult } from './deps.js';
@@ -42,6 +43,11 @@ function pcDetail(info: { arm64: boolean; gpu: string | null; driver: string | n
   if (info.memoryGB !== null) parts.push(`memoryGB=${info.memoryGB}`);
   if (info.freeDiskGB !== null) parts.push(`freeDiskGB=${info.freeDiskGB}`);
   return parts.join(' ');
+}
+
+/** Standard gates except `copilot`. That gate checks a registration that does not exist yet. */
+export function gatesBeforeCopilot(recipe: RecipeId, repoRoot: string): GateId[] {
+  return loadStandard(recipe, repoRoot).gates.filter((id) => id !== 'copilot');
 }
 
 function mergeCopilot(main: GateReport, copilot: GateReport): GateReport {
@@ -89,7 +95,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     '1. check_pc',
     '2. download_recipe if a catalog file is missing or the wrong size',
     '3. start_router',
-    '4. run_gates',
+    '4. run_gates for the standard gates except copilot',
     `5. If gates fail: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`,
     options.registerCopilot
       ? '6. If those gates pass: register_copilot, then the copilot gate'
@@ -192,11 +198,18 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
     const router = await step(io, resolved, 'start_router', () => resolved.startRouter());
     if (!router.ok) return fail(router.detail);
 
-    last = await measure(io, resolved, options.recipe);
-    if (!last.pass) {
-      const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs);
-      last = repaired.report;
-      if (repaired.gaveUp || !last.pass) return fail(repaired.summary);
+    const mainGates = gatesBeforeCopilot(options.recipe, resolved.settings.repoRoot);
+    if (mainGates.length === 0) {
+      const at = iso(resolved.now());
+      last = { recipe: options.recipe, startedAt: at, finishedAt: at, gates: [], pass: true };
+      io.log('run_gates: no gates before copilot');
+    } else {
+      last = await measure(io, resolved, options.recipe, mainGates);
+      if (!last.pass) {
+        const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates);
+        last = repaired.report;
+        if (repaired.gaveUp || !last.pass) return fail(repaired.summary);
+      }
     }
 
     if (options.registerCopilot) {

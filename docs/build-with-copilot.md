@@ -185,6 +185,10 @@ For `--local-agent` the builder writes a temporary `providers.json` and sets `CO
 
 `builder/README.md` describes `super-ultra-build run` and `super-ultra-build gates`. A dry run prints the plan, the MXC policy, the broker URL with the bearer token redacted, and the Copilot command that would run inside the container. It does not write config, bind a port, start a container, start Copilot, or change the recipe.
 
+The first `run_gates` used to include the `copilot` gate. That gate checks the Copilot app entry for this router's URL, which does not exist until `register_copilot` has run, and does not exist at all with `--no-register`. The loop then called the agent for a failure it could not fix and rolled the run back. The first gate set is now the standard's gates except `copilot`. After those pass, and only when registration is enabled, the loop runs `register_copilot` and then the `copilot` gate on its own. With `--no-register` that gate is never run, and the run passes when the other gates pass.
+
+Rollback used to restore `config/router.pid` by deleting it when the build had created the file, while the router process was still running. `Stop-Local-Models.ps1` then had no PID to stop. When the journal shows this build started the router, rollback now runs `Stop-Local-Models.ps1` on the saved PID before it restores files, and it does not delete `config/router.pid` while that process is still running. A PID file for a router this build did not start is left as it is.
+
 ## Isolation: MXC
 
 GitHub Copilot CLI runs inside a Microsoft Execution Container started with `@microsoft/mxc-sdk` 1.1.0 (`@microsoft/mxc-sdk/v1`, `spawn()`). The `super-ultra-builder` MCP server stays on the host. It is the only process with access to the repo scripts, the GPU, the models folder, and the Copilot state that lives outside the run. Stdio mode is unchanged and is what the unit tests use. An agent attempt uses streamable HTTP.
@@ -217,8 +221,9 @@ Containment is `processcontainer`. The working directory is this run's agent fol
 
 Filesystem, default deny:
 
-- Read-only: the Copilot CLI install directory, the Node.js install directory, and the directories returned by `getAvailableToolsPolicy` with `containerType: 'processcontainer'` plus the read-only half of `getTemporaryFilesPolicy`.
-- Read-write: the agent folder, the read-write half of the temp policy, and any read-write path the tools policy returns.
+- Read-only: the Copilot CLI install directory, the Node.js install directory (an extra read-only path for smoke commands), and the read-only half of `getTemporaryFilesPolicy`. Directories from `getAvailableToolsPolicy` are not granted.
+- Read-write: the agent folder and the read-write half of the temp policy. Nothing else is read-write.
+- Enumerate (stat and list only, not file contents): the volume root of the agent folder, the Copilot install directory, the temp-policy paths, and any extra read-only path such as the Node install. A volume-root enumerate lets `fs.realpathSync` lstat the drive root. It does not grant read of the files on that drive.
 - Every other path is denied.
 
 `getAvailableToolsPolicy` drops directories under `%WINDIR%`, including System32. Those were not added back. `copilot --version` started without an explicit System32 grant. The temp policy grants the host temp directory, so a write under that directory is not a useful deny test. The smoke test wrote to a sibling of the agent folder under the builder state directory.
@@ -236,7 +241,11 @@ UI: clipboard is `none` and input injection is denied. `ui.disable` is `false`. 
 
 If `getPlatformSupport().isSupported` is false, an agent attempt is refused unless `--allow-unsandboxed` was passed. Gates and the other deterministic steps still run. The flag does not turn the container off when MXC is supported. When the host is unsupported and the flag is set, Copilot is started on the host with the stdio MCP server, which is the previous path.
 
-A Node script file used as the container command fails before the script runs: the loader's `realpath` calls `lstat` on the drive root, and the policy returns `EPERM`. `node -e` does not. The filesystem, broker, and egress probes use `node -e`. The agent command is `copilot.exe`, which is not affected.
+A Node script file used as the container command fails before the script runs: the loader's `realpath` calls `lstat` on the drive root, and a policy with no enumerate grant returns `EPERM`. `node -e` does not walk there. The filesystem, broker, and egress probes use `node -e`.
+
+`copilot --version` exits before that walk, so it succeeded on the old policy. `copilot -p` does not. It extracts the CLI package and loads it as ESM. That loader calls `fs.realpathSync`, which `lstat`s the volume root. On a real prompt the contained process stopped with `EPERM`, `syscall: 'lstat'`, path the drive root. `NODE_OPTIONS=--preserve-symlinks --preserve-symlinks-main` did not change that error.
+
+The fix is `filesystem.enumeratePaths` on those volume roots, passed on the process-container config. A read-only grant of the same root was measured on this PC and not used: with that grant, a file outside the agent folder was readable, and so was a file whose inherited ACL had been removed. The same two reads stayed `EPERM` when the only extra grant was the volume-root enumerate. `C:\Windows\win.ini` was readable on the baseline policy as well, so that read is not evidence either grant opened the drive.
 
 ### Smoke tests on this PC (2026-11-29)
 
@@ -249,6 +258,7 @@ A Node script file used as the container command fails before the script runs: t
 | Write inside the agent folder | Succeeded. A command-line argument that contained a newline was preserved |
 | Broker `POST /mcp` initialize | With the bearer token: HTTP 200 and the `super-ultra-builder` name in the body. Without the token: HTTP 401 |
 | `copilot --version` inside the container | Exit 0. Stdout: `GitHub Copilot CLI 1.0.114.` and `Run 'copilot update' to check for updates.` |
+| `copilot -p "say hi" --model gpt-4.1` inside the container, same policy, environment, and arguments the driver uses (MCP config written, broker bound) | Exit 1, not timed out. No `lstat` and no `EPERM`. The CLI printed a JSON `result` with `exitCode` 1, `premiumRequests` 0, `totalApiDurationMs` 0, `sessionDurationMs` 81, then `Error: No authentication information found` and the three sign-in methods (`/login`, `COPILOT_GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_TOKEN`, `gh auth login`). No GitHub token was set in the builder environment |
 | Egress to a host that is not allowed | `https://example.com/` did not connect (`fetch failed`, code `EACCES`). `https://api.github.com/` returned HTTP 200. The address allow list is enforced |
 
 `ui.disable: true` was measured separately from that file, on the same policy otherwise: `node -e` and `copilot --version` both exited `0xC0000142` with empty stdout and stderr. The same commands exited 0 with `ui.disable: false`.

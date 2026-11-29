@@ -1,10 +1,11 @@
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copilotAppOpenState } from '../src/tools/copilot-app.js';
 import { appendEntry, markResult, readJournal, rollback } from '../src/journal.js';
-import { makeTempRepo, pushEnv, removeTemp } from './helpers.js';
+import { makeTempRepo, pushEnv, removeTemp, worktreeRoot } from './helpers.js';
 
 vi.mock('../src/tools/copilot-app.js', () => ({
   copilotAppOpenState: vi.fn(() => false),
@@ -157,4 +158,90 @@ describe('journal', () => {
     expect(rollback(0)).toBe(1);
     expect(fs.readFileSync(file, 'utf8')).toBe('before');
   });
+
+  it('stops a router this build started before restoring files, and leaves any other running PID', () => {
+    const scripts = path.join(root, 'scripts');
+    fs.mkdirSync(scripts, { recursive: true });
+    const realScripts = path.join(worktreeRoot(), 'scripts');
+    fs.copyFileSync(path.join(realScripts, 'Stop-Local-Models.ps1'), path.join(scripts, 'Stop-Local-Models.ps1'));
+    fs.copyFileSync(path.join(realScripts, 'common.ps1'), path.join(scripts, 'common.ps1'));
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'su-builder-router-'));
+    const exe = path.join(bin, 'llama-server.exe');
+    try {
+      fs.linkSync(process.execPath, exe);
+    } catch {
+      fs.copyFileSync(process.execPath, exe);
+    }
+    const preset = path.join(root, 'config', 'local-models.ini');
+    fs.writeFileSync(preset, '; pid check\n', 'utf8');
+    const started = spawn(exe, ['-e', 'setInterval(() => {}, 1000)', '--', '--models-preset', preset], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    const other = spawn(exe, ['-e', 'setInterval(() => {}, 1000)', '--', '--models-preset', preset], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    const startedPid = started.pid;
+    const otherPid = other.pid;
+    expect(startedPid).toBeTruthy();
+    expect(otherPid).toBeTruthy();
+    const stop = (pid: number | undefined) => {
+      if (!pid) return;
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    };
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+      const pidFile = path.join(root, 'config', 'router.pid');
+      const note = path.join(root, 'config', 'note.txt');
+      fs.writeFileSync(pidFile, `${startedPid}\n`, 'utf8');
+      fs.writeFileSync(note, 'changed', 'utf8');
+      appendEntry('start_router', {}, [
+        { file: pidFile, previous: null },
+        { file: note, previous: 'before' },
+      ]);
+      expect(rollback(0)).toBe(1);
+      expect(processAlive(startedPid!)).toBe(false);
+      expect(fs.existsSync(pidFile)).toBe(false);
+      expect(fs.readFileSync(note, 'utf8')).toBe('before');
+      expect(String(readJournal().at(-1)?.args.note)).toMatch(/Stopped the router this build started/);
+
+      fs.writeFileSync(pidFile, `${otherPid}\n`, 'utf8');
+      fs.writeFileSync(note, 'changed-again', 'utf8');
+      appendEntry('set_preset_value', { recipe: 'qwen3.8-27b-fast' }, [
+        { file: pidFile, previous: null },
+        { file: note, previous: 'kept' },
+      ]);
+      // Keep the earlier start_router entry. This rollback is not undoing that start.
+      expect(rollback(2)).toBe(1);
+      expect(processAlive(otherPid!)).toBe(true);
+      expect(fs.readFileSync(pidFile, 'utf8').trim()).toBe(String(otherPid));
+      expect(fs.readFileSync(note, 'utf8')).toBe('kept');
+      expect(String(readJournal().at(-1)?.args.note)).toMatch(/did not start the running router/);
+    } finally {
+      stop(startedPid);
+      stop(otherPid);
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && ((startedPid && processAlive(startedPid)) || (otherPid && processAlive(otherPid)))) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      }
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          fs.rmSync(bin, { recursive: true, force: true });
+          break;
+        } catch {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+        }
+      }
+    }
+  }, 60_000);
 });
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}

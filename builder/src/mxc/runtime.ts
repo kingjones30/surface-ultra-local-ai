@@ -151,7 +151,12 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
   );
   const request: ContainerRequest = {
     command: input.command,
-    containment: isolation.containment,
+    containment: {
+      type: 'processcontainer',
+      config: isolation.enumeratePaths.length > 0
+        ? { filesystem: { enumeratePaths: isolation.enumeratePaths } }
+        : undefined,
+    },
     filesystem: isolation.filesystem,
     network: isolation.network,
     ui: isolation.ui,

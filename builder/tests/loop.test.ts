@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFilesPresent, reportFileName, type AgentRequest, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
-import { runBuild, type RunOptions } from '../src/loop/run.js';
+import { gatesBeforeCopilot, runBuild, type RunOptions } from '../src/loop/run.js';
 import { loadSettings, type Settings } from '../src/settings.js';
 import type { BuildEvent, GateId, GateReport, PcInfo } from '../src/types.js';
 
@@ -40,6 +40,8 @@ function gate(pass: boolean, id: GateId = 'speed'): GateReport {
     ],
   };
 }
+
+const mainGateList = gatesBeforeCopilot('gemma-4-26b-a4b-fast', loadSettings().repoRoot).join(',');
 
 function options(extra: Partial<RunOptions> = {}): RunOptions {
   return {
@@ -136,11 +138,12 @@ describe('runBuild', () => {
     const done = await run(h);
     expect(done.pass).toBe(true);
     expect(done.report?.pass).toBe(true);
+    expect(mainGateList).not.toContain('copilot');
     expect(h.order).toEqual([
       'check_pc',
       'files',
       'start_router',
-      'gates:gemma-4-26b-a4b-fast:all',
+      `gates:gemma-4-26b-a4b-fast:${mainGateList}`,
       'register:gemma-4-26b-a4b-fast',
       'gates:gemma-4-26b-a4b-fast:copilot',
     ]);
@@ -148,6 +151,45 @@ describe('runBuild', () => {
     expect(h.events.some((event) => event.type === 'rollback')).toBe(false);
     expect(h.events.some((event) => event.type === 'agent')).toBe(false);
     expect(h.logs.some((line) => line.startsWith('report: reports/'))).toBe(true);
+  });
+
+  it('skips the copilot gate when registration is off and runs it only after register_copilot', async () => {
+    const skipped = harness([]);
+    skipped.deps.runGates = async (recipe, opts) => {
+      const ids = opts?.gates ?? [];
+      skipped.order.push(`gates:${recipe}:${ids.join(',') || 'all'}`);
+      if (ids.includes('copilot') || ids.length === 0) return gate(false, 'copilot');
+      return gate(true, 'chat');
+    };
+    const without = await run(skipped, options({ registerCopilot: false }));
+    expect(without.pass).toBe(true);
+    expect(without.summary).toMatch(/Gates passed/);
+    expect(skipped.order.filter((step) => step.startsWith('gates:'))).toEqual([
+      `gates:gemma-4-26b-a4b-fast:${mainGateList}`,
+    ]);
+    expect(skipped.order).not.toContain('register:gemma-4-26b-a4b-fast');
+    expect(skipped.agentRequests).toHaveLength(0);
+    expect(skipped.events.some((event) => event.type === 'rollback')).toBe(false);
+
+    const registered = harness([]);
+    registered.deps.runGates = async (recipe, opts) => {
+      const ids = opts?.gates ?? [];
+      registered.order.push(`gates:${recipe}:${ids.join(',') || 'all'}`);
+      if (ids.length === 1 && ids[0] === 'copilot') return gate(true, 'copilot');
+      if (ids.includes('copilot') || ids.length === 0) return gate(false, 'copilot');
+      return gate(true, 'chat');
+    };
+    const withRegister = await run(registered);
+    expect(withRegister.pass).toBe(true);
+    expect(registered.order).toEqual([
+      'check_pc',
+      'files',
+      'start_router',
+      `gates:gemma-4-26b-a4b-fast:${mainGateList}`,
+      'register:gemma-4-26b-a4b-fast',
+      'gates:gemma-4-26b-a4b-fast:copilot',
+    ]);
+    expect(registered.agentRequests).toHaveLength(0);
   });
 
   it('calls Copilot on a failure and accepts the harness measurement on attempt 2', async () => {

@@ -1,6 +1,6 @@
 // Runs a repo PowerShell script and captures its output. The child inherits this process
 // environment, including every SURFACE_ULTRA_* variable. Timeouts kill that process tree by PID.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { windowsCommand } from '../mxc/command-line.js';
@@ -136,6 +136,39 @@ export function runRepoScript(name: string, args: string[]): Promise<ScriptResul
   }
   const file = path.join(loadSettings().repoRoot, 'scripts', name);
   return runPowershellFile(file, args, SCRIPT_TIMEOUT_MS[name] ?? 60_000);
+}
+
+function scriptResultFromSync(result: SpawnSyncReturns<Buffer>): ScriptResult {
+  const stdout = Buffer.isBuffer(result.stdout) ? decodePowershell(result.stdout) : '';
+  const stderr = Buffer.isBuffer(result.stderr) ? decodePowershell(result.stderr) : '';
+  const timedOut = Boolean(result.error && (result.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
+  if (result.error && !timedOut) {
+    return { code: result.status ?? 1, stdout, stderr: result.error.message || stderr, timedOut: false };
+  }
+  return { code: result.status, stdout, stderr, timedOut };
+}
+
+/**
+ * Synchronous script run for journal rollback, which cannot await.
+ * Same whitelist and PowerShell quoting as runRepoScript.
+ */
+export function runRepoScriptSync(name: string, args: string[] = []): ScriptResult {
+  if (!ALLOWED_SCRIPTS.has(name)) {
+    return { code: 1, stdout: '', stderr: `Unknown script '${name}'.`, timedOut: false };
+  }
+  const file = path.join(loadSettings().repoRoot, 'scripts', name);
+  const timeoutMs = SCRIPT_TIMEOUT_MS[name] ?? 60_000;
+  const commandArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args];
+  const verbatim = process.platform === 'win32';
+  const cwd = fs.existsSync(loadSettings().repoRoot) ? loadSettings().repoRoot : process.cwd();
+  const result = spawnSync('powershell.exe', verbatim ? [windowsCommand(commandArgs)] : commandArgs, {
+    timeout: timeoutMs,
+    windowsHide: true,
+    encoding: 'buffer',
+    cwd,
+    windowsVerbatimArguments: verbatim,
+  });
+  return scriptResultFromSync(result);
 }
 
 /** One Win32 process, looked up by PID. Null when it is not running. */

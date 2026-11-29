@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildCopilotArgs, buildHttpMcpConfig, MCP_CONFIG_FILENAME, redactSecret } from '../src/copilot/command.js';
 import { windowsCommand } from '../src/mxc/command-line.js';
+import { containerEnvironment, githubTokenFromHost, prepareCopilotDirs } from '../src/mxc/home.js';
 import { findExecutable, executeContained, readPlatformSupport } from '../src/mxc/runtime.js';
 import { createBrokerToken, startHttpBroker } from '../src/server.js';
 import { loadSettings } from '../src/settings.js';
@@ -141,6 +143,47 @@ describe('MXC live', () => {
     expect(outcome.timedOut).toBe(false);
     expect(outcome.exitCode).toBe(0);
     expect(outcome.stdout.toLowerCase()).toContain('copilot');
+  });
+
+  it('runs copilot -p far enough to reach authentication', async () => {
+    const exe = findExecutable('copilot');
+    expect(exe, 'copilot on PATH').toBeTruthy();
+    const agent = workDir('agent-prompt');
+    const brokerToken = createBrokerToken();
+    const broker = await startHttpBroker(brokerToken);
+    try {
+      fs.writeFileSync(
+        path.join(agent, MCP_CONFIG_FILENAME),
+        `${JSON.stringify(buildHttpMcpConfig(broker.url, brokerToken), null, 2)}\n`,
+        'utf8',
+      );
+      const dirs = prepareCopilotDirs(agent);
+      const environment = containerEnvironment(dirs, [
+        path.dirname(process.execPath),
+        path.dirname(exe!),
+        process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32') : '',
+      ]);
+      const token = githubTokenFromHost();
+      if (token) environment.COPILOT_GITHUB_TOKEN = token;
+      const outcome = await executeContained({
+        command: windowsCommand([exe!, ...buildCopilotArgs({ cwd: agent, model: 'gpt-4.1', prompt: 'say hi' })]),
+        agentDir: agent,
+        brokerPort: broker.port,
+        timeoutMs: 120_000,
+        environment,
+      });
+      const raw = `${outcome.stdout}\n${outcome.stderr}`;
+      const text = redactSecret(token ? redactSecret(raw, token) : raw, brokerToken);
+      console.log(`LIVE copilot -p exit=${outcome.exitCode} timedOut=${outcome.timedOut} text=${text.replace(/\s+/g, ' ').trim().slice(0, 900)}`);
+      expect(outcome.timedOut).toBe(false);
+      expect(text).not.toMatch(/lstat/i);
+      expect(text).not.toMatch(/EPERM/);
+      const authenticated = /no authentication information found|\/login|COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN/i.test(text);
+      const answered = /assistant\.message|"type":"result"|say hi/i.test(text);
+      expect(authenticated || answered).toBe(true);
+    } finally {
+      await broker.close();
+    }
   });
 
   it('records whether egress to example.com is blocked', async () => {

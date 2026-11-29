@@ -29,8 +29,25 @@ export interface IsolationPolicy {
   network: NetworkPolicy;
   ui: UiPolicy;
   containment: { type: 'processcontainer' };
+  /**
+   * Volume roots the process may stat and list, without read of the files under them.
+   * Node's JavaScript realpath lstats the volume root. A read-only grant of that root
+   * was measured to allow reading files outside the agent folder, so it is not used.
+   */
+  enumeratePaths: string[];
   timeoutMs: number;
   workingDirectory: string;
+}
+
+/** Volume root of each path (`C:\` on Windows). A grant of this root does not include its children. */
+export function volumeRoots(paths: readonly string[]): string[] {
+  const roots: string[] = [];
+  for (const raw of paths) {
+    if (!raw || !raw.trim()) continue;
+    const root = path.parse(path.resolve(raw)).root;
+    if (root) roots.push(root);
+  }
+  return dedupe(roots);
 }
 
 function dedupe(paths: readonly string[]): string[] {
@@ -62,6 +79,16 @@ export function buildIsolationPolicy(input: IsolationPolicyInput): IsolationPoli
     ...input.tempPaths.readonlyPaths,
     ...(input.extraReadonly ?? []),
   ]).filter((item) => !writable.has(item.toLowerCase()));
+  // enumeratePaths is stat and list only. Measured on this PC: it lets `fs.realpathSync` lstat the
+  // volume root, and a file outside the agent folder stays EPERM. readonlyPaths of the same root
+  // allowed that file to be read, so the root is not added there.
+  const enumeratePaths = volumeRoots([
+    input.agentDir,
+    input.copilotInstallDir,
+    ...input.tempPaths.readonlyPaths,
+    ...input.tempPaths.readwritePaths,
+    ...(input.extraReadonly ?? []),
+  ]).filter((item) => !writable.has(item.toLowerCase()));
 
   const loopbackPorts = [{ protocol: 'tcp' as const, port: input.brokerPort }];
   if (input.routerPort !== undefined) loopbackPorts.push({ protocol: 'tcp', port: input.routerPort });
@@ -84,6 +111,7 @@ export function buildIsolationPolicy(input: IsolationPolicyInput): IsolationPoli
     workingDirectory: path.resolve(input.agentDir),
     timeoutMs: input.timeoutMs,
     filesystem: { readonlyPaths, readwritePaths },
+    enumeratePaths,
     network: {
       egress: { default: 'deny', allow },
       // ingress.default deny: the container accepts no inbound connections.
@@ -114,6 +142,9 @@ export function describeIsolationPolicy(policy: IsolationPolicy, brokerUrl: stri
     ...(fsPolicy.readonlyPaths ?? []).map((item) => `  ${item}`),
     'filesystem read-write:',
     ...(fsPolicy.readwritePaths ?? []).map((item) => `  ${item}`),
+    'filesystem enumerate (stat and list only, not file contents):',
+    ...policy.enumeratePaths.map((item) => `  ${item}`),
+    'filesystem: a volume-root enumerate lets realpath lstat the drive root and does not grant read of the drive',
     'filesystem: every other path is denied',
     'network egress default: deny',
     'network egress allow:',

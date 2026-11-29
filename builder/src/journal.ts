@@ -7,6 +7,7 @@ import path from 'node:path';
 import { loadSettings } from './settings.js';
 import type { JournalEntry, ToolName } from './types.js';
 import { copilotAppOpenState } from './tools/copilot-app.js';
+import { runRepoScriptSync } from './tools/run-script.js';
 
 const MAX_UNDO_BYTES = 20_000_000;
 
@@ -246,18 +247,113 @@ function restoreItem(item: { file: string; previous: string | null }, root: stri
   }
 }
 
+function isRouterPid(file: string): boolean {
+  return path.basename(file).toLowerCase() === 'router.pid';
+}
+
+function readRouterPid(file: string): number | null {
+  try {
+    const text = fs.readFileSync(fsPath(file), 'utf8').replace(/^\uFEFF/, '').trim();
+    const line = text.split(/\r?\n/, 1)[0] ?? '';
+    const pid = Number(line.trim());
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    return pid;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the process exists. Signal 0 does not stop it. EPERM still means it is there. */
+function processIsRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function buildStartedRouter(targets: JournalEntry[]): boolean {
+  return targets.some((entry) => entry.tool === 'start_router' && entry.undo.some((item) => isRouterPid(item.file)));
+}
+
+interface RouterPidPlan {
+  /** Resolved router.pid paths whose current process must keep the file. */
+  protect: Set<string>;
+  notes: string[];
+  problems: string[];
+}
+
+/**
+ * A running router's PID file is never deleted out from under it.
+ * When this rollback undoes a start_router that saved the PID, stop that process
+ * through Stop-Local-Models.ps1 first. Any other running PID is left untouched.
+ */
+function planRouterPid(targets: JournalEntry[]): RouterPidPlan {
+  const protect = new Set<string>();
+  const notes: string[] = [];
+  const problems: string[] = [];
+  const pidFiles = new Set<string>();
+  for (const entry of targets) {
+    for (const item of entry.undo) {
+      if (isRouterPid(item.file)) pidFiles.add(path.resolve(item.file));
+    }
+  }
+  if (pidFiles.size === 0) return { protect, notes, problems };
+
+  if (!buildStartedRouter(targets)) {
+    for (const file of pidFiles) {
+      const pid = readRouterPid(file);
+      if (pid !== null && processIsRunning(pid)) {
+        protect.add(file.toLowerCase());
+        if (!notes.includes('Left router.pid in place because this build did not start the running router.')) {
+          notes.push('Left router.pid in place because this build did not start the running router.');
+        }
+      }
+    }
+    return { protect, notes, problems };
+  }
+
+  const settingsPid = path.resolve(path.join(loadSettings().configDir, 'router.pid'));
+  const before = readRouterPid(settingsPid);
+  const aliveBefore = before !== null && processIsRunning(before);
+  if (aliveBefore) {
+    const stopped = runRepoScriptSync('Stop-Local-Models.ps1');
+    if (before !== null && processIsRunning(before)) {
+      if (readRouterPid(settingsPid) !== before) {
+        fs.mkdirSync(fsPath(path.dirname(settingsPid)), { recursive: true });
+        fs.writeFileSync(fsPath(settingsPid), `${before}\n`, 'utf8');
+      }
+      protect.add(settingsPid.toLowerCase());
+      const detail = stopped.stderr.trim() || stopped.stdout.trim();
+      problems.push(detail
+        ? `Could not stop the router this build started, so router.pid was left in place. ${detail}`
+        : 'Could not stop the router this build started, so router.pid was left in place.');
+    } else {
+      notes.push('Stopped the router this build started before restoring files.');
+    }
+  }
+  return { protect, notes, problems };
+}
+
 /** Reverts entries after `toEntry` (default 0 = everything). Returns how many were reverted. */
 export function rollback(toEntry = 0): number {
   if (!Number.isInteger(toEntry) || toEntry < 0) throw new Error('toEntry must be an integer of 0 or more.');
   const root = loadSettings().repoRoot;
   const targets = readJournal().filter((entry) => entry.n > toEntry).sort((a, b) => b.n - a.n);
+  const routerPlan = planRouterPid(targets);
   let reverted = 0;
-  const problems: string[] = [];
+  const problems: string[] = [...routerPlan.problems];
   let copilotBlocked = false;
   for (const entry of targets) {
     if (entry.undo.length === 0) continue;
     let entryOk = true;
     for (const item of [...entry.undo].reverse()) {
+      const resolved = path.resolve(item.file);
+      if (isRouterPid(resolved) && routerPlan.protect.has(resolved.toLowerCase())) {
+        if (routerPlan.problems.length > 0) entryOk = false;
+        continue;
+      }
       const outcome = restoreItem(item, root);
       if (!outcome.ok) {
         entryOk = false;
@@ -268,7 +364,7 @@ export function rollback(toEntry = 0): number {
     if (entryOk) reverted++;
   }
   const noun = reverted === 1 ? 'entry' : 'entries';
-  const note = [`Restored ${reverted} journal ${noun}.`, ...problems].join(' ');
+  const note = [`Restored ${reverted} journal ${noun}.`, ...routerPlan.notes, ...problems].join(' ');
   const recorded = appendEntry('rollback', {
     toEntry,
     reverted,

@@ -73,6 +73,10 @@ describe('isolation policy', () => {
     expect(readable.some((item) => item.replaceAll('\\', '/').endsWith('/tools/bin'))).toBe(false);
     expect(readable.some((item) => item.replaceAll('\\', '/').endsWith('/node'))).toBe(true);
     expect(readable.some((item) => item.replaceAll('\\', '/').endsWith('/agent/run-1'))).toBe(false);
+    const root = policy.enumeratePaths.find((item) => item === 'C:\\' || item.endsWith(':\\'));
+    expect(root).toBeTruthy();
+    expect(writable).not.toContain(root);
+    expect(readable).not.toContain(root);
     const allow = policy.network.egress?.allow ?? [];
     const rendered = JSON.stringify(allow);
     expect(rendered).toContain('127.0.0.1/32');

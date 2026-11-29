@@ -34,10 +34,10 @@ Stdout of `run` is one JSON `BuildEvent` per line (`step`, `gates`, `agent`, `ro
 1. `check_pc`
 2. If a catalog file is missing or its size does not match, `download_recipe`. The size check is in this package (`recipeFilesPresent`). It is not an MCP tool call.
 3. `start_router`
-4. `runGates()` with no gate filter.
-5. While that report fails, and attempts and time remain: one Copilot attempt, then this package calls `runGates()` again. A Copilot error or timeout is still remeasured. Copilot's own `run_gates` tool call is not the result the loop trusts.
-6. When those gates pass and registration is on: `register_copilot`, then `runGates(recipe, { gates: ['copilot'] })`. That gate set has its own attempt budget and shares the same time budget.
-7. If either set is still failing when the attempts or the time run out: `rollback()` with no entry argument (the journal default), then a `done` event with `pass: false` and the last report. A failed `check_pc`, download, or router start also rolls back and does not call Copilot. Success and dry runs do not roll back.
+4. `runGates()` for the standard's gates except `copilot`. That gate checks the Copilot app entry for this router, which does not exist until `register_copilot` runs, so including it here fails a run that is otherwise ready and sends the agent after a failure it cannot fix.
+5. While that report fails, and attempts and time remain: one Copilot attempt, then this package calls `runGates()` again with the same gate list. A Copilot error or timeout is still remeasured. Copilot's own `run_gates` tool call is not the result the loop trusts.
+6. When those gates pass and registration is on: `register_copilot`, then `runGates(recipe, { gates: ['copilot'] })`. That gate set has its own attempt budget and shares the same time budget. With `--no-register`, the `copilot` gate is not run, and the run passes when the other gates pass.
+7. If either set is still failing when the attempts or the time run out: `rollback()` with no entry argument (the journal default), then a `done` event with `pass: false` and the last report. A failed `check_pc`, download, or router start also rolls back and does not call Copilot. Success and dry runs do not roll back. When the journal shows this build started the router, rollback runs `Stop-Local-Models.ps1` on the saved PID before it restores files. It does not delete `config/router.pid` while that process is still running. A PID file for a router this build did not start is left as it is.
 
 ## Where the other lanes plug in
 
