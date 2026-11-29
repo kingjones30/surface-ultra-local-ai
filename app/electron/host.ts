@@ -34,10 +34,16 @@ function repoRoot(): string {
   const dest = path.join(app.getPath('userData'), 'repo');
   const src = path.join(process.resourcesPath, 'repo');
   const marker = path.join(dest, '.copied');
-  if (!fs.existsSync(marker)) {
+  // The marker records which app version the copy came from. After an update (a new version) the bundled scripts,
+  // recipes, standards and builder are copied over again; files only the user creates there (config/settings.json,
+  // overrides, custom recipes, PID files, builder/state) are not in the bundle, so they are kept.
+  const version = app.getVersion();
+  let copiedVersion = '';
+  try { copiedVersion = fs.readFileSync(marker, 'utf8').trim(); } catch { /* first run */ }
+  if (copiedVersion !== version) {
     fs.mkdirSync(dest, { recursive: true });
-    fs.cpSync(src, dest, { recursive: true });
-    fs.writeFileSync(marker, '1');
+    fs.cpSync(src, dest, { recursive: true, force: true });
+    fs.writeFileSync(marker, version);
   }
   ensureBuilderBundle(dest);
   return dest;

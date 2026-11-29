@@ -35,6 +35,7 @@ const config = {
     { from: '.builder-stage/package.json', to: 'repo/builder/package.json' },
     { from: '.builder-stage/node_modules', to: 'repo/builder/node_modules', filter: ['**/*'] },
     { from: '../standards', to: 'repo/standards', filter: ['**/*'] },
+    { from: '../docs/examples', to: 'repo/docs/examples', filter: ['**/*'] },
   ],
   win: {
     target: [{ target: 'nsis', arch: ['arm64'] }],

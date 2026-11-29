@@ -30,13 +30,26 @@ async function copilotAppRunning(): Promise<boolean> {
   return Number.isFinite(count) && count > 0;
 }
 
-async function findPython(): Promise<{ cmd: string; prefix: string[] } | null> {
-  if (pythonCmd !== undefined) return pythonCmd;
-  for (const candidate of [{ cmd: 'py', prefix: ['-3'] }, { cmd: 'python', prefix: [] as string[] }]) {
-    const probe = await execText(candidate.cmd, [...candidate.prefix, '-c', 'import sys']);
-    if (probe.ok) { pythonCmd = candidate; return candidate; }
+/**
+ * Finds a Python that can actually read the app's scripts. The `py` launcher from Microsoft's Python Install Manager
+ * runs as a packaged app, and Windows gives packaged apps a private view of %APPDATA%, where the app keeps its copy of
+ * the scripts: that Python then reports "can't open file". So `python` is tried first, and every candidate must prove
+ * it can see the script file before it is used.
+ */
+async function findPython(probeFile: string): Promise<{ cmd: string; prefix: string[] } | null> {
+  if (pythonCmd) return pythonCmd;
+  const check = 'import os, sys; sys.exit(0 if os.path.exists(sys.argv[1]) else 3)';
+  for (const candidate of [{ cmd: 'python', prefix: [] as string[] }, { cmd: 'py', prefix: ['-3'] }]) {
+    // Ask the launcher or alias for the real interpreter, then run that file directly: started by its own path it is
+    // an ordinary process with the normal view of %APPDATA%.
+    const where = await execText(candidate.cmd, [...candidate.prefix, '-c', 'import sys; print(sys.executable)']);
+    const exe = where.ok ? where.text.trim().split(/\r?\n/).pop()?.trim() ?? '' : '';
+    for (const run of [exe ? { cmd: exe, prefix: [] as string[] } : null, candidate]) {
+      if (!run) continue;
+      const probe = await execText(run.cmd, [...run.prefix, '-c', check, probeFile]);
+      if (probe.ok) { pythonCmd = run; return run; }
+    }
   }
-  pythonCmd = null;
   return null;
 }
 
@@ -87,7 +100,7 @@ export function register(ipc: IpcMain, ctx: Host) {
   ipc.handle('copilot-center:providers', async () => {
     const db = copilotDb();
     if (!fs.existsSync(db)) return { ok: true, missing: true, providers: [] as const, error: null };
-    const py = await findPython();
+    const py = await findPython(path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py'));
     if (!py) return { ok: false, missing: false, providers: [], error: 'Python was not found, so the Copilot provider list could not be read.' };
     const script = path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py');
     const run = await runPython(py, [script, '--list', '--db', db]);
@@ -101,7 +114,7 @@ export function register(ipc: IpcMain, ctx: Host) {
 
   ipc.handle('copilot-center:remove', async (_event, id: string) => {
     if (!id || typeof id !== 'string') return { ok: false, error: 'Choose a provider to remove.' };
-    const py = await findPython();
+    const py = await findPython(path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py'));
     if (!py) return { ok: false, error: 'Python was not found, so the provider was not removed.' };
     const script = path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py');
     const run = await runPython(py, [script, '--remove', '--id', id, '--db', copilotDb()]);
