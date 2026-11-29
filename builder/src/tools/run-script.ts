@@ -99,7 +99,19 @@ export function runProcess(command: string, args: string[], timeoutMs: number): 
     child.on('error', (error) => {
       settle({ code: 1, stdout: stdoutNow(), stderr: error.message, timedOut: false });
     });
+    // A script that starts a long-running program (Start-Local-Models.ps1 starts the router) exits while that program
+    // keeps the inherited stdout/stderr pipes open, so 'close' would never fire. Settle on the script's own exit, after
+    // a short grace period to drain what it printed, and release the pipes.
+    let drain: ReturnType<typeof setTimeout> | undefined;
+    child.on('exit', (code) => {
+      drain = setTimeout(() => {
+        settle({ code, stdout: stdoutNow(), stderr: stderrNow(), timedOut });
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 1500);
+    });
     child.on('close', (code) => {
+      if (drain) clearTimeout(drain);
       settle({ code, stdout: stdoutNow(), stderr: stderrNow(), timedOut });
     });
   });

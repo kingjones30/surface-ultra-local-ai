@@ -115,8 +115,20 @@ function runScript(name: string, args: string[] = []): Promise<number> {
     const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env, cwd: repoRoot(), windowsHide: true });
     child.stdout.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     child.stderr.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
-    child.on('error', (e) => { log(String(e)); resolve(1); });
-    child.on('close', (c) => { log(`Finished with code ${c ?? 1}`); resolve(c ?? 1); });
+    let done = false;
+    const finish = (c: number | null) => {
+      if (done) return;
+      done = true;
+      log(`Finished with code ${c ?? 1}`);
+      resolve(c ?? 1);
+    };
+    child.on('error', (e) => { log(String(e)); finish(1); });
+    // Start-Local-Models.ps1 / Start-AI-Services.ps1 start long-running servers that inherit the script's output
+    // pipes, so 'close' never fires. Finish on the script's own exit after a short drain, then release the pipes.
+    child.on('exit', (c) => {
+      setTimeout(() => { finish(c); child.stdout?.destroy(); child.stderr?.destroy(); }, 1500);
+    });
+    child.on('close', (c) => finish(c));
   });
 }
 
