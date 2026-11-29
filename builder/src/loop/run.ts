@@ -1,14 +1,18 @@
 import path from 'node:path';
-import { buildMcpConfig, buildCopilotArgs, formatCopilotCommand, MCP_CONFIG_FILENAME } from '../copilot/command.js';
+import { buildCopilotArgs, buildHttpMcpConfig, formatCopilotCommand, MCP_CONFIG_FILENAME } from '../copilot/command.js';
 import { localProviderForRecipe } from '../copilot/driver.js';
 import { buildPrompt } from '../copilot/prompt.js';
+import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch } from '../mxc/decision.js';
+import { previewIsolation } from '../mxc/runtime.js';
 import { getRecipe, loadSettings } from '../settings.js';
 import type { BuildEvent, BuildOptions, GateId, GateReport, RecipeId } from '../types.js';
-import { createLoopDeps, serverJsPath, type LoopDeps, type ToolResult } from './deps.js';
+import { createLoopDeps, type LoopDeps, type ToolResult } from './deps.js';
 
 export interface RunOptions extends BuildOptions {
   /** Use the router model as the agent. Allowed only when `model` is this recipe. */
   localAgent?: boolean;
+  /** When MXC platform support is false, run Copilot on the host. Ignored when MXC can start. */
+  allowUnsandboxed?: boolean;
 }
 
 export interface LoopIO {
@@ -68,7 +72,18 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     : undefined;
   const providersPath = path.join(cwd, 'providers.json');
   const commandLine = formatCopilotCommand(args, options.localAgent ? `COPILOT_PROVIDERS_CONFIG=${providersPath}` : undefined);
-  const mcp = buildMcpConfig(serverJsPath(deps.settings), deps.settings.repoRoot);
+  const mcp = buildHttpMcpConfig('http://127.0.0.1:<port>/mcp', '<redacted>');
+  let isolation = '';
+  try {
+    isolation = previewIsolation({
+      agentDir: cwd,
+      timeBudgetMin: options.timeBudgetMin,
+      localRouterPort: options.localAgent ? deps.settings.routerPort : undefined,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    isolation = `Isolation: MXC\npolicy helpers unavailable: ${message}\nBroker URL: http://127.0.0.1:<port>/mcp\nAuthorization: Bearer <redacted>\nThe command below runs inside the MXC container. It is not a direct host launch.`;
+  }
   const lines = [
     `Plan for ${options.recipe}`,
     '1. check_pc',
@@ -83,6 +98,8 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     options.localAgent
       ? 'Agent: the local router model (same recipe). One model is loaded at a time.'
       : 'Agent: a Copilot-hosted model. A different local model cannot be the agent while this recipe is loaded.',
+    '',
+    isolation,
     '',
     'Copilot command:',
     commandLine,
@@ -280,27 +297,35 @@ async function repair(
     const timeoutMs = Math.max(0, budgetMs - (deps.now() - startedMs));
     io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'start' });
     io.log(`agent attempt ${attempt} of ${options.maxAttempts}`);
-    try {
-      const result = await deps.runAgent({
-        recipe: options.recipe,
-        model: options.model,
-        localAgent: options.localAgent === true,
-        report,
-        timeoutMs,
-      });
-      io.emit({
-        type: 'agent',
-        at: iso(deps.now()),
-        attempt,
-        status: result.error || result.timedOut ? 'error' : 'done',
-        summary: result.summary,
-        toolCalls: result.toolCalls,
-      });
-      io.log(`agent attempt ${attempt}: ${result.summary}`);
-    } catch (err) {
-      const summary = err instanceof Error ? err.message : String(err);
-      io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
-      io.log(`agent attempt ${attempt}: ${summary}`);
+    const supported = deps.mxcSupported ? deps.mxcSupported() : true;
+    const launch = decideAgentLaunch(supported, options.allowUnsandboxed === true);
+    if (launch === 'refuse') {
+      io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: UNSUPPORTED_AGENT_SUMMARY });
+      io.log(`agent attempt ${attempt}: ${UNSUPPORTED_AGENT_SUMMARY}`);
+    } else {
+      try {
+        const result = await deps.runAgent({
+          recipe: options.recipe,
+          model: options.model,
+          localAgent: options.localAgent === true,
+          report,
+          timeoutMs,
+          unsandboxed: launch === 'unsandboxed',
+        });
+        io.emit({
+          type: 'agent',
+          at: iso(deps.now()),
+          attempt,
+          status: result.error || result.timedOut ? 'error' : 'done',
+          summary: result.summary,
+          toolCalls: result.toolCalls,
+        });
+        io.log(`agent attempt ${attempt}: ${result.summary}`);
+      } catch (err) {
+        const summary = err instanceof Error ? err.message : String(err);
+        io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
+        io.log(`agent attempt ${attempt}: ${summary}`);
+      }
     }
     report = await measure(io, deps, options.recipe, gates);
     if (report.pass) return { report, gaveUp: false, summary: 'Gates passed' };

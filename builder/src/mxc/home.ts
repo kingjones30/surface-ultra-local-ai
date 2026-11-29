@@ -1,0 +1,90 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/**
+ * Directory Copilot uses for configuration and session state.
+ * `copilot help environment` names COPILOT_HOME. When it is unset, the CLI
+ * uses `$HOME/.copilot`. COPILOT_CACHE_HOME is separate and is not moved by
+ * COPILOT_HOME; on Windows its default is `%LOCALAPPDATA%\copilot`.
+ */
+export function copilotStateSource(): string {
+  const override = process.env.COPILOT_HOME?.trim();
+  if (override) return override;
+  return path.join(os.homedir(), '.copilot');
+}
+
+export interface CopilotDirs {
+  home: string;
+  cache: string;
+  localAppData: string;
+  appData: string;
+  temp: string;
+}
+
+/**
+ * Fresh, empty per-run directories inside the agent folder. Nothing is copied from the user's own Copilot home:
+ * it can hold many gigabytes (models, plugins) plus chat history and tool sign-ins that the agent must not see.
+ * The agent signs in with a token passed in its environment instead (see githubTokenFromHost).
+ */
+export function prepareCopilotDirs(agentDir: string): CopilotDirs {
+  const dirs: CopilotDirs = {
+    home: path.join(agentDir, 'copilot-home'),
+    cache: path.join(agentDir, 'copilot-cache'),
+    localAppData: path.join(agentDir, 'localappdata'),
+    appData: path.join(agentDir, 'appdata'),
+    temp: path.join(agentDir, 'tmp'),
+  };
+  for (const dir of [agentDir, dirs.home, dirs.cache, dirs.localAppData, dirs.appData, dirs.temp]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dirs;
+}
+
+/** Removes the per-run directories (and the files that held the broker token) after an attempt. */
+export function cleanupCopilotDirs(agentDir: string, dirs: CopilotDirs, extraFiles: string[] = []): void {
+  for (const dir of [dirs.home, dirs.cache, dirs.localAppData, dirs.appData, dirs.temp]) {
+    if (path.resolve(dir).startsWith(path.resolve(agentDir))) fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const file of extraFiles) {
+    if (path.resolve(file).startsWith(path.resolve(agentDir))) fs.rmSync(file, { force: true });
+  }
+}
+
+/**
+ * The GitHub token the agent uses, read from the builder's own environment (COPILOT_GITHUB_TOKEN, then GH_TOKEN, then
+ * GITHUB_TOKEN, the order Copilot CLI documents). It is passed to the container in memory only, never written to disk.
+ */
+export function githubTokenFromHost(): string | undefined {
+  for (const name of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) {
+    const value = process.env[name]?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
+export function containerEnvironment(dirs: CopilotDirs, pathEntries: string[], extra: Record<string, string> = {}): Record<string, string> {
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot) throw new Error('SystemRoot is not set. MXC on Windows rejects a request without it.');
+  const env: Record<string, string> = {
+    SystemRoot: systemRoot,
+    windir: systemRoot,
+    SystemDrive: process.env.SystemDrive || systemRoot.slice(0, 2),
+    COMSPEC: path.join(systemRoot, 'System32', 'cmd.exe'),
+    PATHEXT: process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD',
+    PATH: pathEntries.filter(Boolean).join(path.delimiter),
+    LOCALAPPDATA: dirs.localAppData,
+    APPDATA: dirs.appData,
+    USERPROFILE: path.dirname(dirs.home),
+    HOME: path.dirname(dirs.home),
+    HOMEDRIVE: process.env.HOMEDRIVE || process.env.SystemDrive || 'C:',
+    HOMEPATH: '\\',
+    TEMP: dirs.temp,
+    TMP: dirs.temp,
+    COPILOT_HOME: dirs.home,
+    COPILOT_CACHE_HOME: dirs.cache,
+    COPILOT_AUTO_UPDATE: 'false',
+  };
+  for (const [key, value] of Object.entries(extra)) env[key] = value;
+  return env;
+}

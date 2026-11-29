@@ -4,6 +4,8 @@ import { localProviderForRecipe, runCopilot, type CopilotRunResult } from '../co
 import { buildPrompt } from '../copilot/prompt.js';
 import { runGates } from '../gates/index.js';
 import { rollback } from '../journal.js';
+import { readPlatformSupport, runContainedCopilot } from '../mxc/runtime.js';
+import { startHttpBroker } from '../server.js';
 import { getRecipe, loadSettings, recipeFilePath, type Settings } from '../settings.js';
 import type { GateId, GateReport, PcInfo, RecipeId } from '../types.js';
 
@@ -19,6 +21,8 @@ export interface AgentRequest {
   localAgent: boolean;
   report: GateReport;
   timeoutMs: number;
+  /** Host launch. Set only when MXC is unavailable and --allow-unsandboxed was given. */
+  unsandboxed?: boolean;
 }
 
 export interface LoopDeps {
@@ -33,6 +37,11 @@ export interface LoopDeps {
   rollback: (toEntry?: number) => number;
   runAgent: (request: AgentRequest) => Promise<CopilotRunResult>;
   writeReport: (report: GateReport, atIso: string) => string;
+  /**
+   * False when this host cannot start an MXC container. Omitted in tests that
+   * inject runAgent, which are treated as supported so they keep calling it.
+   */
+  mxcSupported?: () => boolean;
 }
 
 type ToolModule = Record<string, unknown>;
@@ -105,6 +114,7 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
     runGates,
     rollback,
     writeReport: (report, atIso) => writeGateReport(settings, report, atIso),
+    mxcSupported: () => readPlatformSupport().isSupported,
     runAgent: async (request) => {
       const recipe = getRecipe(request.recipe, settings);
       const cwd = path.join(settings.stateDir, 'agent', agentDirName(request.recipe, request.report.finishedAt));
@@ -117,15 +127,42 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
             vision: recipe.copilot.vision,
           })
         : undefined;
-      return runCopilot({
-        cwd,
-        model: request.model,
-        prompt: buildPrompt(recipe, request.report),
-        serverJs: serverJsPath(settings),
-        repoRoot: settings.repoRoot,
-        timeoutMs: request.timeoutMs,
-        localProvider,
-      });
+      const prompt = buildPrompt(recipe, request.report);
+      if (request.unsandboxed) {
+        return runCopilot({
+          cwd,
+          model: request.model,
+          prompt,
+          serverJs: serverJsPath(settings),
+          repoRoot: settings.repoRoot,
+          timeoutMs: request.timeoutMs,
+          localProvider,
+        });
+      }
+      if (request.timeoutMs <= 0) {
+        return {
+          commandLine: 'mxc',
+          args: [],
+          exitCode: null,
+          timedOut: true,
+          toolCalls: 0,
+          summary: 'No time left in the build budget',
+        };
+      }
+      const broker = await startHttpBroker();
+      try {
+        return await runContainedCopilot({
+          cwd,
+          model: request.model,
+          prompt,
+          timeoutMs: request.timeoutMs,
+          localProvider,
+          broker: { url: broker.url, token: broker.token, port: broker.port },
+          routerPort: settings.routerPort,
+        });
+      } finally {
+        await broker.close();
+      }
     },
   };
 }

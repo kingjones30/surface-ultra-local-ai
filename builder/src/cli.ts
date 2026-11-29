@@ -13,12 +13,13 @@ export type CliRequest =
 
 export type ParseResult = { ok: true; request: CliRequest } | { ok: false; message: string };
 
-const HELP = `super-ultra-build run --recipe <id> --model <id> [--max-attempts 5] [--time-budget 90] [--no-register] [--dry-run] [--local-agent]
+const HELP = `super-ultra-build run --recipe <id> --model <id> [--max-attempts 5] [--time-budget 90] [--no-register] [--dry-run] [--local-agent] [--allow-unsandboxed]
 super-ultra-build gates --recipe <id>
 
 run    Set up a recipe. Copilot may change presets only through the builder MCP tools. runGates() decides what passed.
 gates  Run runGates once and print the report.
---local-agent  Use the router as the Copilot model. --model must be the same recipe id.`;
+--local-agent  Use the router as the Copilot model. --model must be the same recipe id.
+--allow-unsandboxed  If MXC cannot start on this host, run Copilot on the host. Ignored when MXC is supported.`;
 
 function takeValue(argv: string[], i: number, flag: string): { value: string; next: number } | { error: string } {
   const current = argv[i] ?? '';
@@ -46,6 +47,7 @@ export function parseArgs(argv: string[]): ParseResult {
   let registerCopilot = true;
   let dryRun = false;
   let localAgent = false;
+  let allowUnsandboxed = false;
   let runFlags = false;
 
   for (let i = 1; i < argv.length; i += 1) {
@@ -53,6 +55,7 @@ export function parseArgs(argv: string[]): ParseResult {
     if (arg === '--no-register') { registerCopilot = false; runFlags = true; continue; }
     if (arg === '--dry-run') { dryRun = true; runFlags = true; continue; }
     if (arg === '--local-agent') { localAgent = true; runFlags = true; continue; }
+    if (arg === '--allow-unsandboxed') { allowUnsandboxed = true; runFlags = true; continue; }
     if (arg === '--recipe' || arg.startsWith('--recipe=')) {
       const got = takeValue(argv, i, '--recipe');
       if ('error' in got) return { ok: false, message: got.error };
@@ -100,7 +103,7 @@ export function parseArgs(argv: string[]): ParseResult {
   if (localAgent && model !== recipe) {
     return { ok: false, message: `--local-agent requires --model ${recipe}, the recipe being tuned. The router loads one model at a time.` };
   }
-  const options: BuildOptions & { localAgent?: boolean } = {
+  const options: BuildOptions & { localAgent?: boolean; allowUnsandboxed?: boolean } = {
     recipe,
     model,
     maxAttempts,
@@ -109,6 +112,7 @@ export function parseArgs(argv: string[]): ParseResult {
     dryRun,
     localAgent,
   };
+  if (allowUnsandboxed) options.allowUnsandboxed = true;
   return { ok: true, request: { kind: 'run', options } };
 }
 

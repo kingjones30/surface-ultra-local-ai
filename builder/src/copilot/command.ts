@@ -34,6 +34,39 @@ export function buildMcpConfig(serverJs: string, repoRoot: string): McpServerCon
   };
 }
 
+/** HTTP MCP server, the shape `copilot help mcp` documents for a remote server. */
+export interface HttpMcpServerConfig {
+  mcpServers: {
+    'super-ultra-builder': {
+      type: 'http';
+      url: string;
+      headers: { Authorization: string };
+      tools: ['*'];
+      deferTools: 'never';
+    };
+  };
+}
+
+export function buildHttpMcpConfig(url: string, token: string): HttpMcpServerConfig {
+  return {
+    mcpServers: {
+      'super-ultra-builder': {
+        type: 'http',
+        url,
+        headers: { Authorization: `Bearer ${token}` },
+        tools: ['*'],
+        deferTools: 'never',
+      },
+    },
+  };
+}
+
+/** Replace a bearer token so logs and dry-run text can be shown. */
+export function redactSecret(text: string, secret: string): string {
+  if (!secret) return text;
+  return text.split(secret).join('<redacted>');
+}
+
 export interface ProvidersConfig {
   providers: { name: string; type: 'openai'; baseUrl: string }[];
   models: {

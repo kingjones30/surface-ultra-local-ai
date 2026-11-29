@@ -1,7 +1,12 @@
-// MCP stdio server. stdout is the protocol stream; do not write logs there.
+// MCP server. The entrypoint speaks stdio. A build run starts startHttpBroker instead,
+// on 127.0.0.1, and Copilot (inside MXC) calls it over streamable HTTP.
+// stdout is the stdio protocol stream; do not write logs there.
+import http from 'node:http';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { checkPc } from './tools/check-pc.js';
@@ -118,6 +123,185 @@ export function createServer(): McpServer {
   server.registerTool('read_log', { description: DESCRIPTIONS.read_log, inputSchema: toolInputSchemas.read_log }, async (args) => call(() => Promise.resolve(readLog(args.source, args.lines ?? 200))));
   server.registerTool('rollback', { description: DESCRIPTIONS.rollback, inputSchema: toolInputSchemas.rollback }, async (args) => call(() => Promise.resolve(rollbackTool(args.toEntry ?? 0))));
   return server;
+}
+
+export function createBrokerToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export interface HttpBroker {
+  port: number;
+  url: string;
+  token: string;
+  close: () => Promise<void>;
+}
+
+function bearerMatches(header: string | string[] | undefined, token: string): boolean {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (!raw) return false;
+  const match = /^Bearer (.+)$/i.exec(raw.trim());
+  if (!match?.[1]) return false;
+  const presented = Buffer.from(match[1]);
+  const expected = Buffer.from(token);
+  if (presented.length !== expected.length) return false;
+  return timingSafeEqual(presented, expected);
+}
+
+function loopbackHost(value: string | undefined, port: number): boolean {
+  if (!value) return false;
+  const host = value.trim().toLowerCase();
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}` || host === `[::1]:${port}`;
+}
+
+function readBody(req: http.IncomingMessage, limit: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error('request body is too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve(undefined);
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent) return;
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'content-length': Buffer.byteLength(payload),
+    connection: 'close',
+  });
+  res.end(payload);
+}
+
+/**
+ * Streamable HTTP MCP broker bound to 127.0.0.1 on a free port.
+ * Every /mcp request must carry this run's bearer token. Stdio is unchanged.
+ */
+export async function startHttpBroker(token: string = createBrokerToken()): Promise<HttpBroker> {
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; mcp: McpServer }>();
+  let port = 0;
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (!loopbackHost(req.headers.host, port)) {
+        sendJson(res, 403, { error: 'forbidden' });
+        return;
+      }
+      const origin = req.headers.origin;
+      if (typeof origin === 'string' && origin.length > 0) {
+        let originHost = '';
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          sendJson(res, 403, { error: 'forbidden' });
+          return;
+        }
+        if (!loopbackHost(originHost, port)) {
+          sendJson(res, 403, { error: 'forbidden' });
+          return;
+        }
+      }
+      if (!bearerMatches(req.headers.authorization, token)) {
+        res.setHeader('www-authenticate', 'Bearer');
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+      if (pathname !== '/mcp') {
+        sendJson(res, 404, { error: 'not found' });
+        return;
+      }
+      const method = req.method ?? 'GET';
+      if (method !== 'POST' && method !== 'GET' && method !== 'DELETE') {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return;
+      }
+      const sessionHeader = req.headers['mcp-session-id'];
+      const sessionId = Array.isArray(sessionHeader) ? sessionHeader[0] : sessionHeader;
+      const body = method === 'POST' ? await readBody(req, 4 * 1024 * 1024) : undefined;
+      if (sessionId) {
+        const existing = sessions.get(sessionId);
+        if (!existing) {
+          sendJson(res, 404, { error: 'session not found' });
+          return;
+        }
+        await existing.transport.handleRequest(req, res, body);
+        return;
+      }
+      if (method !== 'POST') {
+        sendJson(res, 400, { error: 'expected an initialize request' });
+        return;
+      }
+      const mcp = createServer();
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        enableJsonResponse: true,
+        onsessioninitialized: (id) => {
+          sessions.set(id, { transport, mcp });
+        },
+        onsessionclosed: (id) => {
+          sessions.delete(id);
+        },
+      });
+      transport.onclose = () => {
+        const id = transport.sessionId;
+        if (id) sessions.delete(id);
+      };
+      await mcp.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } catch {
+      sendJson(res, 400, { error: 'bad request' });
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        reject(new Error('broker did not bind to 127.0.0.1'));
+        return;
+      }
+      port = address.port;
+      resolve();
+    });
+  });
+
+  return {
+    port,
+    url: `http://127.0.0.1:${port}/mcp`,
+    token,
+    close: async () => {
+      for (const session of sessions.values()) {
+        await session.transport.close().catch(() => undefined);
+        await session.mcp.close().catch(() => undefined);
+      }
+      sessions.clear();
+      if (!server.listening) return;
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
+  };
 }
 
 export async function main(): Promise<void> {
