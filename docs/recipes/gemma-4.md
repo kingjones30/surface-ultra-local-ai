@@ -25,7 +25,7 @@ yourself with the commands under "Build the 12B and E4B files".
 | Model | File | Size | Source |
 |---|---|---|---|
 | 26B-A4B | `Gemma4-26b-NVFP4Q8.gguf` | 14.4 GB | [catlilface/Gemma-4-26B-A4B-NVFP4-GGUF](https://huggingface.co/catlilface/Gemma-4-26B-A4B-NVFP4-GGUF): a GGUF of [nvidia/Gemma-4-26B-A4B-NVFP4](https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4) |
-| 26B-A4B | `mtp-gemma-4-26B-A4B-it-Q8_0.gguf` (draft head), `mmproj-F16.gguf` (vision) | 0.43 GB, 1.11 GB | [unsloth/gemma-4-26B-A4B-it-GGUF](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) |
+| 26B-A4B | `mtp-gemma-4-26B-A4B-it-Q8_0.gguf` (draft head), `mmproj-F16.gguf` (vision) | 0.46 GB, 1.19 GB | [unsloth/gemma-4-26B-A4B-it-GGUF](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) |
 | 12B | `gemma-4-12b-it-NVFP4-Q8A.gguf` | 7.8 GB | built from [unsloth/gemma-4-12b-it-GGUF](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) BF16 (below); draft head and projector from the same repo |
 | E4B | `gemma-4-E4B-it-NVFP4-Q8A.gguf` | 5.3 GB | built from [unsloth/gemma-4-E4B-it-GGUF](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) BF16 (below); draft head and projector from the same repo |
 
