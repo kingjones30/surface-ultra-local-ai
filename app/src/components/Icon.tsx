@@ -1,13 +1,14 @@
 import {
-  ArrowRight, BookOpen, Check, ChevronRight, Cpu, Download, ExternalLink, Eye, FileText,
-  FolderOpen, Gauge, Hammer, HardDrive, Home, LayoutGrid, Loader2, MemoryStick, MessagesSquare,
+  ArrowRight, AudioWaveform, BookOpen, Check, ChevronRight, Cpu, Download, ExternalLink, Eye, FileText,
+  FolderOpen, Gauge, Hammer, HardDrive, Home, LayoutGrid, Loader2, MemoryStick, MessagesSquare, Mic,
   Minus, MonitorCheck, MoreHorizontal, Package, Pause, Play, Plug, RotateCcw, ScrollText,
-  Send, Settings, ShieldCheck, Sparkles, Square, Trash2, X, Zap, type LucideIcon,
+  Search, Send, Settings, ShieldCheck, Sparkles, Square, Trash2, Volume2, X, Zap, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS = {
   welcome: Sparkles, home: Home, check: MonitorCheck, essentials: Package, engine: Zap,
   models: LayoutGrid, copilot: Plug, settings: Settings, guide: BookOpen, logs: ScrollText,
+  voice: AudioWaveform, mic: Mic, speak: Volume2, search: Search,
   x: X, minus: Minus, maximise: Square, arrow: ArrowRight, chevron: ChevronRight, checkmark: Check,
   shield: ShieldCheck, gauge: Gauge, chat: MessagesSquare, eye: Eye, disk: HardDrive,
   memory: MemoryStick, cpu: Cpu, download: Download, folder: FolderOpen, build: Hammer,

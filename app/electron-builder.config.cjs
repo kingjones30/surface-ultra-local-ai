@@ -27,6 +27,8 @@ const config = {
   extraResources: [
     { from: '../scripts', to: 'repo/scripts', filter: ['**/*'] },
     { from: '../recipes', to: 'repo/recipes', filter: ['**/*'] },
+    { from: '../services', to: 'repo/services', filter: ['**/*', '!**/__pycache__/**', '!.venv/**'] },
+    { from: '../npu', to: 'repo/npu', filter: ['**/*', '!**/__pycache__/**'] },
     { from: '../config/settings.example.json', to: 'repo/config/settings.example.json' },
   ],
   win: {

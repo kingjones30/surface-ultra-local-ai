@@ -17,11 +17,13 @@ import { ModelDetails } from './screens/ModelDetails';
 import { Copilot } from './screens/Copilot';
 import { Home } from './screens/Home';
 import { SettingsPage } from './screens/SettingsPage';
+import { VoiceSearch } from './screens/VoiceSearch';
 
 const NAV: { id: Page; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', icon: 'home' }, { id: 'check', label: 'Check this PC', icon: 'check' },
   { id: 'essentials', label: 'Essentials', icon: 'essentials' }, { id: 'engine', label: 'AI engine', icon: 'engine' },
   { id: 'models', label: 'Models', icon: 'models' }, { id: 'copilot', label: 'Connect to Copilot', icon: 'copilot' },
+  { id: 'voice', label: 'Voice & Search', icon: 'voice' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 const FALLBACK_BRAND: Brand = { productName: 'Super Ultra', tagline: 'Local AI for the Surface Laptop Ultra', accent: '#7c5cff', accent2: '#00c2ff', accent3: '#ff5ca8', repoUrl: '', engineUrl: '', engineSha256: '' };
@@ -123,6 +125,7 @@ export default function App() {
               {page === 'models' && <Models recipes={recipes} progress={progress} fileState={fileState} freeBytes={freeBytes} refresh={refreshFiles} setDetail={setDetail} brand={brand} catalogMeta={catalogMeta} />}
               {page === 'copilot' && <Copilot recipes={downloaded} run={run} onConnected={() => { const next = { ...settings, copilotConnected: true }; setSettings(next); if (!preview) invoke('settings:save', next).catch(() => undefined); }} />}
               {page === 'home' && <Home settings={settings} downloaded={downloaded} run={run} go={setPage} />}
+              {page === 'voice' && <VoiceSearch run={run} busy={busy} />}
               {page === 'settings' && <SettingsPage settings={settings} setSettings={setSettings} brand={brand} />}
             </motion.div>
           </AnimatePresence>

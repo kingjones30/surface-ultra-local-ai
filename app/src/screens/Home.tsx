@@ -7,12 +7,14 @@ import type { Page, RunFn } from '../types';
 
 export function Home({ settings, downloaded, run, go }: { settings: Settings; downloaded: Recipe[]; run: RunFn; go: (p: Page) => void }) {
   const [router, setRouter] = useState<any>(null); const [startup, setStartup] = useState<boolean | null>(null);
+  const [voiceHealth, setVoiceHealth] = useState<{ running: boolean; npuReady?: boolean; npuError?: string | null; error?: string } | null>(null);
   const [chat, setChat] = useState<{ role: string; text: string }[]>([]); const [input, setInput] = useState('');
   const [toks, setToks] = useState<string>('—'); const [sending, setSending] = useState(false);
   const refresh = useCallback(() => {
     if (preview) return;
     invoke('router:status').then(setRouter).catch(() => setRouter({ running: false, loaded: [] }));
     invoke<boolean>('startup:status').then(setStartup).catch(() => setStartup(null));
+    invoke<any>('services:health').then(setVoiceHealth).catch(() => setVoiceHealth({ running: false }));
   }, []);
   useEffect(() => { refresh(); const t = setInterval(refresh, 8000); return () => clearInterval(t); }, [refresh]);
 
@@ -55,6 +57,10 @@ export function Home({ settings, downloaded, run, go }: { settings: Settings; do
           <Button variant="primary" onClick={() => run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', startup ? ['-Remove'] : []); refresh(); })}>{startup ? 'Turn off' : 'Turn on'}</Button></Card>
         <Card hover><h3>GitHub Copilot</h3><p className="muted">Chat with your local models in Copilot.</p>
           <div className="row"><Button variant="primary" onClick={() => run('open', () => invoke('copilot:open'))}>Open Copilot</Button><Button onClick={() => go('copilot')}>Connect models</Button></div></Card>
+        <Card hover><h3><Icon name="voice" size={17} /> Voice &amp; Search</h3>
+          <p className={voiceHealth?.running ? 'ok' : 'muted'}>{preview ? 'Unavailable in preview' : voiceHealth === null ? 'Checking…' : voiceHealth.running ? `Running · ${voiceHealth.npuReady ? 'NPU ready' : `NPU not ready${voiceHealth.npuError ? `: ${voiceHealth.npuError}` : ''}`}` : 'Stopped'}</p>
+          <p className="muted">Speech and search on the NPU, beside the GPU chat model.</p>
+          <div className="row"><Button variant="primary" onClick={() => go('voice')}>Open Voice &amp; Search</Button></div></Card>
       </div>
       <div className="card wide chat"><h3>Try it</h3>
         <div className="chatlog">{chat.length === 0

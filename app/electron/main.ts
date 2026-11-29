@@ -104,6 +104,111 @@ function httpGet(url: string): Promise<any> {
   return new Promise((resolve, reject) => { http.get(url, (res) => { let d = ''; res.on('data', (c) => d += c); res.on('end', () => { try { resolve(JSON.parse(d)); } catch { reject(new Error('bad json')); } }); }).on('error', reject); });
 }
 
+/* ---- Voice & Search (NPU) services: same paths/settings as scripts/common.ps1 ---- */
+function expandWinEnv(p: string): string {
+  return p.replace(/%([^%]+)%/g, (_m, k) => process.env[k] ?? `%${k}%`);
+}
+function toAbsolute(p: string, base: string): string {
+  const expanded = expandWinEnv(p);
+  return path.isAbsolute(expanded) ? expanded : path.join(base, expanded);
+}
+interface ServicesSettings { servicesDir: string; servicesPort: number; tensorRtDir: string; servicesPython: string; cudlaDll: string }
+function servicesSettings(): ServicesSettings {
+  const root = repoRoot();
+  const values: Record<string, string | number> = { ServicesDir: '%USERPROFILE%\\models\\surface-ultra\\services', ServicesPort: 9940 };
+  for (const name of ['settings.example.json', 'settings.json']) {
+    try {
+      const json = JSON.parse(fs.readFileSync(path.join(root, 'config', name), 'utf8'));
+      for (const k of Object.keys(values)) if (json[k] !== undefined) values[k] = json[k];
+    } catch { /* defaults stand */ }
+  }
+  for (const k of Object.keys(values)) {
+    const envValue = process.env[`SURFACE_ULTRA_${k.toUpperCase()}`];
+    if (envValue && envValue.trim()) values[k] = k === 'ServicesPort' ? Number(envValue) || 9940 : envValue;
+  }
+  return {
+    servicesDir: toAbsolute(String(values.ServicesDir), root),
+    servicesPort: Number(values.ServicesPort) || 9940,
+    tensorRtDir: path.join(root, 'bin', 'tensorrt'),
+    servicesPython: path.join(root, 'services', '.venv', 'Scripts', 'python.exe'),
+    cudlaDll: path.join(root, 'bin', 'cudla', 'bin', 'arm64', 'cudla.dll'),
+  };
+}
+const NPU_WEIGHTS = [
+  { repo: 'ibm-granite/granite-speech-5.0-470m-turboctc', slug: 'ibm-granite--granite-speech-5.0-470m-turboctc', marker: 'model.safetensors' },
+  { repo: 'Supertone/supertonic-3', slug: 'Supertone--supertonic-3', marker: path.join('onnx', 'tts.json') },
+  { repo: 'nvidia/Nemotron-3-Embed-1B-BF16', slug: 'nvidia--Nemotron-3-Embed-1B-BF16', marker: 'model.safetensors' },
+  { repo: 'BAAI/bge-reranker-v2-m3', slug: 'BAAI--bge-reranker-v2-m3', marker: 'model.safetensors' },
+];
+function npuFileState() {
+  const s = servicesSettings();
+  let wheel: string | null = null;
+  try { wheel = fs.readdirSync(s.tensorRtDir).find((f) => f.toLowerCase().endsWith('.whl')) ?? null; } catch { wheel = null; }
+  const weights = NPU_WEIGHTS.map((w) => ({
+    label: w.repo,
+    present: fs.existsSync(path.join(s.servicesDir, 'weights', w.slug, w.marker)),
+  }));
+  return {
+    servicesDir: s.servicesDir,
+    servicesPort: s.servicesPort,
+    tensorRtDir: s.tensorRtDir,
+    tensorRtUnpacked: fs.existsSync(path.join(s.tensorRtDir, 'nvdla_compiler.dll')) && wheel !== null,
+    tensorRtWheel: wheel,
+    cudlaPresent: fs.existsSync(s.cudlaDll),
+    venvPresent: fs.existsSync(s.servicesPython),
+    weights,
+    weightsPresent: weights.every((w) => w.present),
+    compiledPresent: fs.existsSync(path.join(s.servicesDir, 'cache', 'services.json')),
+  };
+}
+function servicesBase(): string { return `http://127.0.0.1:${servicesSettings().servicesPort}`; }
+
+interface RawResponse { status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }
+function rawRequest(method: string, urlStr: string, body?: Buffer, headers: Record<string, string> = {}, timeoutMs = 300000): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlStr);
+    const req = http.request({ hostname: url.hostname, port: url.port, path: url.pathname + url.search, method, headers, timeout: timeoutMs }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c) => chunks.push(c as Buffer));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('timeout', () => { req.destroy(new Error('The services did not answer in time.')); });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+function serviceError(status: number, body: Buffer): string {
+  try {
+    const j = JSON.parse(body.toString('utf8'));
+    if (typeof j?.detail === 'string') return j.detail;
+    if (j?.detail) return JSON.stringify(j.detail);
+  } catch { /* plain text below */ }
+  const text = body.toString('utf8').trim();
+  return text ? `The services answered ${status}: ${text.slice(0, 300)}` : `The services answered ${status}.`;
+}
+async function servicesHealth() {
+  try {
+    const r = await rawRequest('GET', `${servicesBase()}/health`, undefined, {}, 4000);
+    if (r.status !== 200) return { running: false, error: serviceError(r.status, r.body), servicesPort: servicesSettings().servicesPort };
+    const j = JSON.parse(r.body.toString('utf8'));
+    return {
+      running: j.status === 'ok',
+      status: j.status ?? null,
+      npuReady: Boolean(j.npu?.ready),
+      npuError: typeof j.npu?.error === 'string' ? j.npu.error : null,
+      npuEnabled: Boolean(j.npu?.enabled),
+      servicesPort: servicesSettings().servicesPort,
+      raw: j,
+    };
+  } catch (e) {
+    return { running: false, error: `Not reachable: ${e instanceof Error ? e.message : String(e)}`, servicesPort: servicesSettings().servicesPort };
+  }
+}
+function servicesStartupLink(): string {
+  return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Surface Ultra AI Services.lnk');
+}
+
 const WINGET = [
   { id: 'GitHub.CopilotApp', label: 'GitHub Copilot app' },
   { id: 'GitHub.Copilot', label: 'GitHub Copilot CLI' },
@@ -267,9 +372,67 @@ ipcMain.handle('models:delete', (_e, recipeId: string) => {
 ipcMain.handle('script:run', (_e, name: string, args: string[]) => {
   const allowed: Record<string, string[]> = {
     'Start-Local-Models.ps1': [], 'Stop-Local-Models.ps1': [], 'Build-LlamaCpp.ps1': [], 'Install-Startup.ps1': ['-Remove'], 'Add-Copilot-Provider.ps1': ['-Recipe'],
+    'Setup-NPU.ps1': ['-TensorRtZip', '-AllModels'], 'Start-AI-Services.ps1': [], 'Stop-AI-Services.ps1': [],
   };
   if (!(name in allowed)) return 1;
   return runScript(name, args ?? []);
+});
+ipcMain.handle('npu:state', () => npuFileState());
+ipcMain.handle('npu:pickZip', async () => {
+  const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'TensorRT zip', extensions: ['zip'] }] });
+  return r.canceled || !r.filePaths[0] ? { ok: false } : { ok: true, path: r.filePaths[0] };
+});
+ipcMain.handle('npu:openTensorRt', async () => { await shell.openExternal('https://developer.nvidia.com/tensorrt/download'); return { ok: true }; });
+ipcMain.handle('services:health', () => servicesHealth());
+ipcMain.handle('services:speech', async (_e, input: string, voice?: string) => {
+  try {
+    const payload = Buffer.from(JSON.stringify({ input, ...(voice ? { voice } : {}) }), 'utf8');
+    const r = await rawRequest('POST', `${servicesBase()}/v1/audio/speech`, payload, { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) });
+    if (r.status !== 200) return { ok: false, error: serviceError(r.status, r.body) };
+    const h = (k: string) => { const v = r.headers[k]; return Array.isArray(v) ? v[0] : v ?? null; };
+    return {
+      ok: true,
+      audioBase64: r.body.toString('base64'),
+      mime: h('content-type') ?? 'audio/wav',
+      audioSeconds: h('x-audio-seconds') ? Number(h('x-audio-seconds')) : null,
+      processingSeconds: h('x-processing-seconds') ? Number(h('x-processing-seconds')) : null,
+      model: h('x-model'), backend: h('x-backend'),
+    };
+  } catch (e) { return { ok: false, error: `Could not reach the services: ${e instanceof Error ? e.message : String(e)}` }; }
+});
+ipcMain.handle('services:transcribe', async (_e, audioBase64: string, filename = 'recording.wav') => {
+  try {
+    const audio = Buffer.from(audioBase64, 'base64');
+    const boundary = `----super-ultra-${Date.now().toString(16)}`;
+    const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: audio/wav\r\n\r\n`, 'utf8');
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+    const body = Buffer.concat([head, audio, tail]);
+    const r = await rawRequest('POST', `${servicesBase()}/v1/audio/transcriptions`, body, { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': String(body.length) });
+    if (r.status !== 200) return { ok: false, error: serviceError(r.status, r.body) };
+    const j = JSON.parse(r.body.toString('utf8'));
+    return { ok: true, text: String(j.text ?? ''), model: j.model ?? null, backend: j.backend ?? null, durationSeconds: j.duration_seconds ?? null, processingSeconds: j.processing_seconds ?? null };
+  } catch (e) { return { ok: false, error: `Could not reach the services: ${e instanceof Error ? e.message : String(e)}` }; }
+});
+ipcMain.handle('services:rerank', async (_e, query: string, documents: string[]) => {
+  try {
+    const payload = Buffer.from(JSON.stringify({ query, documents }), 'utf8');
+    const r = await rawRequest('POST', `${servicesBase()}/v1/rerank`, payload, { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) });
+    if (r.status !== 200) return { ok: false, error: serviceError(r.status, r.body) };
+    const j = JSON.parse(r.body.toString('utf8'));
+    return { ok: true, model: j.model ?? null, backend: j.backend ?? null, results: (j.results ?? []).map((x: any) => ({ index: Number(x.index), score: Number(x.relevance_score) })) };
+  } catch (e) { return { ok: false, error: `Could not reach the services: ${e instanceof Error ? e.message : String(e)}` }; }
+});
+ipcMain.handle('npu:startupStatus', () => ({ on: fs.existsSync(servicesStartupLink()) }));
+ipcMain.handle('npu:setStartup', async (_e, on: boolean) => {
+  const link = servicesStartupLink();
+  if (!on) { try { fs.unlinkSync(link); } catch { /* already gone */ } return { ok: true, on: false }; }
+  const script = path.join(repoRoot(), 'scripts', 'Start-AI-Services.ps1');
+  const root = repoRoot().replace(/'/g, "''");
+  const linkPs = link.replace(/'/g, "''");
+  const scriptPs = script.replace(/'/g, "''");
+  const cmd = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${linkPs}'); $s.TargetPath = 'powershell.exe'; $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPs}"'; $s.WorkingDirectory = '${root}'; $s.WindowStyle = 7; $s.Description = 'Start the local AI services at sign-in'; $s.Save()`;
+  await exec('powershell.exe', ['-NoProfile', '-Command', cmd], 30000);
+  return { ok: fs.existsSync(link), on: fs.existsSync(link) };
 });
 ipcMain.handle('router:status', async () => {
   const s = loadSettings(); const base = `http://127.0.0.1:${s.routerPort}`;
