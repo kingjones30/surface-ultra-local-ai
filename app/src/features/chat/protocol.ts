@@ -1,0 +1,314 @@
+import type { ChatImage, ChatMessage, ChatRecord, ChatSettings, StoredTimings } from '../../../electron/features/chat/store';
+import { formatCount, formatMeasure } from '../../../electron/features/chat/store';
+import type { SseEvent } from './sse';
+
+export type Timings = StoredTimings;
+
+export interface RouterModel {
+  id: string;
+  status: string | null;
+}
+
+export interface ModelSnapshot {
+  ok: boolean;
+  error: string | null;
+  source: '/models' | '/v1/models' | null;
+  models: RouterModel[];
+}
+
+export interface ChatPiece {
+  content: string;
+  reasoning: string;
+  timings: Timings | null;
+  finish: string | null;
+}
+
+export interface ContentPart {
+  type: 'text' | 'image_url';
+  text?: string;
+  image_url?: { url: string };
+}
+
+export interface CompletionBody {
+  model: string;
+  stream: true;
+  messages: { role: string; content: string | ContentPart[] }[];
+  temperature?: number;
+  max_tokens?: number;
+}
+
+export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+
+export type ModelPhase = 'down' | 'missing' | 'unknown' | 'loading' | 'loaded' | 'failed' | 'unloaded' | 'other';
+
+export function imageFileError(type: string, size: number): 'type' | 'size' | null {
+  if (!(IMAGE_TYPES as readonly string[]).includes(type)) return 'type';
+  if (!Number.isFinite(size) || size > MAX_IMAGE_BYTES) return 'size';
+  return null;
+}
+
+export function isVisionRecipe(recipe: unknown): boolean {
+  if (!recipe || typeof recipe !== 'object' || !('files' in recipe)) return false;
+  const files = (recipe as { files?: unknown }).files;
+  if (!Array.isArray(files)) return false;
+  return files.some((file) => !!file && typeof file === 'object' && (file as { role?: unknown }).role === 'mmproj');
+}
+
+function recipePreset(recipe: unknown): Record<string, unknown> | null {
+  if (!recipe || typeof recipe !== 'object' || !('preset' in recipe)) return null;
+  const preset = (recipe as { preset?: unknown }).preset;
+  if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return null;
+  return preset as Record<string, unknown>;
+}
+
+export function presetDefaults(recipe: unknown): { temperature: number | null; maxTokens: number | null } {
+  const preset = recipePreset(recipe);
+  const temp = preset?.temp;
+  const temperature = typeof temp === 'number' && Number.isFinite(temp) ? temp : null;
+  const rawMax = preset?.['max-tokens'] ?? preset?.max_tokens;
+  const maxTokens = typeof rawMax === 'number' && Number.isSafeInteger(rawMax) && rawMax > 0 ? rawMax : null;
+  return { temperature, maxTokens };
+}
+
+export function nextSettingsForModel(
+  current: ChatSettings,
+  previousRecipe: unknown,
+  nextRecipe: unknown,
+): ChatSettings {
+  const previous = presetDefaults(previousRecipe);
+  const next = presetDefaults(nextRecipe);
+  return {
+    systemPrompt: current.systemPrompt,
+    temperature: current.temperature === previous.temperature ? next.temperature : current.temperature,
+    maxTokens: current.maxTokens === previous.maxTokens ? next.maxTokens : current.maxTokens,
+  };
+}
+
+function readStatus(status: unknown): string | null {
+  if (typeof status === 'string' && status.trim()) return status;
+  if (status && typeof status === 'object' && 'value' in status && typeof (status as { value?: unknown }).value === 'string') {
+    const value = (status as { value: string }).value.trim();
+    return value || null;
+  }
+  return null;
+}
+
+export function parseRouterModels(json: unknown): { ok: true; models: RouterModel[] } | { ok: false; error: string } {
+  if (!json || typeof json !== 'object') return { ok: false, error: 'The model list was not a JSON object.' };
+  const data = (json as { data?: unknown }).data;
+  if (!Array.isArray(data)) return { ok: false, error: 'The model list had no data array.' };
+  const models: RouterModel[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const id = (item as { id?: unknown }).id;
+    if (typeof id !== 'string' || !id.trim()) continue;
+    models.push({ id, status: readStatus((item as { status?: unknown }).status) });
+  }
+  return { ok: true, models };
+}
+
+export function snapshotFromBody(source: '/models' | '/v1/models', body: string): ModelSnapshot {
+  try {
+    const parsed = parseRouterModels(JSON.parse(body));
+    if (!parsed.ok) return { ok: false, error: parsed.error, source, models: [] };
+    return { ok: true, error: null, source, models: parsed.models };
+  } catch {
+    return { ok: false, error: 'The model list was not valid JSON.', source, models: [] };
+  }
+}
+
+export function modelPhase(input: { routerOk: boolean; listed: boolean; status: string | null }): ModelPhase {
+  if (!input.routerOk) return 'down';
+  if (!input.listed) return 'missing';
+  if (!input.status) return 'unknown';
+  const status = input.status.toLowerCase();
+  if (status === 'loading' || status === 'loaded' || status === 'failed' || status === 'unloaded') return status;
+  return 'other';
+}
+
+export function parseTimings(raw: unknown): Timings | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+  const timings: Timings = {
+    predictedPerSecond: num(record.predicted_per_second),
+    promptPerSecond: num(record.prompt_per_second),
+    predictedTokens: num(record.predicted_n),
+    promptTokens: num(record.prompt_n),
+    draftN: num(record.draft_n),
+    draftAccepted: num(record.draft_n_accepted),
+  };
+  if (Object.values(timings).every((value) => value === null)) return null;
+  return timings;
+}
+
+export function mergeTimings(prev: Timings | null, next: Timings | null): Timings | null {
+  if (!next) return prev;
+  if (!prev) return next;
+  const pick = (a: number | null, b: number | null) => (b === null ? a : b);
+  return {
+    predictedPerSecond: pick(prev.predictedPerSecond, next.predictedPerSecond),
+    promptPerSecond: pick(prev.promptPerSecond, next.promptPerSecond),
+    predictedTokens: pick(prev.predictedTokens, next.predictedTokens),
+    promptTokens: pick(prev.promptTokens, next.promptTokens),
+    draftN: pick(prev.draftN, next.draftN),
+    draftAccepted: pick(prev.draftAccepted, next.draftAccepted),
+  };
+}
+
+export function parseChatPayload(data: string): ChatPiece | null {
+  let json: unknown;
+  try { json = JSON.parse(data); } catch { return null; }
+  if (!json || typeof json !== 'object') return null;
+  const record = json as { choices?: unknown; timings?: unknown };
+  const choice = Array.isArray(record.choices) ? record.choices[0] : null;
+  const choiceRecord = choice && typeof choice === 'object' ? choice as { delta?: unknown; message?: unknown; finish_reason?: unknown } : null;
+  const deltaRaw = choiceRecord?.delta ?? choiceRecord?.message ?? {};
+  const delta = deltaRaw && typeof deltaRaw === 'object' ? deltaRaw as Record<string, unknown> : {};
+  const content = typeof delta.content === 'string' ? delta.content : '';
+  const reasoning = typeof delta.reasoning_content === 'string'
+    ? delta.reasoning_content
+    : typeof delta.reasoning === 'string' ? delta.reasoning : '';
+  const finish = typeof choiceRecord?.finish_reason === 'string' ? choiceRecord.finish_reason : null;
+  const timings = parseTimings(record.timings);
+  if (!content && !reasoning && !timings && !finish) return null;
+  return { content, reasoning, timings, finish };
+}
+
+export function appendPiece(message: ChatMessage, piece: ChatPiece): ChatMessage {
+  return {
+    ...message,
+    content: message.content + piece.content,
+    reasoning: message.reasoning + piece.reasoning,
+    timings: mergeTimings(message.timings, piece.timings),
+    finish: piece.finish ?? message.finish,
+  };
+}
+
+function mapAssistant(chat: ChatRecord, assistantId: string, fn: (message: ChatMessage) => ChatMessage): ChatRecord {
+  return {
+    ...chat,
+    messages: chat.messages.map((message) => (message.id === assistantId ? fn(message) : message)),
+  };
+}
+
+export function reduceChatStream(chat: ChatRecord, assistantId: string, event: SseEvent): ChatRecord {
+  return mapAssistant(chat, assistantId, (message) => {
+    if (event.type === 'error') return { ...message, error: event.message };
+    if (event.type === 'done') return message;
+    const piece = parseChatPayload(event.data);
+    if (!piece) return message;
+    return appendPiece(message, piece);
+  });
+}
+
+export function markStopped(chat: ChatRecord, assistantId: string): ChatRecord {
+  return mapAssistant(chat, assistantId, (message) => (message.error ? message : { ...message, stopped: true }));
+}
+
+export function markFailed(chat: ChatRecord, assistantId: string, error: string): ChatRecord {
+  return mapAssistant(chat, assistantId, (message) => ({ ...message, error }));
+}
+
+export function lastUserIndex(messages: ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') return i;
+  }
+  return -1;
+}
+
+export function titleFromMessage(text: string, hasImage: boolean): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean) return clean.length > 48 ? `${clean.slice(0, 48).trimEnd()}…` : clean;
+  if (hasImage) return 'Image';
+  return 'New chat';
+}
+
+function userContent(message: ChatMessage): string | ContentPart[] {
+  if (!message.image) return message.content;
+  const parts: ContentPart[] = [];
+  if (message.content) parts.push({ type: 'text', text: message.content });
+  parts.push({ type: 'image_url', image_url: { url: message.image.dataUrl } });
+  return parts;
+}
+
+export function buildCompletionBody(input: { model: string; settings: ChatSettings; messages: ChatMessage[] }): CompletionBody {
+  const messages: CompletionBody['messages'] = [];
+  const system = input.settings.systemPrompt.trim();
+  if (system) messages.push({ role: 'system', content: system });
+  for (const message of input.messages) {
+    if (message.role === 'user') {
+      messages.push({ role: 'user', content: userContent(message) });
+    } else if (message.content) {
+      messages.push({ role: 'assistant', content: message.content });
+    }
+  }
+  const body: CompletionBody = { model: input.model, stream: true, messages };
+  if (typeof input.settings.temperature === 'number' && Number.isFinite(input.settings.temperature)) body.temperature = input.settings.temperature;
+  if (typeof input.settings.maxTokens === 'number' && Number.isSafeInteger(input.settings.maxTokens) && input.settings.maxTokens > 0) {
+    body.max_tokens = input.settings.maxTokens;
+  }
+  return body;
+}
+
+export function hudText(timings: Timings | null): {
+  generation: string;
+  prompt: string;
+  tokens: string;
+  drafts: string | null;
+  empty: boolean;
+} {
+  if (!timings) return { generation: '—', prompt: '—', tokens: '—', drafts: null, empty: true };
+  const generation = timings.predictedPerSecond === null ? '—' : `${formatMeasure(timings.predictedPerSecond)} tok/s`;
+  const prompt = timings.promptPerSecond === null ? '—' : `${formatMeasure(timings.promptPerSecond)} tok/s`;
+  const promptTokens = timings.promptTokens === null ? null : `${formatCount(timings.promptTokens)} prompt`;
+  const generated = timings.predictedTokens === null ? null : `${formatCount(timings.predictedTokens)} generated`;
+  const tokens = [promptTokens, generated].filter(Boolean).join(' · ') || '—';
+  const drafts = timings.draftN === null
+    ? null
+    : `${timings.draftAccepted === null ? '—' : formatCount(timings.draftAccepted)} accepted of ${formatCount(timings.draftN)} drafted`;
+  const empty = generation === '—' && prompt === '—' && tokens === '—' && drafts === null;
+  return { generation, prompt, tokens, drafts, empty };
+}
+
+export function formatRouterHttpError(status: number, body: string): string {
+  const trimmed = body.trim();
+  if (trimmed) {
+    try {
+      const json = JSON.parse(trimmed) as unknown;
+      if (json && typeof json === 'object') {
+        const record = json as Record<string, unknown>;
+        const err = record.error;
+        if (typeof err === 'string' && err.trim()) return err.trim();
+        if (err && typeof err === 'object') {
+          const message = (err as Record<string, unknown>).message;
+          if (typeof message === 'string' && message.trim()) return message.trim();
+        }
+        if (typeof record.message === 'string' && record.message.trim()) return record.message.trim();
+      }
+    } catch { /* not JSON */ }
+    if (!trimmed.startsWith('<')) {
+      const short = trimmed.replace(/\s+/g, ' ').slice(0, 240);
+      if (short) return `The router answered HTTP ${status}: ${short}`;
+    }
+  }
+  return `The router answered HTTP ${status}.`;
+}
+
+export function friendlyRouterError(error: unknown, port: number): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (/failed to fetch|ECONNREFUSED|networkerror|network request failed/i.test(raw)) {
+    return `The router is not answering on port ${port}.`;
+  }
+  return raw || `The router is not answering on port ${port}.`;
+}
+
+export function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const name = 'name' in error ? String(error.name) : '';
+  const message = 'message' in error ? String(error.message) : '';
+  return name === 'AbortError' || /aborted/i.test(message);
+}
+
+export type { ChatImage };

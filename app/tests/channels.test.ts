@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { channelAllowed, FEATURE_IDS } from '../electron/features/ids';
-import { features } from '../src/features/registry';
+import { features, featuresIn } from '../src/features/registry';
 import type { Page } from '../src/types';
 
-const pages: Page[] = ['welcome', 'home', 'check', 'essentials', 'engine', 'models', 'copilot', 'build', 'voice', 'settings'];
+const pages: Page[] = ['welcome', 'home', 'check', 'essentials', 'engine', 'models', 'copilot', 'build', 'voice', 'chat', 'settings'];
 
 describe('feature channels', () => {
   it('allows the channels the app already uses', () => {
-    for (const channel of ['brand', 'models:download', 'download-progress', 'build-stream', 'build:start', 'catalog-updated', 'update-status', 'log', 'window', 'script:run', 'settings:get']) {
+    for (const channel of ['brand', 'models:download', 'download-progress', 'build-stream', 'build:start', 'catalog-updated', 'update-status', 'log', 'window', 'script:run', 'settings:get', 'chat:list', 'chat:complete', 'chat:stream', 'chat:abort']) {
       expect(channelAllowed(channel)).toBe(true);
     }
   });
@@ -23,5 +23,10 @@ describe('feature channels', () => {
     const ids = features.map((feature) => feature.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.sort()).toEqual([...pages].sort());
+    const chat = features.find((feature) => feature.id === 'chat');
+    expect(chat).toMatchObject({ title: 'Chat', icon: 'chat', group: 'use', order: 15 });
+    const use = featuresIn('use').map((feature) => feature.id);
+    expect(use.indexOf('home')).toBeLessThan(use.indexOf('chat'));
+    expect(use.indexOf('chat')).toBeLessThan(use.indexOf('models'));
   });
 });

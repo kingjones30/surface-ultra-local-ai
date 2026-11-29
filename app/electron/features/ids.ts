@@ -1,7 +1,7 @@
 export const FEATURE_IDS = [
   'welcome', 'brand', 'check', 'system', 'essentials', 'winget', 'engine',
   'models', 'catalog', 'download', 'copilot', 'build', 'voice', 'npu', 'services',
-  'home', 'router', 'startup', 'settings', 'updates', 'update', 'dialog',
+  'home', 'router', 'startup', 'chat', 'settings', 'updates', 'update', 'dialog',
   'script', 'shell', 'log', 'window',
 ] as const;
 
