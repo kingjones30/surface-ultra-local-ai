@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Super Ultra concept 3 symbol">
+  <defs>
+    <radialGradient id="c3-core" cx="0.38" cy="0.34" r="0.85">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="0.55" stop-color="#6D28D9"/>
+      <stop offset="1" stop-color="#312E81"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="256" cy="256" rx="198" ry="78" transform="rotate(-24 256 256)" fill="none" stroke="#22D3EE" stroke-width="30"/>
+  <circle cx="256" cy="256" r="106" fill="url(#c3-core)"/>
+  <circle cx="256" cy="256" r="34" fill="#0B1026" opacity="0.22"/>
+  <circle cx="404" cy="158" r="29" fill="#E935C1"/>
+</svg>

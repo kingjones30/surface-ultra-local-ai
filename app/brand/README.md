@@ -16,21 +16,27 @@ Three original marks live in `concepts/`. None of them use a laptop, a window, o
 | Orbit | `concepts/orbit.svg` | A broken ring with a diamond head. It suggests a private loop, but the gap closes up at 16 px. |
 | Signal | `concepts/signal.svg` | Three bars of increasing length and a leading point. It reads as energy, and it also reads as a generic signal icon. |
 
-## Chosen mark
+## Chosen mark: Core Prism
 
-Surge is the mark. It stays two separate blades at 16 px and still looks precise at 512 px. It works as a flat shape on dark and light, and it does not need the word "Super Ultra" beside it.
+A second round of concepts added three more marks; the one chosen is **Core Prism**: a precision-cut diamond split
+into three facets (violet `#8B5CF6`→`#5B21B6`, cyan `#67E8F9`→`#0891B2`, and an indigo-to-magenta base
+`#4F46E5`→`#E935C1`), like a gem, a cut core and a finished product in one stone. It stands for the hidden silicon (GPU
+and NPU) turned into something valuable. At 16 px the diamond silhouette and the three-way split still read because the
+facet gaps are wide and there are no thin lines; at 512 px the facet seams reward a closer look. Surge (two forward
+blades) read too much like a media fast-forward button and stays in `concepts/` for reference.
 
 Shipped files:
 
-- `logo-mark.svg` — symbol, violet to cyan to magenta.
-- `logo-mark-mono.svg` — the same paths in `currentColor`.
-- `logo-full.svg` — symbol plus the Super Ultra wordmark, set in Space Grotesk.
+- `logo-mark.svg` — the Core Prism symbol.
+- `logo-mark-mono.svg` — one flat colour.
+- `logo-full.svg` — symbol plus the wordmark (dark wordmark: use it on light surfaces).
 - `../public/logo.svg` — the symbol used in the window.
-- `../build/icon-16.png` through `icon-1024.png`, `icon.png`, and `icon.ico` — window, taskbar, installer, and favicon. Regenerate with `npm run icons`.
+- `../build/icon-16.png` through `icon-1024.png`, `icon.png`, `icon.ico` and `../public/favicon.ico` — window, taskbar,
+  installer and favicon. Regenerate with `npm run icons` (renders `logo-mark.svg` with resvg).
 
 ## Usage
 
-- Clear space around the symbol is one blade width on every side.
+- Clear space around the symbol is one facet gap times four on every side.
 - Do not redraw it as a laptop, a letter S, or a rounded app tile with a bolt.
 - Do not add Microsoft, Surface, Windows, NVIDIA, or GitHub Copilot marks.
 - Use the gradient mark on the deep navy base and on light surfaces. Use the monochrome mark when the colour has to follow the text colour, including a 16 px favicon drawn by the system.

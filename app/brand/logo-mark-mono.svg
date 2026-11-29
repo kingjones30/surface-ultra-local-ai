@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Super Ultra">
-  <path fill="currentColor" d="M2 8h18L32 32 20 56H2L14 32 2 8z"/>
-  <path fill="currentColor" d="M36 8h16l10 24-10 24H36l12-24L36 8z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Super Ultra concept 2 symbol, single colour">
+  <polygon points="248,78 78,256 248,248" fill="#5046C4"/>
+  <polygon points="264,78 434,256 264,248" fill="#5046C4"/>
+  <polygon points="86,272 426,272 256,434" fill="#5046C4"/>
 </svg>

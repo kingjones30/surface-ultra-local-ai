@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 512" width="1560" height="512" role="img" aria-label="Super Ultra concept 1 lockup">
+  <defs>
+    <linearGradient id="c1f-top" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="c1f-base" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#E935C1"/>
+    </linearGradient>
+  </defs>
+  <path d="M132 214 L256 96 L380 214" fill="none" stroke="url(#c1f-top)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M88 378 L256 238 L424 378" fill="none" stroke="url(#c1f-base)" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="584" y="200" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="700" letter-spacing="16" fill="#7C3AED">SUPER</text>
+  <text x="580" y="334" font-family="Arial, Helvetica, sans-serif" font-size="128" font-weight="800" letter-spacing="4" fill="#101736">ULTRA</text>
+</svg>
