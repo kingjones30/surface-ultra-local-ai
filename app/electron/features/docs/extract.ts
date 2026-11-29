@@ -1,0 +1,105 @@
+import { createRequire } from 'node:module';
+import * as path from 'path';
+import { pathToFileURL } from 'node:url';
+import type { TextPart } from './logic/types';
+
+export type DocKind = 'pdf' | 'docx' | 'md' | 'txt' | 'html';
+
+export function docKind(name: string): DocKind | null {
+  const ext = path.extname(name).toLowerCase();
+  if (ext === '.pdf') return 'pdf';
+  if (ext === '.docx') return 'docx';
+  if (ext === '.md' || ext === '.markdown') return 'md';
+  if (ext === '.txt') return 'txt';
+  if (ext === '.html' || ext === '.htm') return 'html';
+  return null;
+}
+
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function pdfjsRoot(): string {
+  const starts: string[] = [];
+  if (typeof __dirname !== 'undefined') starts.push(__dirname);
+  starts.push(process.cwd());
+  for (const start of starts) {
+    try {
+      const req = createRequire(path.join(start, 'package.json'));
+      return path.dirname(req.resolve('pdfjs-dist/package.json'));
+    } catch { /* try the next start */ }
+  }
+  throw new Error('pdfjs-dist is not installed.');
+}
+
+function workerUrl(absPath: string): string {
+  const unpacked = absPath.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  return pathToFileURL(unpacked).href;
+}
+
+function itemsToText(items: unknown[]): string {
+  let out = '';
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || !('str' in item)) continue;
+    const str = (item as { str?: unknown }).str;
+    if (typeof str !== 'string') continue;
+    out += str;
+    out += (item as { hasEOL?: unknown }).hasEOL ? '\n' : ' ';
+  }
+  return out.replace(/[ \t]+\n/g, '\n').replace(/ {2,}/g, ' ').trim();
+}
+
+async function extractPdf(bytes: Buffer): Promise<{ pages: number; parts: TextPart[] }> {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs') as {
+    getDocument: (src: { data: Uint8Array; verbosity?: number }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<{ getTextContent: () => Promise<{ items: unknown[] }> }> }>; destroy: () => Promise<void> };
+    GlobalWorkerOptions: { workerSrc: string };
+  };
+  const root = pdfjsRoot();
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl(path.join(root, 'legacy', 'build', 'pdf.worker.mjs'));
+  const data = new Uint8Array(bytes.byteLength);
+  data.set(bytes);
+  const task = pdfjs.getDocument({ data, verbosity: 0 });
+  try {
+    const doc = await task.promise;
+    const parts: TextPart[] = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      parts.push({ page: i, text: itemsToText(content.items) });
+    }
+    return { pages: doc.numPages, parts };
+  } finally {
+    await task.destroy().catch(() => undefined);
+  }
+}
+
+export async function extractBuffer(name: string, bytes: Buffer): Promise<{ pages: number | null; parts: TextPart[] }> {
+  const kind = docKind(name);
+  if (!kind) throw new Error('Use a PDF, Word, Markdown, text, or HTML file.');
+  if (kind === 'txt' || kind === 'md') {
+    return { pages: null, parts: [{ page: null, text: bytes.toString('utf8').replace(/^\uFEFF/, '') }] };
+  }
+  if (kind === 'html') return { pages: null, parts: [{ page: null, text: htmlToText(bytes.toString('utf8')) }] };
+  if (kind === 'docx') {
+    const mod = await import('mammoth') as { extractRawText?: (opts: { buffer: Buffer }) => Promise<{ value?: string }>; default?: { extractRawText?: (opts: { buffer: Buffer }) => Promise<{ value?: string }> } };
+    const extractRawText = mod.extractRawText ?? mod.default?.extractRawText;
+    if (!extractRawText) throw new Error('Word extraction is not available.');
+    const result = await extractRawText({ buffer: bytes });
+    return { pages: null, parts: [{ page: null, text: result.value ?? '' }] };
+  }
+  const pdf = await extractPdf(bytes);
+  return { pages: pdf.pages, parts: pdf.parts };
+}

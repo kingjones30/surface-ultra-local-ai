@@ -22,6 +22,7 @@ const config = {
   appId: 'com.kingjones.superultra',
   productName: 'Super Ultra',
   asar: true,
+  asarUnpack: ['**/node_modules/pdfjs-dist/**'],
   directories: { output: 'dist', buildResources: 'build' },
   files: ['dist/**', 'dist-electron/**', 'brand.json', 'package.json', 'build/icon.ico'],
   extraResources: [

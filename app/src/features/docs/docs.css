@@ -1,0 +1,31 @@
+.docs-layout { display: grid; gap: 16px; }
+.docs-drop {
+  border: 1.5px dashed var(--line);
+  border-radius: 16px;
+  padding: 22px;
+  text-align: center;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.docs-drop.hot {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+.docs-file {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.docs-file small { display: block; }
+.docs-passages { display: grid; gap: 8px; }
+.docs-passage {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: var(--panel);
+}
+.docs-passage summary { cursor: pointer; font-weight: 700; }
+.docs-passage p { white-space: pre-wrap; }
+.docs-answer { white-space: pre-wrap; }

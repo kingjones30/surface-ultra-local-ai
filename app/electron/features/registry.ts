@@ -9,13 +9,14 @@ import * as models from './models';
 import * as copilot from './copilot';
 import * as build from './build';
 import * as voice from './voice';
+import * as docs from './docs';
 import * as home from './home';
 import * as chat from './chat';
 import * as settings from './settings';
 import * as script from './script';
 import * as shell from './shell';
 
-const modules = [welcome, check, essentials, engine, models, copilot, build, voice, home, chat, settings, script, shell];
+const modules = [welcome, check, essentials, engine, models, copilot, build, voice, docs, home, chat, settings, script, shell];
 
 export function registerAll(ipc: IpcMain, ctx: Host) {
   const covered = new Set<string>();

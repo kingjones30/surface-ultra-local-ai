@@ -7,12 +7,13 @@ import { feature as chat } from './chat';
 import { feature as models } from './models';
 import { feature as copilot } from './copilot';
 import { feature as voice } from './voice';
+import { feature as docs } from './docs';
 import { feature as build } from './build';
 import { feature as settings } from './settings';
 import type { FeatureGroup, FeatureModule } from './types';
 
 export const features: FeatureModule[] = [
-  welcome, check, essentials, engine, home, chat, models, copilot, voice, build, settings,
+  welcome, check, essentials, engine, home, chat, models, copilot, voice, docs, build, settings,
 ];
 
 export const featureGroups: FeatureGroup[] = ['start', 'use', 'build', 'manage'];
