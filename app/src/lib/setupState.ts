@@ -15,7 +15,8 @@ export const ESSENTIAL_IDS = ['GitHub.CopilotApp', 'GitHub.Copilot', 'Git.Git', 
 export function computeStepDone(inputs: SetupInputs): Record<Page, boolean> {
   const none: Record<Page, boolean> = {
     welcome: false, home: false, check: false, essentials: false,
-    engine: false, models: false, copilot: false, build: false, voice: false, chat: false, docs: false, settings: false,
+    engine: false, models: false, copilot: false, build: false, bench: false, voice: false, chat: false, docs: false, settings: false,
+    monitor: false, doctor: false,
   };
   if (inputs.preview) return none;
   return {

@@ -3,7 +3,7 @@ import { channelAllowed, FEATURE_IDS } from '../electron/features/ids';
 import { features, featuresIn } from '../src/features/registry';
 import type { Page } from '../src/types';
 
-const pages: Page[] = ['welcome', 'home', 'check', 'essentials', 'engine', 'models', 'copilot', 'build', 'voice', 'chat', 'docs', 'settings'];
+const pages: Page[] = ['welcome', 'home', 'check', 'essentials', 'engine', 'models', 'copilot', 'build', 'bench', 'voice', 'chat', 'docs', 'settings', 'monitor', 'doctor'];
 
 describe('feature channels', () => {
   it('allows the channels the app already uses', () => {

@@ -9,11 +9,14 @@ import { feature as copilot } from './copilot';
 import { feature as voice } from './voice';
 import { feature as docs } from './docs';
 import { feature as build } from './build';
+import { feature as bench } from './bench';
 import { feature as settings } from './settings';
+import { feature as monitor } from './monitor';
+import { feature as doctor } from './doctor';
 import type { FeatureGroup, FeatureModule } from './types';
 
 export const features: FeatureModule[] = [
-  welcome, check, essentials, engine, home, chat, models, copilot, voice, docs, build, settings,
+  welcome, check, essentials, engine, home, chat, models, copilot, voice, docs, build, bench, settings, monitor, doctor,
 ];
 
 export const featureGroups: FeatureGroup[] = ['start', 'use', 'build', 'manage'];

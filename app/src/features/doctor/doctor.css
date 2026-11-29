@@ -1,0 +1,12 @@
+.doc-list{display:flex;flex-direction:column;gap:8px;margin:16px 0}
+.doc-row{display:flex;gap:16px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.doc-row small{display:block;color:var(--muted);margin-top:4px;line-height:1.45}
+.doc-dot{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:800;flex:none;background:var(--panel2);color:var(--muted)}
+.doc-dot.pass{background:color-mix(in srgb, var(--ok) 18%, transparent);color:var(--ok)}
+.doc-dot.fail{background:color-mix(in srgb, var(--danger) 16%, transparent);color:var(--danger)}
+.doc-dot.run{color:var(--a2)}
+.doc-actions{margin-left:auto;flex:none}
+.doc-word{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.doc-word.pass{color:var(--ok)}
+.doc-word.fail{color:var(--danger)}
+.doc-word.wait{color:var(--muted)}

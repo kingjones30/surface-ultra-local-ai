@@ -15,8 +15,11 @@ import * as chat from './chat';
 import * as settings from './settings';
 import * as script from './script';
 import * as shell from './shell';
+import * as monitor from './monitor';
+import * as bench from './bench';
+import * as doctor from './doctor';
 
-const modules = [welcome, check, essentials, engine, models, copilot, build, voice, docs, home, chat, settings, script, shell];
+const modules = [welcome, check, essentials, engine, models, copilot, build, voice, docs, home, chat, settings, script, shell, monitor, bench, doctor];
 
 export function registerAll(ipc: IpcMain, ctx: Host) {
   const covered = new Set<string>();
