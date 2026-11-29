@@ -11,4 +11,8 @@ export interface FeatureModule {
   group: FeatureGroup;
   component: () => ReactElement;
   order: number;
+  /** When false, the feature is not a sidebar page. Overlay-only features set this. */
+  nav?: boolean;
+  /** Drawn on every page. The shell had no overlay slot; this is that hook. */
+  overlay?: () => ReactElement | null;
 }

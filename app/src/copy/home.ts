@@ -28,6 +28,7 @@ export const homeCopy = {
   npuNot: (error: string) => `NPU not ready${error ? `: ${error}` : ''}`,
   voiceBody: 'Speech and search on the NPU, beside the GPU chat model.',
   openVoice: 'Open Voice & Search',
+  model: 'Model',
   tryTitle: 'Try a chat',
   tryEmpty: 'Start the router, then ask something. The first reply after a local model loads can take about half a minute.',
   needModel: 'Download a local model first (Models page).',

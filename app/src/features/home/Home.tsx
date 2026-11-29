@@ -3,13 +3,13 @@ import { invoke, preview, type Recipe, type Settings } from '../../bridge';
 import { homeCopy } from '../../copy/home';
 import { Button } from '../../components/Button';
 import { Card, SectionHeader } from '../../components/Card';
-import { Switch, TextInput } from '../../components/Controls';
+import { Select, Switch, TextInput } from '../../components/Controls';
 import { Skeleton } from '../../components/Feedback';
 import { Icon } from '../../components/Icon';
 import { Sparkline } from '../../components/Sparkline';
 import type { Page, RunFn } from '../../types';
 
-export function Home({ settings, downloaded, run, go }: { settings: Settings; downloaded: Recipe[]; run: RunFn; go: (p: Page) => void }) {
+export function Home({ settings, downloaded, customRecipes = [], run, go }: { settings: Settings; downloaded: Recipe[]; customRecipes?: Recipe[]; run: RunFn; go: (p: Page) => void }) {
   const [router, setRouter] = useState<any>(null);
   const [startup, setStartup] = useState<boolean | null>(null);
   const [voiceHealth, setVoiceHealth] = useState<{ running: boolean; npuReady?: boolean; npuError?: string | null; error?: string } | null>(null);
@@ -18,6 +18,15 @@ export function Home({ settings, downloaded, run, go }: { settings: Settings; do
   const [toks, setToks] = useState<string>('—');
   const [speeds, setSpeeds] = useState<number[]>([]);
   const [sending, setSending] = useState(false);
+  const [modelId, setModelId] = useState('');
+  const choices = customRecipes.length > 0
+    ? [...downloaded, ...customRecipes.filter((recipe) => !downloaded.some((item) => item.id === recipe.id))]
+    : downloaded;
+  const choiceKey = choices.map((recipe) => recipe.id).join('\n');
+  useEffect(() => {
+    const ids = choiceKey.split('\n').filter(Boolean);
+    setModelId((current) => (current && ids.includes(current) ? current : (ids[0] ?? '')));
+  }, [choiceKey]);
   const refresh = useCallback(() => {
     if (preview) return;
     invoke('router:status').then(setRouter).catch(() => setRouter({ running: false, loaded: [] }));
@@ -28,7 +37,7 @@ export function Home({ settings, downloaded, run, go }: { settings: Settings; do
 
   const send = async () => {
     if (!input.trim() || sending) return;
-    const model = downloaded[0]?.id;
+    const model = customRecipes.length > 0 ? (modelId || undefined) : downloaded[0]?.id;
     if (!model) { setChat((c) => [...c, { role: 'app', text: homeCopy.needModel }]); return; }
     const user = { role: 'you', text: input }; setInput(''); setSending(true); setToks('—');
     setChat((c) => [...c, user, { role: model, text: '' }]);
@@ -81,6 +90,7 @@ export function Home({ settings, downloaded, run, go }: { settings: Settings; do
           <div className="row"><Button variant="primary" onClick={() => go('voice')}>{homeCopy.openVoice}</Button></div></Card>
       </div>
       <div className="card wide chat"><h3>{homeCopy.tryTitle}</h3>
+        {customRecipes.length > 0 && <div className="row"><Select aria-label={homeCopy.model} value={modelId} onChange={(e) => setModelId(e.target.value)}>{choices.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}</Select></div>}
         <div className="chatlog">{chat.length === 0
           ? <p className="muted">{homeCopy.tryEmpty}</p>
           : chat.map((m, i) => <div key={i} className={`bubble ${m.role === 'you' ? 'you' : ''}`}><b>{m.role}</b><p>{m.text || '…'}</p></div>)}</div>

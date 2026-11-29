@@ -1,0 +1,25 @@
+export const paletteCopy = {
+  title: 'Command palette',
+  placeholder: 'Search pages and actions',
+  empty: 'Nothing matches.',
+  hint: 'Ctrl+K',
+  preview: 'This action is available in the installed app.',
+  actions: {
+    startRouter: 'Start the router',
+    stopRouter: 'Stop the router',
+    startServices: 'Start AI services',
+    openCopilot: 'Open Copilot',
+    doctor: 'Run Doctor',
+    newChat: 'New chat',
+    replay: 'Replay the tour',
+  },
+  actionHints: {
+    startRouter: 'Start the local model router',
+    stopRouter: 'Stop the router this app started',
+    startServices: 'Start speech and search',
+    openCopilot: 'Open the GitHub Copilot app',
+    doctor: 'Open Check this PC',
+    newChat: 'Open Home to chat',
+    replay: 'Show the welcome tour again',
+  },
+};

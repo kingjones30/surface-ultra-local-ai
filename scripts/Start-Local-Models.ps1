@@ -13,7 +13,8 @@ $base = Get-RouterBase $settings
 $log = Join-Path $settings.LogDir 'local-models.log'
 
 # --- Generate config\local-models.ini (only recipes whose files all exist) ---
-# config\overrides.json values replace the catalog preset for the same key.
+# Recipes come from recipes\catalog.json plus config\custom-recipes.json.
+# A custom recipe's files are absolute paths. config\overrides.json values replace the preset for the same key.
 $ready = @(Write-LocalModelsIni $settings $catalog)
 if ($ready.Count -eq 0) {
     Write-Host "No recipe has all its files yet, so the presets file has no models. Download one first:" -ForegroundColor Yellow

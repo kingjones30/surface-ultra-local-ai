@@ -78,20 +78,67 @@ function Get-RouterBase($Settings) {
     "http://${listenHost}:$($Settings.RouterPort)"
 }
 
+function Get-CustomRecipesPath($Settings) {
+    Join-Path $Settings.ConfigDir 'custom-recipes.json'
+}
+
+# config\custom-recipes.json is missing until someone imports a model. A bad file is skipped so the built-in catalog still loads.
+function Get-CustomRecipes($Settings) {
+    $path = Get-CustomRecipesPath $Settings
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    try {
+        $raw = Get-Content -LiteralPath $path -Raw
+        if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
+        if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
+        $doc = $raw | ConvertFrom-Json
+        if ($null -eq $doc -or $null -eq $doc.recipes) { return @() }
+        return @($doc.recipes)
+    } catch {
+        Write-Warning "Custom recipes were skipped because config\custom-recipes.json could not be read. $($_.Exception.Message)"
+        return @()
+    }
+}
+
 function Get-RecipeCatalog($Settings) {
     if (-not (Test-Path $Settings.CatalogPath)) { throw "Catalog not found: $($Settings.CatalogPath)" }
-    Get-Content $Settings.CatalogPath -Raw | ConvertFrom-Json
+    $catalog = Get-Content $Settings.CatalogPath -Raw | ConvertFrom-Json
+    $known = @{}
+    foreach ($r in @($catalog.recipes)) { if ($r.id) { $known[[string]$r.id] = $true } }
+    $extra = @()
+    foreach ($r in @(Get-CustomRecipes $Settings)) {
+        if ($r.id -and -not $known.ContainsKey([string]$r.id)) {
+            $extra += $r
+            $known[[string]$r.id] = $true
+        }
+    }
+    if ($extra.Count -gt 0) {
+        $merged = @()
+        foreach ($r in @($catalog.recipes)) { $merged += $r }
+        foreach ($r in $extra) { $merged += $r }
+        $catalog | Add-Member -NotePropertyName recipes -NotePropertyValue $merged -Force
+    }
+    $catalog
 }
 
 function Get-RecipeFilePath($Settings, $File) {
-    Join-Path $Settings.ModelsDir $File.saveAs
+    $abs = ''
+    if ($File.PSObject.Properties.Name -contains 'absolutePath') { $abs = [string]$File.absolutePath }
+    if (-not [string]::IsNullOrWhiteSpace($abs)) {
+        return (ConvertTo-AbsolutePath $abs $Settings.RepoRoot)
+    }
+    Join-Path $Settings.ModelsDir ([string]$File.saveAs)
 }
 
 function Test-RecipeFilesPresent($Settings, $Recipe) {
     foreach ($f in $Recipe.files) {
-        if (-not (Test-Path (Get-RecipeFilePath $Settings $f))) { return $false }
+        if (-not (Test-Path -LiteralPath (Get-RecipeFilePath $Settings $f))) { return $false }
     }
     return $true
+}
+
+function Format-PresetPath([string]$Path) {
+    if ($Path -match '[\s#;"]') { return '"' + ($Path.Replace('"', '\"')) + '"' }
+    return $Path
 }
 
 function Test-RouterRunning($Settings) {
@@ -182,7 +229,8 @@ function Write-LocalModelsIni($Settings, $Catalog) {
         $lines += ''
         $lines += "[$($recipe.id)]"
         foreach ($file in $recipe.files) {
-            $lines += "$($roleKey[$file.role]) = $(Get-RecipeFilePath $Settings $file)"
+            $key = $roleKey[[string]$file.role]
+            if ($key) { $lines += "$key = $(Format-PresetPath (Get-RecipeFilePath $Settings $file))" }
         }
         foreach ($entry in @(Get-RecipePresetEntries $recipe $overrides)) {
             $lines += "$($entry.Name) = $(ConvertTo-IniValue $entry.Value)"

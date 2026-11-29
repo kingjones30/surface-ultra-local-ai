@@ -8,6 +8,9 @@ export interface ShellValue {
   setSettings: (settings: Settings) => void;
   run: RunFn;
   busy: string;
+  page: Page;
+  /** Imported recipes whose files are on disk. Home chat can offer them beside catalog recipes. */
+  customRecipes: Recipe[];
   go: (page: Page) => void;
   openGuide: () => void;
   onChecked: () => void;

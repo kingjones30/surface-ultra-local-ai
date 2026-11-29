@@ -5,7 +5,7 @@ import type { FeatureModule } from '../types';
 
 export function HomeFeature() {
   const shell = useShell();
-  return <Home settings={shell.settings} downloaded={shell.downloaded} run={shell.run} go={shell.go} />;
+  return <Home settings={shell.settings} downloaded={shell.downloaded} customRecipes={shell.customRecipes} run={shell.run} go={shell.go} />;
 }
 
 export const feature: FeatureModule = {

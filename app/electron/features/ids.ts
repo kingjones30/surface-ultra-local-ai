@@ -2,7 +2,9 @@ export const FEATURE_IDS = [
   'welcome', 'brand', 'check', 'system', 'essentials', 'winget', 'engine',
   'models', 'catalog', 'download', 'copilot', 'build', 'voice', 'npu', 'services', 'docs',
   'home', 'router', 'startup', 'chat', 'settings', 'updates', 'update', 'dialog',
-  'script', 'shell', 'log', 'window', 'monitor', 'bench', 'doctor',
+  'script', 'shell', 'log', 'window',
+  'library', 'copilot-center', 'palette', 'tour',
+  'monitor', 'bench', 'doctor',
 ] as const;
 
 export type FeatureId = (typeof FEATURE_IDS)[number];

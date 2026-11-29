@@ -13,7 +13,7 @@ import { Stepper, isSetupPage } from './components/Stepper';
 import { Button } from './components/Button';
 import { Toast } from './components/Feedback';
 import { ModelDetails } from './features/models/ModelDetails';
-import { featureGroups, features, featuresIn } from './features/registry';
+import { featureGroups, featureOverlays, features, featuresIn } from './features/registry';
 import { ShellProvider, type ShellValue } from './features/shell';
 import { page as pageMotion } from './theme/motion';
 
@@ -46,6 +46,7 @@ export default function App() {
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [fileState, setFileState] = useState<Record<string, { present: boolean; partBytes: number; size: number }>>({});
   const [freeBytes, setFreeBytes] = useState<number | null>(null);
+  const [customRecipes, setCustomRecipes] = useState<Recipe[]>([]);
   const [busy, setBusy] = useState('');
 
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
@@ -54,10 +55,19 @@ export default function App() {
     r.setProperty('--accent', brand.accent); r.setProperty('--a2', brand.accent2); r.setProperty('--a3', brand.accent3);
   }, [brand]);
 
+  const refreshCustom = useCallback(async () => {
+    if (preview) { setCustomRecipes([]); return; }
+    try {
+      const sources = await invoke<{ recipes: Recipe[] }>('library:sources');
+      setCustomRecipes(Array.isArray(sources.recipes) ? sources.recipes : []);
+    } catch { setCustomRecipes([]); }
+  }, []);
+
   const refreshFiles = useCallback(async () => {
     if (preview) return;
     try { const s = await invoke<{ files: typeof fileState; freeBytes: number | null }>('models:state'); setFileState(s.files); setFreeBytes(s.freeBytes); } catch { /* honest unknown */ }
-  }, []);
+    await refreshCustom();
+  }, [refreshCustom]);
 
   const refreshSetup = useCallback(async () => {
     if (preview) return;
@@ -83,6 +93,7 @@ export default function App() {
   }, [refreshFiles, refreshSetup]);
 
   useEffect(() => { if (!preview) refreshSetup(); }, [page, refreshSetup]);
+  useEffect(() => { void refreshCustom(); }, [page, refreshCustom]);
 
   const run = async (label: string, fn: () => Promise<unknown>) => { setBusy(label); setLogOpen(true); try { await fn(); } finally { setBusy(''); } };
   const downloaded = recipes.filter((r) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present));
@@ -96,6 +107,8 @@ export default function App() {
     setSettings,
     run,
     busy,
+    page,
+    customRecipes,
     go: setPage,
     openGuide: () => setGuideOpen(true),
     onChecked: () => setCheckRan(true),
@@ -112,7 +125,7 @@ export default function App() {
       setSettings(next);
       if (!preview) invoke('settings:save', next).catch(() => undefined);
     },
-  }), [brand, settings, busy, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, catalogMeta]);
+  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, catalogMeta]);
 
   return (
     <ShellProvider value={shell}>
@@ -168,6 +181,7 @@ export default function App() {
           </Toast>
         )}</AnimatePresence>
       </div>
+      {featureOverlays().map(({ id, Overlay }) => <Overlay key={id} />)}
     </ShellProvider>
   );
 }
