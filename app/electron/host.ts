@@ -402,9 +402,9 @@ async function npuPickZip() {
   return r.canceled || !r.filePaths[0] ? { ok: false } : { ok: true, path: r.filePaths[0] };
 }
 async function npuOpenTensorRt() { await shell.openExternal('https://developer.nvidia.com/tensorrt/download'); return { ok: true }; }
-async function servicesSpeech(input: string, voice?: string) {
+async function servicesSpeech(input: string, voice?: string, model?: string) {
   try {
-    const payload = Buffer.from(JSON.stringify({ input, ...(voice ? { voice } : {}) }), 'utf8');
+    const payload = Buffer.from(JSON.stringify({ input, ...(voice ? { voice } : {}), ...(model ? { model } : {}) }), 'utf8');
     const r = await rawRequest('POST', `${servicesBase()}/v1/audio/speech`, payload, { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) });
     if (r.status !== 200) return { ok: false, error: serviceError(r.status, r.body) };
     const h = (k: string) => { const v = r.headers[k]; return Array.isArray(v) ? v[0] : v ?? null; };
@@ -428,7 +428,16 @@ async function servicesTranscribe(audioBase64: string, filename = 'recording.wav
     const r = await rawRequest('POST', `${servicesBase()}/v1/audio/transcriptions`, body, { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': String(body.length) });
     if (r.status !== 200) return { ok: false, error: serviceError(r.status, r.body) };
     const j = JSON.parse(r.body.toString('utf8'));
-    return { ok: true, text: String(j.text ?? ''), model: j.model ?? null, backend: j.backend ?? null, durationSeconds: j.duration_seconds ?? null, processingSeconds: j.processing_seconds ?? null };
+    const h = (k: string) => { const v = r.headers[k]; return Array.isArray(v) ? v[0] : v ?? null; };
+    const headerNum = (k: string) => { const raw = h(k); if (raw == null || raw === '') return null; const n = Number(raw); return Number.isFinite(n) ? n : null; };
+    return {
+      ok: true,
+      text: String(j.text ?? ''),
+      model: j.model ?? h('x-model') ?? null,
+      backend: j.backend ?? h('x-backend') ?? null,
+      durationSeconds: j.duration_seconds ?? headerNum('x-audio-seconds'),
+      processingSeconds: j.processing_seconds ?? headerNum('x-processing-seconds'),
+    };
   } catch (e) { return { ok: false, error: `Could not reach the services: ${e instanceof Error ? e.message : String(e)}` }; }
 }
 async function servicesRerank(query: string, documents: string[]) {

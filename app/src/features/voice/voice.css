@@ -1,0 +1,85 @@
+.voice-stage {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  padding: 8px 0 4px;
+}
+.voice-orb {
+  --level: 0;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 36% 32%, color-mix(in srgb, white 70%, var(--accent)), transparent 42%),
+    radial-gradient(circle at 60% 70%, var(--a3), transparent 46%),
+    radial-gradient(circle at 50% 50%, var(--accent), var(--a2) 62%, transparent 72%);
+  box-shadow:
+    0 18px 50px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 0 calc(28px + var(--level) * 70px) color-mix(in srgb, var(--a2) 55%, transparent);
+  transform: scale(calc(1 + var(--level) * 0.12));
+}
+.voice-orb-idle { animation: voice-idle 3.4s ease-in-out infinite; }
+.voice-orb-thinking { animation: voice-idle 1.6s ease-in-out infinite; }
+.voice-orb-glow {
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, white 35%, transparent), transparent 68%);
+}
+.voice-orb-core {
+  width: 46%;
+  height: 46%;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  border: 1px solid color-mix(in srgb, white 35%, transparent);
+  backdrop-filter: blur(8px);
+}
+.voice-wave {
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 22%;
+  height: 36%;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.voice-wave span {
+  flex: 1;
+  height: 100%;
+  border-radius: 99px;
+  background: color-mix(in srgb, white 80%, var(--accent));
+  transform: scaleY(0.08);
+  transform-origin: center;
+  opacity: 0.9;
+}
+.voice-ptt {
+  min-width: 220px;
+  min-height: 64px;
+  border-radius: 999px;
+  font-size: 18px;
+}
+.voice-thread { display: grid; gap: 12px; }
+.voice-turn {
+  display: grid;
+  gap: 8px;
+}
+.voice-bubble {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: var(--panel);
+}
+.voice-bubble.you { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.voice-bubble p { margin: 0; white-space: pre-wrap; }
+.voice-meta { margin: 6px 0 0; }
+@keyframes voice-idle {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb-idle, .voice-orb-thinking { animation: none; }
+}
