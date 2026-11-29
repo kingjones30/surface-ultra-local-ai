@@ -7,6 +7,7 @@ export function Guide() {
         <li><b>AI engine</b> — download the ready-made engine, or point at one you already have.</li>
         <li><b>Models</b> — download one model. One loads at a time; the first reply after switching takes about half a minute.</li>
         <li><b>Connect to Copilot</b> — close Copilot, press one button, reopen it and pick your model.</li>
+        <li><b>Build with Copilot</b> — Copilot does the setup. It can only use this app&apos;s safe tools, and the app undoes changes when the standard is not met.</li>
         <li><b>Voice &amp; Search (optional)</b> — the laptop&apos;s NPU runs speech and search beside the chat model. You download NVIDIA TensorRT yourself, run one setup, then start the services.</li></ol>
       <h4>Questions</h4>
       <p><b>Does anything leave my PC?</b> Chatting does not. Downloads come from GitHub, Hugging Face and winget sources.</p>

@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import type { BuildEvent, GateReport } from '../electron/buildEvents';
+import { measureRows, presentPhase, reduceBuildEvents, stepTitle } from '../src/lib/buildTimeline';
+
+const at = (n: number) => `2026-01-02T00:00:0${n}.000Z`;
+
+function report(pass: boolean, id = 'speed'): GateReport {
+  return {
+    recipe: 'gemma-4-26b-a4b-fast',
+    startedAt: at(0),
+    finishedAt: at(1),
+    pass,
+    gates: [{ id, status: pass ? 'pass' : 'fail', measured: { proseTokS: pass ? 80 : 10 }, threshold: { proseTokS: 70 }, detail: pass ? 'Fast enough.' : 'Too slow.', durationMs: 40 }],
+  };
+}
+
+describe('build timeline', () => {
+  it('folds step, agent, gates and rollback into one running row each', () => {
+    const events: BuildEvent[] = [
+      { type: 'step', at: at(1), step: 'check_pc', status: 'start' },
+      { type: 'step', at: at(2), step: 'check_pc', status: 'ok', detail: 'arm64=true' },
+      { type: 'step', at: at(3), step: 'run_gates', status: 'start' },
+      { type: 'gates', at: at(4), report: report(false) },
+      { type: 'step', at: at(4), step: 'run_gates', status: 'fail', detail: 'fail' },
+      { type: 'agent', at: at(5), attempt: 1, status: 'start' },
+      { type: 'agent', at: at(6), attempt: 1, status: 'done', summary: 'Raised the batch.', toolCalls: 3 },
+      { type: 'step', at: at(7), step: 'run_gates', status: 'start' },
+      { type: 'gates', at: at(8), report: report(true) },
+      { type: 'step', at: at(8), step: 'run_gates', status: 'ok', detail: 'pass' },
+      { type: 'agent', at: at(9), attempt: 1, status: 'start' },
+      { type: 'agent', at: at(9), attempt: 1, status: 'error', summary: 'Timed out.', toolCalls: 1 },
+      { type: 'rollback', at: at(9), reverted: 2 },
+      { type: 'done', at: at(9), pass: false, summary: 'Gates still fail', report: report(false, 'chat') },
+    ];
+    const state = reduceBuildEvents(events);
+    expect(state.entries.map((entry) => `${entry.kind}:${entry.title}:${entry.status}`)).toEqual([
+      'step:Check this PC:ok',
+      'step:Measure the result:fail',
+      'gates:Measured gates:fail',
+      'agent:Copilot attempt 1:ok',
+      'step:Measure the result:ok',
+      'gates:Measured gates:ok',
+      'agent:Copilot attempt 1:error',
+      'rollback:Undo changes:ok',
+    ]);
+    expect(state.entries[3].toolCalls).toBe(3);
+    expect(state.entries[3].detail).toBe('Raised the batch.');
+    expect(state.entries[6].toolCalls).toBe(1);
+    expect(state.entries[6].status).toBe('error');
+    expect(state.rollbacks).toEqual([{ at: at(9), reverted: 2 }]);
+    expect(state.report?.gates[0].id).toBe('chat');
+    expect(state.done?.pass).toBe(false);
+    expect(state.entries.some((entry) => entry.kind === 'step' && entry.title === 'Check this PC' && entry.status === 'running')).toBe(false);
+  });
+
+  it('keeps an unknown step name and does not wipe a report when done has none', () => {
+    const state = reduceBuildEvents([
+      { type: 'gates', at: at(1), report: report(true) },
+      { type: 'step', at: at(1), step: 'future_step', status: 'ok' },
+      { type: 'done', at: at(2), pass: true, summary: 'Dry run: nothing was changed', report: null },
+    ]);
+    expect(stepTitle('future_step')).toBe('future_step');
+    expect(state.entries[1].title).toBe('future_step');
+    expect(state.report?.pass).toBe(true);
+    expect(state.done?.report).toBeNull();
+  });
+
+  it('shows measured and threshold numbers without inventing a missing side', () => {
+    expect(measureRows({ proseTokS: 86.125, ready: true }, { proseTokS: 74, floor: 1 })).toEqual([
+      { key: 'proseTokS', measured: '86.125', threshold: '74' },
+      { key: 'ready', measured: 'yes', threshold: '—' },
+      { key: 'floor', measured: '—', threshold: '1' },
+    ]);
+  });
+
+  it('treats a dry-run done event as finished, and a stop as a stop', () => {
+    const done = { at: at(1), pass: false, summary: 'Dry run: nothing was changed', report: null };
+    expect(presentPhase({ running: false, started: true, dryRun: true, stopped: false, done })).toBe('dry-run');
+    expect(presentPhase({ running: false, started: true, dryRun: false, stopped: false, done: { ...done, summary: 'Gates still fail' } })).toBe('failed');
+    expect(presentPhase({ running: true, started: true, dryRun: false, stopped: true, done: { ...done, pass: true } })).toBe('stopping');
+    expect(presentPhase({ running: false, started: true, dryRun: false, stopped: true, done: { ...done, pass: true } })).toBe('stopped');
+    expect(presentPhase({ running: false, started: true, dryRun: false, stopped: false, done: { ...done, pass: true, summary: 'Gates passed' } })).toBe('success');
+    expect(presentPhase({ running: true, started: true, dryRun: false, stopped: false, done: null })).toBe('running');
+    expect(presentPhase({ running: true, started: true, dryRun: false, stopped: false, done: { ...done, pass: true, summary: 'Gates passed' } })).toBe('running');
+  });
+});

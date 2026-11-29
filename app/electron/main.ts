@@ -7,6 +7,7 @@ import { execFile, spawn } from 'child_process';
 import { Downloader, CatalogFile, sha256File } from './downloader';
 import { isCatalogNewer, parseGitHubRepo, rawCatalogUrl, validateCatalogShape } from './catalog';
 import { autoUpdater } from 'electron-updater';
+import { registerBuild } from './buildRun';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
 interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
@@ -33,7 +34,23 @@ function repoRoot(): string {
     fs.cpSync(src, dest, { recursive: true });
     fs.writeFileSync(marker, '1');
   }
+  ensureBuilderBundle(dest);
   return dest;
+}
+function builderBundleReady(dest: string): boolean {
+  return fs.existsSync(path.join(dest, 'builder', 'dist', 'cli.js'))
+    && fs.existsSync(path.join(dest, 'builder', 'package.json'))
+    && fs.existsSync(path.join(dest, 'builder', 'node_modules', 'zod', 'package.json'))
+    && fs.existsSync(path.join(dest, 'standards', 'default.json'));
+}
+/** Older installs copied the repo once, before the builder was bundled. Fill those pieces in. */
+function ensureBuilderBundle(dest: string) {
+  if (builderBundleReady(dest)) return;
+  const src = path.join(process.resourcesPath, 'repo');
+  const builderSrc = path.join(src, 'builder');
+  const standardsSrc = path.join(src, 'standards');
+  if (fs.existsSync(builderSrc)) fs.cpSync(builderSrc, path.join(dest, 'builder'), { recursive: true });
+  if (fs.existsSync(standardsSrc)) fs.cpSync(standardsSrc, path.join(dest, 'standards'), { recursive: true });
 }
 function bundledCatalog() { return JSON.parse(fs.readFileSync(path.join(repoRoot(), 'recipes', 'catalog.json'), 'utf8')); }
 function liveCatalogFile() { return path.join(app.getPath('userData'), 'live-catalog.json'); }
@@ -81,6 +98,21 @@ function exec(cmd: string, args: string[], timeout = 30000): Promise<string> {
   return new Promise((resolve) => { execFile(cmd, args, { timeout, windowsHide: true }, (e, out, err) => resolve(`${out ?? ''}${err ?? ''}${e && !(out) ? '' : ''}`)); });
 }
 function log(line: string) { win?.webContents.send('log', line); }
+
+registerBuild({
+  repoRoot,
+  settings: () => {
+    const s = loadSettings();
+    return { modelsDir: s.modelsDir, routerPort: s.routerPort, engineDir: s.engineDir };
+  },
+  recipeIds: () => {
+    const recipes = catalog().recipes;
+    if (!Array.isArray(recipes)) return [];
+    return recipes.map((r: { id?: string }) => String(r?.id ?? '')).filter((id: string) => id.length > 0);
+  },
+  send: (channel, payload) => { win?.webContents.send(channel, payload); },
+  log,
+});
 
 function runScript(name: string, args: string[] = []): Promise<number> {
   const s = loadSettings();

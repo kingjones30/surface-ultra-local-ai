@@ -12,6 +12,7 @@ interface Api {
   onProgress(cb: (p: Progress) => void): () => void;
   onUpdate(cb: (s: UpdateState) => void): () => void;
   onCatalog(cb: (m: CatalogMeta) => void): () => void;
+  onBuild(cb: (msg: unknown) => void): () => void;
   window(action: string): void;
 }
 declare global { interface Window { superUltra?: Api } }

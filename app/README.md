@@ -4,6 +4,8 @@ A friendly one-click installer and dashboard for the Surface Laptop Ultra local-
 
 The app does not re-implement the repository tooling. The repo's `scripts\`, `recipes\` and `config\settings.example.json` ship inside the app as extra resources, the Electron main process runs those PowerShell scripts and streams their output to the log drawer, and the model downloader in the main process matches `scripts\Get-Model.ps1` (HTTP Range resume with `.part` files, SHA-256 check, shared files downloaded once). Settings are passed to the scripts with the `SURFACE_ULTRA_MODELSDIR`, `SURFACE_ULTRA_LLAMASERVER` and `SURFACE_ULTRA_ROUTERPORT` environment overrides.
 
+**Build with Copilot** asks GitHub Copilot to set up a catalog recipe. The main process runs `builder/dist/cli.js` and reads one JSON event per stdout line. Copilot can only use the builder's safe tools. The app shows each measured gate and stops the build by the process id it started. Stderr progress goes to the log drawer. `npm run dist` compiles the builder, runs `npm ci --omit=dev` into `app/.builder-stage`, and packs `builder/dist`, `builder/package.json`, production `node_modules`, and `standards/` into the installer. Preview mode (`npm run dev:web`) does not run a build and does not invent results.
+
 Safety: the app never kills processes by name or pattern (the router stops only through `Stop-Local-Models.ps1` and its saved PID; Copilot is only asked to close politely), needs no admin rights itself, stores no tokens or keys, sends no telemetry, and only talks to GitHub, Hugging Face and winget sources.
 
 ## Build
@@ -13,7 +15,7 @@ cd app
 npm install
 npm run icons      # regenerate build\icon-*.png and build\icon.ico (needs Python + Pillow)
 npm run build      # typecheck + build main process and renderer into dist\
-npm run dist       # arm64 NSIS installer under app\dist\
+npm run dist       # stage the builder, then arm64 NSIS installer under app\dist\
 npm run dev:web    # renderer alone at http://localhost:5173 (preview mode: banner + honest empty states)
 npm test           # unit tests for the resumable downloader
 npm run typecheck

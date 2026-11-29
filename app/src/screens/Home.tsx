@@ -56,7 +56,7 @@ export function Home({ settings, downloaded, run, go }: { settings: Settings; do
         <Card hover><h3>Start with Windows</h3><p className="muted">{startup === null ? '—' : startup ? 'On — the router starts when you sign in (no model loaded).' : 'Off'}</p>
           <Button variant="primary" onClick={() => run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', startup ? ['-Remove'] : []); refresh(); })}>{startup ? 'Turn off' : 'Turn on'}</Button></Card>
         <Card hover><h3>GitHub Copilot</h3><p className="muted">Chat with your local models in Copilot.</p>
-          <div className="row"><Button variant="primary" onClick={() => run('open', () => invoke('copilot:open'))}>Open Copilot</Button><Button onClick={() => go('copilot')}>Connect models</Button></div></Card>
+          <div className="row"><Button variant="primary" onClick={() => run('open', () => invoke('copilot:open'))}>Open Copilot</Button><Button onClick={() => go('copilot')}>Connect models</Button><Button onClick={() => go('build')}>Build with Copilot</Button></div></Card>
         <Card hover><h3><Icon name="voice" size={17} /> Voice &amp; Search</h3>
           <p className={voiceHealth?.running ? 'ok' : 'muted'}>{preview ? 'Unavailable in preview' : voiceHealth === null ? 'Checking…' : voiceHealth.running ? `Running · ${voiceHealth.npuReady ? 'NPU ready' : `NPU not ready${voiceHealth.npuError ? `: ${voiceHealth.npuError}` : ''}`}` : 'Stopped'}</p>
           <p className="muted">Speech and search on the NPU, beside the GPU chat model.</p>

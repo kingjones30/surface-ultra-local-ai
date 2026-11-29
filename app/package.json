@@ -11,7 +11,7 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build:main": "tsc -p tsconfig.node.json",
     "build": "npm run build:main && vite build",
-    "dist": "npm run build && electron-builder --win nsis --arm64 --config electron-builder.config.cjs",
+    "dist": "node scripts/stage-builder.mjs && npm run build && electron-builder --win nsis --arm64 --config electron-builder.config.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "lint": "eslint src electron tests --ext .ts,.tsx",
     "test": "vitest run",

@@ -30,6 +30,10 @@ const config = {
     { from: '../services', to: 'repo/services', filter: ['**/*', '!**/__pycache__/**', '!.venv/**'] },
     { from: '../npu', to: 'repo/npu', filter: ['**/*', '!**/__pycache__/**'] },
     { from: '../config/settings.example.json', to: 'repo/config/settings.example.json' },
+    { from: '.builder-stage/dist', to: 'repo/builder/dist', filter: ['**/*'] },
+    { from: '.builder-stage/package.json', to: 'repo/builder/package.json' },
+    { from: '.builder-stage/node_modules', to: 'repo/builder/node_modules', filter: ['**/*'] },
+    { from: '../standards', to: 'repo/standards', filter: ['**/*'] },
   ],
   win: {
     target: [{ target: 'nsis', arch: ['arm64'] }],

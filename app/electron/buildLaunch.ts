@@ -1,0 +1,70 @@
+// Pure launch rules for the builder CLI. The main process is the only caller that spawns.
+
+export interface LaunchRequest {
+  recipe: string;
+  model: string;
+  maxAttempts: number;
+  timeBudgetMin: number;
+  dryRun: boolean;
+}
+
+export function buildCliArgs(request: LaunchRequest): string[] {
+  const args = [
+    'run',
+    '--recipe', request.recipe,
+    '--model', request.model,
+    '--max-attempts', String(request.maxAttempts),
+    '--time-budget', String(request.timeBudgetMin),
+  ];
+  if (request.dryRun) args.push('--dry-run');
+  return args;
+}
+
+/** Stop one process tree by PID. Never by image name. */
+export function taskkillArgs(pid: number): string[] {
+  return ['/PID', String(pid), '/T', '/F'];
+}
+
+export function wholeNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && Number.isSafeInteger(value)) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number(value.trim());
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
+export function validModelId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const model = value.trim();
+  if (!model || model.length > 200 || model.startsWith('-')) return null;
+  if (!/^[A-Za-z0-9._:+/@-]+$/.test(model)) return null;
+  return model;
+}
+
+export function validRecipeId(value: unknown, known: readonly string[]): string | null {
+  if (typeof value !== 'string' || !known.includes(value)) return null;
+  if (!/^[\w.-]+$/.test(value)) return null;
+  return value;
+}
+
+export function builderChildEnv(
+  base: Record<string, string | undefined>,
+  input: { repoRoot: string; modelsDir: string; llamaServer: string; routerPort: number },
+): Record<string, string | undefined> {
+  return {
+    ...base,
+    ELECTRON_RUN_AS_NODE: '1',
+    SURFACE_ULTRA_REPO: input.repoRoot,
+    SURFACE_ULTRA_MODELSDIR: input.modelsDir,
+    SURFACE_ULTRA_LLAMASERVER: input.llamaServer,
+    SURFACE_ULTRA_ROUTERPORT: String(input.routerPort),
+  };
+}
+
+/** A report file name only. Rejects paths. */
+export function safeReportName(file: unknown): string | null {
+  if (typeof file !== 'string') return null;
+  if (!/^[\w.-]+\.json$/.test(file)) return null;
+  return file;
+}
