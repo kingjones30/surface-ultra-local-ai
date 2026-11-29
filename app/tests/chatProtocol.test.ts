@@ -13,14 +13,19 @@ import {
   markStopped,
   MAX_IMAGE_BYTES,
   mergeTimings,
+  applyPropsVision,
   modelPhase,
+  modelVision,
   nextSettingsForModel,
   parseChatPayload,
   parseRouterModels,
   parseTimings,
   presetDefaults,
+  readPropsVision,
+  readRouterVision,
   reduceChatStream,
   routerModelLabels,
+  showNoModelsNotice,
   snapshotFromBody,
   titleFromMessage,
 } from '../src/features/chat/protocol';
@@ -70,8 +75,8 @@ describe('router policy and model list', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.models).toEqual([
-      { id: 'muse-glimmer-30b-fast', status: 'loaded' },
-      { id: 'qwen3.8-27b-fast', status: 'loading' },
+      { id: 'muse-glimmer-30b-fast', status: 'loaded', vision: null },
+      { id: 'qwen3.8-27b-fast', status: 'loading', vision: null },
     ]);
     expect(modelPhase({ routerOk: true, listed: true, status: 'Loaded' })).toBe('loaded');
     expect(modelPhase({ routerOk: false, listed: false, status: null })).toBe('down');
@@ -79,7 +84,7 @@ describe('router policy and model list', () => {
     expect(modelPhase({ routerOk: true, listed: true, status: null })).toBe('unknown');
     expect(modelPhase({ routerOk: true, listed: true, status: 'warming' })).toBe('other');
     const snap = snapshotFromBody('/v1/models', JSON.stringify({ data: [{ id: 'muse-glimmer-30b-fast' }] }));
-    expect(snap).toEqual({ ok: true, error: null, source: '/v1/models', models: [{ id: 'muse-glimmer-30b-fast', status: null }] });
+    expect(snap).toEqual({ ok: true, error: null, source: '/v1/models', models: [{ id: 'muse-glimmer-30b-fast', status: null, vision: null }] });
     expect(routerModelLabels(snap)).toEqual(['muse-glimmer-30b-fast']);
     expect(routerModelLabels({ ok: false, error: 'down', source: null, models: [] })).toEqual([]);
     expect(snapshotFromBody('/models', '{').ok).toBe(false);
@@ -96,6 +101,46 @@ describe('catalog presets and vision', () => {
     const qwen = catalog.recipes.find((recipe) => recipe.id === 'qwen3.8-27b-fast');
     expect(qwen).toBeTruthy();
     expect(isVisionRecipe({ ...qwen!, copilot: { ...qwen!.copilot, vision: true } })).toBe(false);
+    const withProjector = {
+      id: 'gemma-4-e4b-fast',
+      status: {
+        value: 'loaded',
+        args: ['--model', 'models/model.gguf', '--mmproj', 'models/mmproj.gguf'],
+        preset: 'mmproj = models/mmproj.gguf\n',
+      },
+      architecture: { input_modalities: ['text', 'image', 'audio'], output_modalities: ['text'] },
+    };
+    expect(readRouterVision(withProjector)).toBe(true);
+    expect(readRouterVision({ id: 'text-only', architecture: { input_modalities: ['text'] } })).toBe(false);
+    expect(readRouterVision({ id: 'sidecar', sidecars: ['mmproj'], architecture: { input_modalities: ['text'] } })).toBe(true);
+    expect(readRouterVision({ id: 'bare' })).toBeNull();
+    expect(readPropsVision({ modalities: { vision: true } })).toBe(true);
+    expect(readPropsVision({ modalities: { vision: false } })).toBe(false);
+    expect(readPropsVision({ role: 'router', model_path: 'none' })).toBeNull();
+    expect(readPropsVision({ mmproj: 'models/mmproj.gguf' })).toBe(true);
+    const unknown = { id: 'gemma-4-e4b-fast', status: 'loaded', vision: null as boolean | null };
+    const known = { id: 'other', status: 'unloaded', vision: false as boolean | null };
+    expect(applyPropsVision([unknown, known], true)).toEqual([{ ...unknown, vision: true }, known]);
+    expect(applyPropsVision([
+      { id: 'a', status: 'unloaded', vision: null },
+      { id: 'b', status: 'unloaded', vision: null },
+    ], true)).toEqual([
+      { id: 'a', status: 'unloaded', vision: null },
+      { id: 'b', status: 'unloaded', vision: null },
+    ]);
+    expect(applyPropsVision([{ id: 'only', status: null, vision: null }], false)).toEqual([{ id: 'only', status: null, vision: false }]);
+    const routerUp = { ok: true, error: null, source: '/models' as const, models: [] };
+    expect(modelVision({ routerModel: { vision: true }, recipe: qwen, router: routerUp })).toBe(true);
+    expect(modelVision({ routerModel: { vision: false }, recipe: catalog.recipes.find((recipe) => recipe.files.some((file) => file.role === 'mmproj')), router: routerUp })).toBe(false);
+    expect(modelVision({ routerModel: { vision: null }, recipe: qwen, router: routerUp })).toBe(false);
+    expect(modelVision({ routerModel: null, recipe: null, router: null })).toBeNull();
+    expect(modelVision({ routerModel: null, recipe: null, router: routerUp })).toBe(false);
+    expect(showNoModelsNotice({ live: true, downloadedCount: 0, router: null })).toBe(false);
+    expect(showNoModelsNotice({ live: true, downloadedCount: 0, router: { ok: false, error: 'down', source: null, models: [] } })).toBe(true);
+    expect(showNoModelsNotice({ live: true, downloadedCount: 0, router: routerUp })).toBe(true);
+    expect(showNoModelsNotice({ live: true, downloadedCount: 0, router: { ...routerUp, models: [{ id: 'gemma-4-e4b-fast', status: 'loaded', vision: true }] } })).toBe(false);
+    expect(showNoModelsNotice({ live: true, downloadedCount: 1, router: routerUp })).toBe(false);
+    expect(showNoModelsNotice({ live: false, downloadedCount: 0, router: routerUp })).toBe(false);
     expect(presetDefaults({ preset: { temp: 0.4, 'max-tokens': 128 } })).toEqual({ temperature: 0.4, maxTokens: 128 });
   });
 

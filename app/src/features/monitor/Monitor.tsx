@@ -128,7 +128,7 @@ function MemoryLine({ sample, previewReason }: { sample: MonitorSample | null; p
   const total = gpu.memoryTotalMiB;
   if (used === null && total === null) return <Missing reason={gpu.notes.memory || gpu.unavailable || previewReason} />;
   return (
-    <div className="mon-value" style={{ fontSize: 28 }}>
+    <div className="mon-value mon-mem">
       {used === null ? <Missing reason={gpu.notes.memory || 'nvidia-smi did not report memory used.'} /> : used.toLocaleString()}
       <span className="mon-unit">{monitorCopy.memoryOf}</span>
       {total === null ? <Missing reason={gpu.notes.memory || 'nvidia-smi did not report memory total.'} /> : total.toLocaleString()}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke, preview } from '../../bridge';
 import { Button } from '../../components/Button';
 import { useShell } from '../shell';
@@ -11,7 +12,7 @@ const css = `
 .tour-shade{position:fixed;background:rgba(7,9,20,.72);z-index:70}
 .tour-ring{position:fixed;z-index:71;border-radius:14px;box-shadow:0 0 0 2px var(--a2),0 0 24px rgba(34,224,255,.45);pointer-events:none}
 .tour-card{position:fixed;z-index:72;width:min(380px,92vw);background:var(--drawer-bg);border:1px solid var(--line);border-radius:16px;padding:16px 18px;box-shadow:var(--shadow)}
-.tour-replay{position:fixed;right:28px;bottom:24px;z-index:40;width:min(320px,92vw)}
+.tour-replay{position:static;margin-top:16px;width:min(420px,100%)}
 `;
 
 function targetRect(title: string): Rect | null {
@@ -63,6 +64,32 @@ export function TourOverlay() {
     return () => window.removeEventListener('resize', measure);
   }, [step]);
 
+  const [replaySlot, setReplaySlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (shell.page !== 'settings' || step !== null) {
+      setReplaySlot(null);
+      return undefined;
+    }
+    // The settings page mounts after the page transition, so the slot is not in the document on the first effect.
+    let cancel = false;
+    let frame = 0;
+    const started = performance.now();
+    const look = () => {
+      if (cancel) return;
+      const slot = document.getElementById('tour-replay-slot');
+      if (slot || performance.now() - started > 1200) {
+        setReplaySlot(slot);
+        return;
+      }
+      frame = window.requestAnimationFrame(look);
+    };
+    look();
+    return () => {
+      cancel = true;
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [shell.page, step]);
+
   const current = step === null ? null : copy.steps[step];
   const cardStyle = rect
     ? { top: Math.min(rect.top + rect.height + 12, window.innerHeight - 220), left: Math.min(rect.left, window.innerWidth - 400) }
@@ -71,12 +98,13 @@ export function TourOverlay() {
   return (
     <>
       <style>{css}</style>
-      {shell.page === 'settings' && step === null && (
+      {shell.page === 'settings' && step === null && replaySlot && createPortal(
         <div className="card tour-replay">
           <h3>{copy.replay}</h3>
           <p>{copy.replayNote}</p>
           <Button onClick={() => { finish(false); start(); }}>{copy.replay}</Button>
-        </div>
+        </div>,
+        replaySlot,
       )}
       {current && step !== null && (
         <>

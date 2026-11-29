@@ -80,6 +80,7 @@ export function SettingsPage({ settings, setSettings, brand }: { settings: Setti
           </div>
         </div>
       )}
+      <div id="tour-replay-slot" />
     </section>
   );
 }

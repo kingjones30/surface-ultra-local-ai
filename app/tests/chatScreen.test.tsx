@@ -34,8 +34,9 @@ describe('chat screen', () => {
     );
     expect(html).toContain('Loading saved chats');
     expect(html).toContain('No chat open');
-    expect(html).toContain('No downloaded models yet.');
-    expect(html).toContain('Open Models');
+    expect(html).toContain('Checking the router');
+    expect(html).not.toContain('Open Models');
+    expect(html).not.toContain('Download one on the Models page');
     expect(html).not.toContain('Available in the installed app');
     expect(html).not.toMatch(/\d+(?:\.\d+)?\s*tok\/s/);
   });

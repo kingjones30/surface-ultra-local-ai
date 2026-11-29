@@ -1,5 +1,5 @@
 import { loopbackFetch } from '../../lib/loopback';
-import { formatRouterHttpError, friendlyRouterError, isAbortError, snapshotFromBody, type ModelSnapshot } from './protocol';
+import { applyPropsVision, formatRouterHttpError, friendlyRouterError, isAbortError, readPropsVision, snapshotFromBody, type ModelSnapshot } from './protocol';
 
 interface TextBody {
   ok: boolean;
@@ -57,14 +57,29 @@ async function fetchModels(port: number, pathname: '/models' | '/v1/models'): Pr
   }
 }
 
+async function fetchProps(port: number): Promise<unknown | null> {
+  try {
+    const res = await loopbackFetch(`http://127.0.0.1:${port}/props`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return null;
+    return JSON.parse(await res.text()) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadModels(port: number, live: boolean): Promise<ModelSnapshot> {
   if (!live) return { ok: false, error: null, source: null, models: [] };
   const first = await fetchModels(port, '/models');
-  if (first.status === 200) return snapshotFromBody('/models', first.body);
-  if (first.status !== 0) {
+  let snap: ModelSnapshot;
+  if (first.status === 200) snap = snapshotFromBody('/models', first.body);
+  else if (first.status !== 0) {
     const second = await fetchModels(port, '/v1/models');
-    if (second.status === 200) return snapshotFromBody('/v1/models', second.body);
-    return { ok: false, error: second.error || first.error, source: '/models', models: [] };
+    if (second.status === 200) snap = snapshotFromBody('/v1/models', second.body);
+    else return { ok: false, error: second.error || first.error, source: '/models', models: [] };
+  } else {
+    return { ok: false, error: first.error, source: null, models: [] };
   }
-  return { ok: false, error: first.error, source: null, models: [] };
+  if (!snap.ok || !snap.models.some((model) => model.vision === null)) return snap;
+  const propsVision = readPropsVision(await fetchProps(port));
+  return { ...snap, models: applyPropsVision(snap.models, propsVision) };
 }

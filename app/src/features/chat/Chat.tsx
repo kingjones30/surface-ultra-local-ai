@@ -19,15 +19,16 @@ import {
   hudText,
   imageFileError,
   isAbortError,
-  isVisionRecipe,
   lastUserIndex,
   markFailed,
   markStopped,
   modelPhase,
+  modelVision,
   nextSettingsForModel,
   presetDefaults,
   reduceChatStream,
   routerModelLabels,
+  showNoModelsNotice,
   titleFromMessage,
   type ModelSnapshot,
 } from './protocol';
@@ -312,17 +313,31 @@ export function ChatScreen({
     return () => window.removeEventListener('keydown', onKey);
   }, [live, pendingDelete]);
 
+  const pinning = useRef(false);
   useEffect(() => {
-    const el = threadRef.current;
-    if (!el || !stick.current) return;
-    el.scrollTop = el.scrollHeight;
+    if (!stick.current) return;
+    const pin = () => {
+      const el = threadRef.current;
+      if (!el || !stick.current) return;
+      pinning.current = true;
+      el.scrollTop = el.scrollHeight;
+    };
+    pin();
+    const frame = window.requestAnimationFrame(pin);
+    const timer = window.setTimeout(() => { pinning.current = false; }, 60);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      pinning.current = false;
+    };
   }, [active?.messages, streaming]);
 
   const routerLabels = routerModelLabels(router);
   const downloadedIds = new Set(downloaded.map((item) => item.id));
   const recipe = downloaded.find((item) => item.id === active?.modelId);
-  const vision = isVisionRecipe(recipe);
   const listed = router?.models.find((model) => model.id === active?.modelId) ?? null;
+  const vision = modelVision({ routerModel: listed, recipe, router });
+  const showDownloadNotice = showNoModelsNotice({ live, downloadedCount: downloaded.length, router });
   const phase = !active?.modelId ? null : !router ? 'checking' : modelPhase({ routerOk: router.ok, listed: !!listed, status: listed?.status ?? null });
   const lastAssistant = [...(active?.messages ?? [])].reverse().find((message) => message.role === 'assistant');
   const hud = hudText(lastAssistant?.timings ?? null);
@@ -348,6 +363,7 @@ export function ChatScreen({
     }
     const user = messageShell('user', trimmed, attached);
     const assistant = messageShell('assistant', '', null);
+    stick.current = true;
     const next: ChatRecord = { ...titled, messages: [...history, user, assistant], updatedAt: new Date().toISOString() };
     streamingRef.current = true;
     setStreaming(true);
@@ -404,7 +420,10 @@ export function ChatScreen({
   }
 
   async function takeImage(file: File, extra: boolean) {
-    if (!vision) { setImageNote(chatCopy.visionOff); return; }
+    if (vision !== true) {
+      if (vision === false) setImageNote(chatCopy.visionOff);
+      return;
+    }
     const problem = imageFileError(file.type, file.size);
     if (problem === 'type') { setImageNote(chatCopy.imageType); return; }
     if (problem === 'size') { setImageNote(chatCopy.imageTooBig); return; }
@@ -427,7 +446,7 @@ export function ChatScreen({
   }
 
   function onPaste(event: ClipboardEvent) {
-    if (!vision) return;
+    if (vision !== true) return;
     const item = [...event.clipboardData.items].find((entry) => entry.type.startsWith('image/'));
     const file = item?.getAsFile();
     if (!file) return;
@@ -442,7 +461,8 @@ export function ChatScreen({
     const previous = downloadedRef.current.find((item) => item.id === chat.modelId) ?? null;
     const next = downloadedRef.current.find((item) => item.id === id) ?? null;
     const nextSettings = nextSettingsForModel(chat.settings, previous, next);
-    if (!isVisionRecipe(next)) { setImage(null); setImageNote(null); }
+    const nextListed = router?.models.find((model) => model.id === id) ?? null;
+    if (modelVision({ routerModel: nextListed, recipe: next, router }) === false) { setImage(null); setImageNote(null); }
     dirty.current = true;
     applyFields(nextSettings);
     commit({ ...chat, modelId: id || null, settings: nextSettings, updatedAt: new Date().toISOString() }, true);
@@ -511,44 +531,6 @@ export function ChatScreen({
 
   return (
     <section className="studio" aria-label={chatCopy.title}>
-      <aside className="studio-side">
-        <Button type="button" variant="primary" disabled={!live} onClick={() => { void beginNew(); }}>{chatCopy.newChat}</Button>
-        <TextInput className="studio-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={chatCopy.search} aria-label={chatCopy.search} disabled={!live} />
-        <div className="studio-list">
-          {!live && <p className="studio-quiet">{chatCopy.savedInApp}</p>}
-          {live && listState === 'loading' && <p className="studio-quiet">{chatCopy.loadingChats}</p>}
-          {live && listState === 'ready' && shown.length === 0 && <p className="studio-quiet">{query.trim() ? chatCopy.searchEmpty : chatCopy.noChats}</p>}
-          {shown.map((item) => (
-            <div className="studio-item-row" key={item.id}>
-              {renamingId === item.id ? (
-                <TextInput
-                  aria-label={chatCopy.rename}
-                  value={renameText}
-                  autoFocus
-                  onChange={(event) => setRenameText(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') { event.preventDefault(); void commitRename(item.id, renameText); }
-                    if (event.key === 'Escape') setRenamingId(null);
-                  }}
-                  placeholder={chatCopy.renamePlaceholder}
-                />
-              ) : (
-                <button type="button" className={`studio-item${active?.id === item.id ? ' on' : ''}`} onClick={() => { void openSaved(item.id); }}>
-                  <b>{item.title}</b>
-                  <small>{item.modelId || '—'}</small>
-                </button>
-              )}
-              {live && renamingId !== item.id && (
-                <>
-                  <button type="button" className="ghost studio-icon" aria-label={chatCopy.rename} onClick={() => { setRenamingId(item.id); setRenameText(item.title); }}><Icon name="file" size={15} /></button>
-                  <button type="button" className="ghost studio-icon" aria-label={chatCopy.delete} onClick={() => setPendingDelete(item.id)}><Icon name="trash" size={15} /></button>
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-        {live && unreadable.length > 0 && <p className="studio-note">{chatCopy.unreadable(unreadable.length)}</p>}
-      </aside>
       <div className="studio-main">
         <header className="studio-head">
           <div>
@@ -557,7 +539,7 @@ export function ChatScreen({
           </div>
           <div className="studio-tools">
             <Select className="studio-model" aria-label={chatCopy.model} value={active?.modelId ?? ''} disabled={!live || streaming || (downloaded.length === 0 && routerLabels.length === 0 && !active?.modelId)} onChange={(event) => pickModel(event.target.value)}>
-              {!active?.modelId && <option value="">{downloaded.length === 0 && routerLabels.length === 0 ? (live ? chatCopy.noModels : chatCopy.previewTitle) : chatCopy.model}</option>}
+              {!active?.modelId && <option value="">{live && !router ? chatCopy.checkingRouter : downloaded.length === 0 && routerLabels.length === 0 ? (live ? chatCopy.noModels : chatCopy.previewTitle) : chatCopy.model}</option>}
               {downloaded.map((item) => {
                 const status = router?.models.find((model) => model.id === item.id)?.status?.toLowerCase();
                 const mark = status === 'loaded' ? ` · ${chatCopy.loaded}` : status === 'loading' ? ` · ${chatCopy.loading}` : '';
@@ -584,10 +566,10 @@ export function ChatScreen({
         </header>
         {live && routerLabels.length > 0 && (
           <ul className="studio-router-models" aria-label={chatCopy.routerModels}>
-            {routerLabels.map((id) => <li key={id}>{id}</li>)}
+            {routerLabels.map((id) => <li key={id} title={id}>{id}</li>)}
           </ul>
         )}
-        {live && downloaded.length === 0 && (
+        {showDownloadNotice && (
           <div className="studio-empty">
             <p>{chatCopy.noModelsBody}</p>
             <Button type="button" variant="primary" onClick={() => go('models')}>{chatCopy.openModels}</Button>
@@ -604,6 +586,7 @@ export function ChatScreen({
         {live && router?.ok && phase === 'missing' && <p className="studio-note" role="status">{chatCopy.notListed}</p>}
         {live && router?.ok && phase === 'other' && listed?.status && <p className="studio-note" role="status">{chatCopy.otherStatus(listed.status)}</p>}
         <div className="studio-thread" ref={threadRef} role="log" aria-busy={streaming || undefined} onScroll={(event) => {
+          if (pinning.current) return;
           const el = event.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}>
@@ -611,7 +594,7 @@ export function ChatScreen({
           {live && !active && <EmptyState title={chatCopy.noActiveTitle} text={listState === 'loading' ? chatCopy.loadingChats : chatCopy.noActiveBody} />}
           {live && active && active.messages.length === 0 && <EmptyState title={chatCopy.emptyTitle} text={chatCopy.emptyBody} />}
           {live && active?.messages.map((message) => (
-            <motion.article key={message.id} className={`studio-msg${message.role === 'user' ? ' studio-msg-user' : ''}`} initial={fade.initial} animate={fade.animate} transition={fade.transition}>
+            <motion.article key={message.id} data-role={message.role} className={`studio-msg${message.role === 'user' ? ' studio-msg-user' : ''}`} initial={fade.initial} animate={fade.animate} transition={fade.transition}>
               <p className="studio-who">{message.role === 'user' ? chatCopy.you : chatCopy.assistant}</p>
               {message.role === 'assistant' && message.reasoning && (
                 <Thinking text={message.reasoning} />
@@ -632,7 +615,9 @@ export function ChatScreen({
               ) : (
                 <>
                   {message.image && <img className="studio-shot" src={message.image.dataUrl} alt={chatCopy.attachedImage} />}
-                  {message.content && <MarkdownView text={message.content} />}
+                  {message.role === 'user' && message.content
+                    ? <p className="studio-user-text">{message.content}</p>
+                    : message.content && <MarkdownView text={message.content} />}
                 </>
               )}
               {streaming && message.id === streamingId && !message.content && !message.reasoning && (
@@ -692,7 +677,7 @@ export function ChatScreen({
           />
           <div className="studio-compose-row">
             <div className="studio-actions">
-              <Button type="button" variant="secondary" disabled={!live || !vision || streaming} onClick={() => {
+              <Button type="button" variant="secondary" disabled={!live || vision !== true || streaming} onClick={() => {
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.accept = 'image/png,image/jpeg,image/webp,image/gif';
@@ -706,10 +691,49 @@ export function ChatScreen({
             <p className="studio-quiet">{chatCopy.shortcuts}</p>
           </div>
           {imageNote && <p className="studio-note">{imageNote}</p>}
-          {live && active?.modelId && !vision && <p className="studio-note">{chatCopy.visionOff}</p>}
-          {live && vision && !image && <p className="studio-note">{chatCopy.drop}</p>}
+          {live && active?.modelId && vision === false && <p className="studio-note">{chatCopy.visionOff}</p>}
+          {live && vision === true && !image && <p className="studio-note">{chatCopy.drop}</p>}
         </form>
       </div>
+      <aside className="studio-side">
+        <Button type="button" variant="primary" disabled={!live} onClick={() => { void beginNew(); }}>{chatCopy.newChat}</Button>
+        <TextInput className="studio-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={chatCopy.search} aria-label={chatCopy.search} disabled={!live} />
+        <div className="studio-list">
+          {!live && <p className="studio-quiet">{chatCopy.savedInApp}</p>}
+          {live && listState === 'loading' && <p className="studio-quiet">{chatCopy.loadingChats}</p>}
+          {live && listState === 'ready' && shown.length === 0 && <p className="studio-quiet">{query.trim() ? chatCopy.searchEmpty : chatCopy.noChats}</p>}
+          {shown.map((item) => (
+            <div className={`studio-item-row${active?.id === item.id ? ' on' : ''}`} key={item.id}>
+              {renamingId === item.id ? (
+                <TextInput
+                  aria-label={chatCopy.rename}
+                  value={renameText}
+                  autoFocus
+                  onChange={(event) => setRenameText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') { event.preventDefault(); void commitRename(item.id, renameText); }
+                    if (event.key === 'Escape') setRenamingId(null);
+                  }}
+                  placeholder={chatCopy.renamePlaceholder}
+                />
+              ) : (
+                <button type="button" className="studio-item" onClick={() => { void openSaved(item.id); }}>
+                  <b>{item.title}</b>
+                  <small>{item.modelId || '—'}</small>
+                </button>
+              )}
+              {live && renamingId !== item.id && (
+                <div className="studio-item-actions">
+                  <button type="button" className="ghost studio-icon" aria-label={chatCopy.rename} onClick={() => { setRenamingId(item.id); setRenameText(item.title); }}><Icon name="file" size={15} /></button>
+                  <button type="button" className="ghost studio-icon" aria-label={chatCopy.delete} onClick={() => setPendingDelete(item.id)}><Icon name="trash" size={15} /></button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {live && unreadable.length > 0 && <p className="studio-note">{chatCopy.unreadable(unreadable.length)}</p>}
+      </aside>
+
       {settingsOpen && active && (
         <Drawer title={chatCopy.settings} close={() => setSettingsOpen(false)}>
           <p className="studio-note">{chatCopy.settingsNote}</p>

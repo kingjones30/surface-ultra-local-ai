@@ -7,6 +7,8 @@ export type Timings = StoredTimings;
 export interface RouterModel {
   id: string;
   status: string | null;
+  /** True or false when the router reported vision. Null when it did not say. */
+  vision: boolean | null;
 }
 
 export interface ModelSnapshot {
@@ -53,6 +55,109 @@ export function isVisionRecipe(recipe: unknown): boolean {
   const files = (recipe as { files?: unknown }).files;
   if (!Array.isArray(files)) return false;
   return files.some((file) => !!file && typeof file === 'object' && (file as { role?: unknown }).role === 'mmproj');
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function modalitiesIncludeImage(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.some((item) => typeof item === 'string' && (item.toLowerCase() === 'image' || item.toLowerCase() === 'vision'));
+}
+
+function argsHaveMmproj(args: unknown[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (typeof arg !== 'string') continue;
+    if (arg === '--mmproj' || arg === '--mmproj-file') {
+      const next = args[i + 1];
+      return typeof next === 'string' && next.trim().length > 0 && !next.startsWith('-');
+    }
+    if (arg.startsWith('--mmproj=') || arg.startsWith('--mmproj-file=')) {
+      return arg.slice(arg.indexOf('=') + 1).trim().length > 0;
+    }
+  }
+  return false;
+}
+
+function presetHasMmproj(preset: string): boolean {
+  return /^[ \t]*mmproj[ \t]*=[ \t]*\S+/m.test(preset);
+}
+
+/** Vision evidence on one `/models` entry. Null when that entry did not say. */
+export function readRouterVision(item: unknown): boolean | null {
+  const record = asRecord(item);
+  if (!record) return null;
+  let positive = false;
+  let reported = false;
+  const architecture = asRecord(record.architecture);
+  if (architecture && Array.isArray(architecture.input_modalities)) {
+    reported = true;
+    if (modalitiesIncludeImage(architecture.input_modalities)) positive = true;
+  }
+  const modalities = asRecord(record.modalities);
+  if (modalities && typeof modalities.vision === 'boolean') {
+    reported = true;
+    if (modalities.vision) positive = true;
+  }
+  if (Array.isArray(record.sidecars) && record.sidecars.some((entry) => entry === 'mmproj')) positive = true;
+  const status = asRecord(record.status);
+  if (status) {
+    if (Array.isArray(status.args) && argsHaveMmproj(status.args)) positive = true;
+    if (typeof status.preset === 'string' && presetHasMmproj(status.preset)) positive = true;
+  }
+  if (positive) return true;
+  if (reported) return false;
+  return null;
+}
+
+/** Vision on a llama-server `/props` body. Null when `/props` did not say. */
+export function readPropsVision(json: unknown): boolean | null {
+  const record = asRecord(json);
+  if (!record) return null;
+  const modalities = asRecord(record.modalities);
+  if (modalities && typeof modalities.vision === 'boolean') return modalities.vision;
+  if (typeof record.mmproj === 'string' && record.mmproj.trim().length > 0) return true;
+  return null;
+}
+
+/** Fill models the list left unknown, using `/props` for the loaded server only. */
+export function applyPropsVision(models: RouterModel[], propsVision: boolean | null): RouterModel[] {
+  if (propsVision === null) return models;
+  const loaded = models.filter((model) => model.status?.toLowerCase() === 'loaded');
+  const targets = loaded.length > 0 ? loaded : (models.length === 1 ? models : []);
+  const ids = new Set(targets.filter((model) => model.vision === null).map((model) => model.id));
+  if (ids.size === 0) return models;
+  return models.map((model) => (ids.has(model.id) ? { ...model, vision: propsVision } : model));
+}
+
+/**
+ * Router evidence wins when the router reported it. Otherwise a catalog projector file counts.
+ * No evidence means the model does not read images once the router has answered, and unknown before that.
+ */
+export function modelVision(input: {
+  routerModel: { vision: boolean | null } | null | undefined;
+  recipe: unknown;
+  router: ModelSnapshot | null;
+}): boolean | null {
+  const reported = input.routerModel?.vision;
+  if (reported === true || reported === false) return reported;
+  if (input.recipe) return isVisionRecipe(input.recipe);
+  if (!input.router?.ok) return null;
+  return false;
+}
+
+/** Download notice only when nothing is saved here and the router is not serving a model. */
+export function showNoModelsNotice(input: {
+  live: boolean;
+  downloadedCount: number;
+  router: ModelSnapshot | null;
+}): boolean {
+  if (!input.live || input.downloadedCount > 0) return false;
+  if (!input.router) return false;
+  return routerModelLabels(input.router).length === 0;
 }
 
 function recipePreset(recipe: unknown): Record<string, unknown> | null {
@@ -103,7 +208,7 @@ export function parseRouterModels(json: unknown): { ok: true; models: RouterMode
     if (!item || typeof item !== 'object') continue;
     const id = (item as { id?: unknown }).id;
     if (typeof id !== 'string' || !id.trim()) continue;
-    models.push({ id, status: readStatus((item as { status?: unknown }).status) });
+    models.push({ id, status: readStatus((item as { status?: unknown }).status), vision: readRouterVision(item) });
   }
   return { ok: true, models };
 }
