@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { Host } from '../../host';
+import { stopPid } from '../monitor/proc';
+import { forgetPid, rememberPid } from '../../tracked';
 import { customRecipesPath, downloadedRecipeIds, readCustomRecipes, type CatalogRecipeLike } from '../library/files';
 import { applyMcpMerge, readMcpText, serverNames } from './mcpFile';
 import { INSTALL_TOOLS, decorateProviders, parseProviderListJson, type InstallTool } from './logic';
@@ -148,18 +150,20 @@ export function register(ipc: IpcMain, ctx: Host) {
     return await new Promise<{ ok: boolean; code?: number; error?: string }>((resolve) => {
       const child = spawn('uv', [...args], { windowsHide: true });
       installChild = child;
+      rememberPid('copilot:install', child.pid);
+      const clear = () => { forgetPid('copilot:install', child.pid); installChild = null; };
       const emit = (line: string, done = false, code: number | null = null) => ctx.send('copilot-center:install-log', { tool, line, done, code });
       child.stdout.on('data', (chunk) => String(chunk).split(/\r?\n/).forEach((line) => line && emit(line)));
       child.stderr.on('data', (chunk) => String(chunk).split(/\r?\n/).forEach((line) => line && emit(line)));
-      child.on('error', (err) => { installChild = null; emit(String(err), true, 1); resolve({ ok: false, error: String(err) }); });
-      child.on('close', (code) => { installChild = null; emit('', true, code ?? 1); resolve({ ok: code === 0, code: code ?? 1 }); });
+      child.on('error', (err) => { clear(); emit(String(err), true, 1); resolve({ ok: false, error: String(err) }); });
+      child.on('close', (code) => { clear(); emit('', true, code ?? 1); resolve({ ok: code === 0, code: code ?? 1 }); });
     });
   });
 
   ipc.handle('copilot-center:install-stop', () => {
     const pid = installChild?.pid;
     if (!pid) return { ok: false, error: 'No install is running.' };
-    try { process.kill(pid); return { ok: true }; }
-    catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    stopPid(pid);
+    return { ok: true };
   });
 }

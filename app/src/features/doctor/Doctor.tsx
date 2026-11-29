@@ -26,8 +26,8 @@ export function Doctor({ recipes }: { recipes: Recipe[] }) {
 
   useEffect(() => {
     if (preview) return;
-    invoke<DoctorReport | null>('doctor:last').then((saved) => {
-      if (!saved) return;
+    invoke<DoctorReport | null | { ok?: boolean; error?: string }>('doctor:last').then((saved) => {
+      if (!saved || !('items' in saved) || !Array.isArray(saved.items)) return;
       setReport(saved);
       setItems(Object.fromEntries(saved.items.map((item) => [item.id, item])));
     }).catch(() => undefined);
@@ -60,7 +60,11 @@ export function Doctor({ recipes }: { recipes: Recipe[] }) {
     setItems({});
     setActive(null);
     try {
-      const next = await invoke<DoctorReport>('doctor:run');
+      const next = await invoke<DoctorReport | { ok?: boolean; error?: string }>('doctor:run');
+      if (!next || !('items' in next) || !Array.isArray(next.items)) {
+        setNote(next && typeof next === 'object' && 'error' in next && typeof next.error === 'string' ? next.error : 'The check could not finish.');
+        return;
+      }
       setReport(next);
       setItems(Object.fromEntries(next.items.map((item) => [item.id, item])));
     } catch (err) {

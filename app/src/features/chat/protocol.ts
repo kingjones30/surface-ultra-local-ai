@@ -118,6 +118,12 @@ export function snapshotFromBody(source: '/models' | '/v1/models', body: string)
   }
 }
 
+/** Names the chat screen shows after the router answers. */
+export function routerModelLabels(snapshot: ModelSnapshot | null | undefined): string[] {
+  if (!snapshot?.ok) return [];
+  return snapshot.models.map((model) => model.id).filter((id) => id.length > 0);
+}
+
 export function modelPhase(input: { routerOk: boolean; listed: boolean; status: string | null }): ModelPhase {
   if (!input.routerOk) return 'down';
   if (!input.listed) return 'missing';

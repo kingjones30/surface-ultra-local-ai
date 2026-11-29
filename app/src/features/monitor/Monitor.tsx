@@ -5,6 +5,7 @@ import { Sparkline } from '../../components/Sparkline';
 import { Skeleton } from '../../components/Feedback';
 import { formatBytes } from '../../../electron/features/doctor/reduce';
 import type { MonitorSample } from '../../../electron/features/monitor/parse';
+import { createTicker } from '../../lib/ticker';
 import { monitorCopy } from './copy';
 import { numericSeries, remember, remembered, type GpuSample } from './history';
 import { Missing } from './Missing';
@@ -36,7 +37,6 @@ export function Monitor() {
   useEffect(() => {
     if (preview) return;
     let stopped = false;
-    let timer = 0;
     let busy = false;
     const tick = async () => {
       if (busy || stopped) return;
@@ -58,13 +58,12 @@ export function Monitor() {
         if (!stopped) setError(err instanceof Error ? err.message : String(err));
       } finally { busy = false; }
     };
-    const start = () => { void tick(); timer = window.setInterval(() => { void tick(); }, 2000); };
-    const stop = () => window.clearInterval(timer);
-    const onVis = () => { if (document.hidden) stop(); else start(); };
+    const ticker = createTicker(() => { void tick(); }, 2000, (fn, ms) => window.setInterval(fn, ms), (id) => window.clearInterval(id));
+    const onVis = () => { if (document.hidden) ticker.stop(); else ticker.start(); };
     setHistory(remembered());
-    if (!document.hidden) start();
+    if (!document.hidden) ticker.start();
     document.addEventListener('visibilitychange', onVis);
-    return () => { stopped = true; stop(); document.removeEventListener('visibilitychange', onVis); };
+    return () => { stopped = true; ticker.stop(); document.removeEventListener('visibilitychange', onVis); };
   }, []);
 
   const gpu = sample?.gpu;

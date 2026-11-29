@@ -4,6 +4,9 @@ import type { IpcMain } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Host } from '../../host';
+import { scriptChildEnv } from '../../buildLaunch';
+import { stopPid } from '../monitor/proc';
+import { forgetPid, rememberPid } from '../../tracked';
 import {
   applyDelete, customRecipesPath, dropCustomRecipe, fileDeletePlan, hashFile,
   prepareImport, readCustomRecipes, readVerifyStore, readyChatRecipes, recipeDeletePlan, snapshotLibrary,
@@ -216,26 +219,30 @@ export function register(ipc: IpcMain, ctx: Host) {
       fs.unlinkSync(target);
     }
     const script = path.join(ctx.repoRoot(), 'scripts', 'Get-Model.ps1');
-    const env = {
-      ...process.env,
-      SURFACE_ULTRA_MODELSDIR: bundle.settings.modelsDir,
-      SURFACE_ULTRA_LLAMASERVER: path.join(bundle.settings.engineDir, 'llama-server.exe'),
-      SURFACE_ULTRA_ROUTERPORT: String(bundle.settings.routerPort),
-    };
+    const services = ctx.servicePaths();
+    const env = scriptChildEnv(process.env, {
+      modelsDir: bundle.settings.modelsDir,
+      llamaServer: path.join(bundle.settings.engineDir, 'llama-server.exe'),
+      routerPort: bundle.settings.routerPort,
+      servicesDir: services.servicesDir,
+      servicesPort: services.servicesPort,
+    }) as NodeJS.ProcessEnv;
     return await new Promise((resolve) => {
       const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Recipe', row.repairRecipeId!], { cwd: ctx.repoRoot(), env, windowsHide: true });
       repairChild = child;
+      rememberPid('library:repair', child.pid);
+      const clear = () => { forgetPid('library:repair', child.pid); repairChild = null; };
       child.stdout.on('data', (chunk) => String(chunk).split(/\r?\n/).forEach((line) => line && ctx.log(line)));
       child.stderr.on('data', (chunk) => String(chunk).split(/\r?\n/).forEach((line) => line && ctx.log(line)));
-      child.on('error', (err) => { repairChild = null; resolve({ ok: false, error: String(err) }); });
-      child.on('close', (code) => { repairChild = null; resolve({ ok: code === 0, code: code ?? 1 }); });
+      child.on('error', (err) => { clear(); resolve({ ok: false, error: String(err) }); });
+      child.on('close', (code) => { clear(); resolve({ ok: code === 0, code: code ?? 1 }); });
     });
   });
 
   ipc.handle('library:repair-stop', () => {
     const pid = repairChild?.pid;
     if (!pid) return { ok: false, error: 'No repair is running.' };
-    try { process.kill(pid); return { ok: true }; }
-    catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    stopPid(pid);
+    return { ok: true };
   });
 }

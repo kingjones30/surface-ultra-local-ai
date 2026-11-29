@@ -16,6 +16,7 @@ import { ModelDetails } from './features/models/ModelDetails';
 import { featureGroups, featureOverlays, features, featuresIn } from './features/registry';
 import { ShellProvider, type ShellValue } from './features/shell';
 import { page as pageMotion } from './theme/motion';
+import { paintForTheme } from './theme/contrast';
 
 const FALLBACK_BRAND: Brand = {
   productName: 'Super Ultra',
@@ -51,9 +52,10 @@ export default function App() {
 
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
   useEffect(() => {
+    const paint = paintForTheme(settings.theme, brand);
     const r = document.documentElement.style;
-    r.setProperty('--accent', brand.accent); r.setProperty('--a2', brand.accent2); r.setProperty('--a3', brand.accent3);
-  }, [brand]);
+    r.setProperty('--accent', paint.accent); r.setProperty('--a2', paint.accent2); r.setProperty('--a3', paint.accent3);
+  }, [brand, settings.theme]);
 
   const refreshCustom = useCallback(async () => {
     if (preview) { setCustomRecipes([]); return; }
@@ -71,7 +73,10 @@ export default function App() {
 
   const refreshSetup = useCallback(async () => {
     if (preview) return;
-    try { const r = await invoke<any[]>('winget:status'); setWingetInstalled(Object.fromEntries(r.map((x) => [x.id, x.installed]))); } catch { /* honest unknown */ }
+    try {
+      const r = await invoke<unknown>('winget:status');
+      if (Array.isArray(r)) setWingetInstalled(Object.fromEntries(r.map((x: { id: string; installed: boolean }) => [x.id, x.installed])));
+    } catch { /* honest unknown */ }
     try { const e = await invoke<{ present: boolean }>('engine:status'); setEnginePresent(e.present); } catch { /* honest unknown */ }
     try { setCatalogMeta(await invoke<CatalogMeta>('catalog:meta')); } catch { /* honest unknown */ }
   }, []);
@@ -80,7 +85,7 @@ export default function App() {
     if (preview) { setRecipes((catalogData as { recipes: Recipe[] }).recipes ?? []); return; }
     invoke<Brand>('brand').then(setBrand).catch(() => undefined);
     invoke<Settings>('settings:get').then(setSettings).catch(() => undefined);
-    invoke<Recipe[]>('catalog').then(setRecipes).catch(() => setRecipes([]));
+    invoke<unknown>('catalog').then((rows) => setRecipes(Array.isArray(rows) ? rows as Recipe[] : [])).catch(() => setRecipes([]));
     invoke<CatalogMeta>('catalog:meta').then(setCatalogMeta).catch(() => undefined);
     invoke<UpdateState>('updates:get').then(setUpdateState).catch(() => undefined);
     refreshFiles();
@@ -88,14 +93,20 @@ export default function App() {
     const offLog = bridge!.onLog((l) => setLogs((x) => [...x.slice(-400), l]));
     const offP = bridge!.onProgress((p) => { setProgress((x) => ({ ...x, [`${p.recipeId}:${p.saveAs}`]: p })); if (p.state === 'done') refreshFiles(); });
     const offU = bridge!.onUpdate((s) => { setUpdateState(s); if (s.status === 'downloaded') setToastDismissed(false); });
-    const offC = bridge!.onCatalog((m) => { setCatalogMeta(m); invoke<Recipe[]>('catalog').then(setRecipes).catch(() => undefined); });
+    const offC = bridge!.onCatalog((m) => { setCatalogMeta(m); invoke<unknown>('catalog').then((rows) => setRecipes(Array.isArray(rows) ? rows as Recipe[] : [])).catch(() => undefined); });
     return () => { offLog(); offP(); offU(); offC(); };
   }, [refreshFiles, refreshSetup]);
 
   useEffect(() => { if (!preview) refreshSetup(); }, [page, refreshSetup]);
   useEffect(() => { void refreshCustom(); }, [page, refreshCustom]);
 
-  const run = async (label: string, fn: () => Promise<unknown>) => { setBusy(label); setLogOpen(true); try { await fn(); } finally { setBusy(''); } };
+  const run = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    setLogOpen(true);
+    try { await fn(); }
+    catch (err) { setLogs((x) => [...x.slice(-400), err instanceof Error ? err.message : String(err)]); }
+    finally { setBusy(''); }
+  };
   const downloaded = recipes.filter((r) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present));
   const stepDone = computeStepDone({ preview, checkRan, wingetInstalled, enginePresent, modelsPresent: downloaded.length > 0, copilotConnected: settings.copilotConnected });
   const showUpdateToast = updateState?.status === 'downloaded' && !toastDismissed;

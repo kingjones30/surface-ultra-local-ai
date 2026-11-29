@@ -9,7 +9,14 @@ export function register(_ipc: IpcMain, ctx: Host) {
     repoRoot: () => ctx.repoRoot(),
     settings: () => {
       const saved = ctx.loadSettings();
-      return { modelsDir: saved.modelsDir, routerPort: saved.routerPort, engineDir: saved.engineDir };
+      const services = ctx.servicePaths();
+      return {
+        modelsDir: saved.modelsDir,
+        routerPort: saved.routerPort,
+        engineDir: saved.engineDir,
+        servicesDir: services.servicesDir,
+        servicesPort: services.servicesPort,
+      };
     },
     recipeIds: () => ctx.recipeIds(),
     send: (channel, payload) => ctx.send(channel, payload),

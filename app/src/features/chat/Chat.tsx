@@ -9,6 +9,7 @@ import { Modal } from '../../components/Feedback';
 import { Icon, Spinner } from '../../components/Icon';
 import type { Page } from '../../types';
 import { fade } from '../../theme/motion';
+import { shortcutBlocked } from '../../lib/shortcut';
 import { chatCopy } from './copy';
 import './chat.css';
 import { MarkdownView } from './MarkdownView';
@@ -26,6 +27,7 @@ import {
   nextSettingsForModel,
   presetDefaults,
   reduceChatStream,
+  routerModelLabels,
   titleFromMessage,
   type ModelSnapshot,
 } from './protocol';
@@ -301,6 +303,7 @@ export function ChatScreen({
     if (!live) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'l' || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (shortcutBlocked(event.target, composerRef.current)) return;
       if (pendingDelete) return;
       event.preventDefault();
       void beginNewRef.current();
@@ -315,6 +318,8 @@ export function ChatScreen({
     el.scrollTop = el.scrollHeight;
   }, [active?.messages, streaming]);
 
+  const routerLabels = routerModelLabels(router);
+  const downloadedIds = new Set(downloaded.map((item) => item.id));
   const recipe = downloaded.find((item) => item.id === active?.modelId);
   const vision = isVisionRecipe(recipe);
   const listed = router?.models.find((model) => model.id === active?.modelId) ?? null;
@@ -551,14 +556,19 @@ export function ChatScreen({
             <h2>{chatCopy.title}</h2>
           </div>
           <div className="studio-tools">
-            <Select className="studio-model" aria-label={chatCopy.model} value={active?.modelId ?? ''} disabled={!live || streaming || (downloaded.length === 0 && !active?.modelId)} onChange={(event) => pickModel(event.target.value)}>
-              {downloaded.length === 0 && !active?.modelId && <option value="">{live ? chatCopy.noModels : chatCopy.previewTitle}</option>}
+            <Select className="studio-model" aria-label={chatCopy.model} value={active?.modelId ?? ''} disabled={!live || streaming || (downloaded.length === 0 && routerLabels.length === 0 && !active?.modelId)} onChange={(event) => pickModel(event.target.value)}>
+              {!active?.modelId && <option value="">{downloaded.length === 0 && routerLabels.length === 0 ? (live ? chatCopy.noModels : chatCopy.previewTitle) : chatCopy.model}</option>}
               {downloaded.map((item) => {
                 const status = router?.models.find((model) => model.id === item.id)?.status?.toLowerCase();
                 const mark = status === 'loaded' ? ` · ${chatCopy.loaded}` : status === 'loading' ? ` · ${chatCopy.loading}` : '';
                 return <option key={item.id} value={item.id}>{item.title}{mark}</option>;
               })}
-              {active?.modelId && !downloaded.some((item) => item.id === active.modelId) && (
+              {routerLabels.filter((id) => !downloadedIds.has(id)).map((id) => {
+                const status = router?.models.find((model) => model.id === id)?.status?.toLowerCase();
+                const mark = status === 'loaded' ? ` · ${chatCopy.loaded}` : status === 'loading' ? ` · ${chatCopy.loading}` : '';
+                return <option key={id} value={id}>{id}{mark}</option>;
+              })}
+              {active?.modelId && !downloadedIds.has(active.modelId) && !routerLabels.includes(active.modelId) && (
                 <option value={active.modelId}>{active.modelId} · {chatCopy.notOnPc}</option>
               )}
             </Select>
@@ -572,6 +582,11 @@ export function ChatScreen({
             }}>{chatCopy.export}</Button>
           </div>
         </header>
+        {live && routerLabels.length > 0 && (
+          <ul className="studio-router-models" aria-label={chatCopy.routerModels}>
+            {routerLabels.map((id) => <li key={id}>{id}</li>)}
+          </ul>
+        )}
         {live && downloaded.length === 0 && (
           <div className="studio-empty">
             <p>{chatCopy.noModelsBody}</p>

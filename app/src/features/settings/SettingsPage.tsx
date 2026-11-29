@@ -12,7 +12,14 @@ export function SettingsPage({ settings, setSettings, brand }: { settings: Setti
   const [tab, setTab] = useState('general');
   const save = async (s: Settings) => {
     setSettings(s);
-    if (!preview) { await invoke('settings:save', s); setMsg(settingsCopy.saved); } else setMsg(settingsCopy.previewSave);
+    if (!preview) {
+      const result = await invoke<Settings | { ok: false; error?: string }>('settings:save', s);
+      if (result && typeof result === 'object' && 'ok' in result && result.ok === false) {
+        setMsg(result.error || 'Settings were not valid.');
+        return;
+      }
+      setMsg(settingsCopy.saved);
+    } else setMsg(settingsCopy.previewSave);
   };
   const refreshUpdates = useCallback(() => {
     if (preview) return;

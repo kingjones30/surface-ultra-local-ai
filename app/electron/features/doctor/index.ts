@@ -10,15 +10,17 @@ export const prefixes = ['doctor'] as const;
 
 const FIXES = new Set<FixId>(['start-router', 'start-services', 'add-copilot', 'redownload']);
 
-function reportFile(ctx: Host): string {
+function reportFile(ctx: Host): string | null {
   const base = process.env.LOCALAPPDATA;
-  if (!base) throw new Error('LOCALAPPDATA is not set, so the report cannot be saved.');
+  if (!base) return null;
   return path.join(base, ctx.brand.productName, 'doctor', 'last-report.json');
 }
 
 function readReport(ctx: Host): DoctorReport | null {
+  const file = reportFile(ctx);
+  if (!file) return null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(reportFile(ctx), 'utf8')) as DoctorReport;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as DoctorReport;
     if (!parsed || typeof parsed.at !== 'string' || !Array.isArray(parsed.items)) return null;
     return parsed;
   } catch { return null; }
@@ -26,6 +28,7 @@ function readReport(ctx: Host): DoctorReport | null {
 
 function writeReport(ctx: Host, report: DoctorReport) {
   const dest = reportFile(ctx);
+  if (!dest) return;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(report, null, 2));

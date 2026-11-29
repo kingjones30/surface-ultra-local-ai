@@ -33,6 +33,7 @@ export const chatCopy = {
   maxInvalid: 'Enter a whole number of tokens, or leave it blank.',
   settingsBlock: 'Fix the chat settings before sending.',
   model: 'Model',
+  routerModels: 'Models on the router',
   noModels: 'No downloaded models yet.',
   noModelsBody: 'Download one on the Models page. Only models already on this PC are listed.',
   openModels: 'Open Models',

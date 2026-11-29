@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
 import * as path from 'path';
+import { APP_CSP } from './csp';
 import { createHost } from './host';
 import { registerAll } from './features/registry';
 
@@ -18,7 +19,16 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [APP_CSP],
+      },
+    });
+  });
   createWindow();
   host.onReady();
 });
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => host.stopTracked());

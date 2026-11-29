@@ -4,7 +4,7 @@ export const FEATURE_IDS = [
   'home', 'router', 'startup', 'chat', 'settings', 'updates', 'update', 'dialog',
   'script', 'shell', 'log', 'window',
   'library', 'copilot-center', 'palette', 'tour',
-  'monitor', 'bench', 'doctor',
+  'monitor', 'bench', 'doctor', 'local',
 ] as const;
 
 export type FeatureId = (typeof FEATURE_IDS)[number];

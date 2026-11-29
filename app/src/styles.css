@@ -8,7 +8,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* shell */
-.shell{position:relative;z-index:1;display:flex;flex-direction:column;height:100vh;background:transparent}
+.shell{position:relative;z-index:1;display:flex;flex-direction:column;height:100vh;background:transparent;overflow:hidden}
 .living-canvas{position:fixed;inset:0;z-index:0;width:100%;height:100%;pointer-events:none;display:block}
 .living-canvas[data-fallback="1"]{display:none}
 .titlebar{display:flex;align-items:center;gap:12px;height:48px;padding:0 8px 0 16px;background:var(--glass-strong);backdrop-filter:blur(18px);border-bottom:1px solid var(--line);-webkit-app-region:drag}
@@ -19,8 +19,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .tb-btns button{background:none;border:0;color:var(--text);width:44px;height:34px;border-radius:8px;display:grid;place-items:center}
 .tb-btns button:hover{background:var(--panel2)} .tb-btns .close:hover{background:#e81123;color:#fff}
 .preview-banner{background:linear-gradient(90deg,var(--accent),var(--a2));color:#fff;text-align:center;padding:6px 12px;font-size:13px;font-weight:600}
-.body{display:flex;flex:1;min-height:0}
-.side{width:232px;padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:var(--glass-strong);backdrop-filter:blur(18px);border-right:1px solid var(--line)}
+.body{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
+.side{position:relative;z-index:45;width:232px;flex:none;min-height:0;overflow:hidden;padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:var(--glass-strong);backdrop-filter:blur(18px);border-right:1px solid var(--line)}
 .nav{display:flex;gap:12px;align-items:center;text-align:left;background:none;border:0;color:var(--muted);padding:11px 12px;border-radius:12px;font-weight:600;font-size:14.5px;width:100%}
 .nav svg{flex:none;opacity:.85}
 .nav:hover{background:var(--panel2);color:var(--text)}
@@ -28,8 +28,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
   box-shadow:inset 0 0 0 1px rgba(110,75,255,.4),0 0 18px rgba(110,75,255,.28)}
 .nav.on svg{color:var(--a2);filter:drop-shadow(0 0 6px rgba(34,224,255,.8));opacity:1}
 .nav-group{margin:14px 8px 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:4px}
-.main{flex:1;overflow:auto;padding:32px 40px 56px}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:4px;flex-shrink:0;position:relative;z-index:2}
+.main{flex:1;min-width:0;overflow:auto;padding:32px 40px 56px}
 section{max-width:1040px;margin:0 auto}
 .main>ol.stepper,section{animation:none}
 

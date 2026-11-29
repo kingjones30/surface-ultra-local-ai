@@ -50,15 +50,33 @@ export function validRecipeId(value: unknown, known: readonly string[]): string 
 
 export function builderChildEnv(
   base: Record<string, string | undefined>,
-  input: { repoRoot: string; modelsDir: string; llamaServer: string; routerPort: number },
+  input: { repoRoot: string; modelsDir: string; llamaServer: string; routerPort: number; servicesDir?: string; servicesPort?: number },
 ): Record<string, string | undefined> {
-  return {
+  const env: Record<string, string | undefined> = {
     ...base,
     ELECTRON_RUN_AS_NODE: '1',
     SURFACE_ULTRA_REPO: input.repoRoot,
     SURFACE_ULTRA_MODELSDIR: input.modelsDir,
     SURFACE_ULTRA_LLAMASERVER: input.llamaServer,
     SURFACE_ULTRA_ROUTERPORT: String(input.routerPort),
+  };
+  if (input.servicesDir !== undefined) env.SURFACE_ULTRA_SERVICESDIR = input.servicesDir;
+  if (input.servicesPort !== undefined) env.SURFACE_ULTRA_SERVICESPORT = String(input.servicesPort);
+  return env;
+}
+
+/** Settings every PowerShell script reads, including paths that contain spaces. */
+export function scriptChildEnv(
+  base: Record<string, string | undefined>,
+  input: { modelsDir: string; llamaServer: string; routerPort: number; servicesDir: string; servicesPort: number },
+): Record<string, string | undefined> {
+  return {
+    ...base,
+    SURFACE_ULTRA_MODELSDIR: input.modelsDir,
+    SURFACE_ULTRA_LLAMASERVER: input.llamaServer,
+    SURFACE_ULTRA_ROUTERPORT: String(input.routerPort),
+    SURFACE_ULTRA_SERVICESDIR: input.servicesDir,
+    SURFACE_ULTRA_SERVICESPORT: String(input.servicesPort),
   };
 }
 

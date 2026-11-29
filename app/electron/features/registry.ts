@@ -1,5 +1,6 @@
 import type { IpcMain } from 'electron';
 import type { Host } from '../host';
+import { guardedResult } from '../ipcGuard';
 import { FEATURE_IDS } from './ids';
 import * as welcome from './welcome';
 import * as check from './check';
@@ -22,13 +23,16 @@ import * as tour from './tour';
 import * as monitor from './monitor';
 import * as bench from './bench';
 import * as doctor from './doctor';
+import * as local from './local';
 
 const modules = [
   welcome, check, essentials, engine, models, copilot, build, voice, docs, home, chat,
-  settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor,
+  settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor, local,
 ];
 
 export function registerAll(ipc: IpcMain, ctx: Host) {
+  const original = ipc.handle.bind(ipc);
+  ipc.handle = ((channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) => original(channel, (event, ...args) => guardedResult(() => listener(event, ...args)))) as IpcMain['handle'];
   const covered = new Set<string>();
   for (const mod of modules) {
     for (const id of mod.prefixes) {

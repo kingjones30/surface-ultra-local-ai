@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke, preview, type Recipe, type Settings } from '../../bridge';
+import { loopbackFetch } from '../../lib/loopback';
 import { homeCopy } from '../../copy/home';
 import { Button } from '../../components/Button';
 import { Card, SectionHeader } from '../../components/Card';
@@ -19,6 +20,9 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
   const [speeds, setSpeeds] = useState<number[]>([]);
   const [sending, setSending] = useState(false);
   const [modelId, setModelId] = useState('');
+  const sendAbort = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; sendAbort.current?.abort(); }, []);
   const choices = customRecipes.length > 0
     ? [...downloaded, ...customRecipes.filter((recipe) => !downloaded.some((item) => item.id === recipe.id))]
     : downloaded;
@@ -42,28 +46,35 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
     const user = { role: 'you', text: input }; setInput(''); setSending(true); setToks('—');
     setChat((c) => [...c, user, { role: model, text: '' }]);
     const started = performance.now();
+    const ac = new AbortController();
+    sendAbort.current = ac;
+    const alive = () => mounted.current;
     try {
-      const res = await fetch(`http://127.0.0.1:${settings.routerPort || 9930}/v1/chat/completions`, {
+      const res = await loopbackFetch(`http://127.0.0.1:${settings.routerPort || 9930}/v1/chat/completions`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, stream: true, messages: [...chat.filter((c) => c.role === 'you' || c.role === model).map((c) => ({ role: c.role === 'you' ? 'user' : 'assistant', content: c.text })), { role: 'user', content: user.text }] }),
+        signal: ac.signal,
       });
       if (!res.ok || !res.body) throw new Error(`Router answered ${res.status}`);
       const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = ''; let outTokens = 0;
-      for (;;) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true });
+      for (;;) { const { done, value } = await reader.read(); if (done || !alive()) break; buf += dec.decode(value, { stream: true });
         for (;;) { const idx = buf.indexOf('\n'); if (idx < 0) break; const line = buf.slice(0, idx).trim(); buf = buf.slice(idx + 1);
           if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
           try { const j = JSON.parse(line.slice(5)); const piece: string = j.choices?.[0]?.delta?.content ?? '';
             if (j.timings?.predicted_n) outTokens = j.timings.predicted_n;
             if (j.usage?.completion_tokens) outTokens = j.usage.completion_tokens;
             const secs = (performance.now() - started) / 1000;
-            if (outTokens > 0 && secs > 0.4) {
+            if (alive() && outTokens > 0 && secs > 0.4) {
               const rate = outTokens / secs;
               setToks(`${rate.toFixed(1)} tok/s`);
               setSpeeds((xs) => xs.length && Math.abs(xs[xs.length - 1] - rate) < 0.05 ? xs : [...xs, rate].slice(-24));
             }
-            if (piece) setChat((c) => { const n = [...c]; n[n.length - 1] = { ...n[n.length - 1], text: n[n.length - 1].text + piece }; return n; }); } catch { /* partial line */ } } }
-    } catch (e) { setChat((c) => { const n = [...c]; n[n.length - 1] = { role: 'app', text: homeCopy.chatFailed(String(e)) }; return n; }); }
-    finally { setSending(false); }
+            if (alive() && piece) setChat((c) => { const n = [...c]; n[n.length - 1] = { ...n[n.length - 1], text: n[n.length - 1].text + piece }; return n; }); } catch { /* partial line */ } } }
+    } catch (e) {
+      if (!alive() || ac.signal.aborted) return;
+      setChat((c) => { const n = [...c]; n[n.length - 1] = { role: 'app', text: homeCopy.chatFailed(String(e)) }; return n; });
+    }
+    finally { if (alive()) setSending(false); }
   };
 
   const npuLine = voiceHealth?.npuReady ? homeCopy.npuReady : homeCopy.npuNot(voiceHealth?.npuError ?? '');

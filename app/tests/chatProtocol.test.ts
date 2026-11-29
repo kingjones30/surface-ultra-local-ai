@@ -20,6 +20,7 @@ import {
   parseTimings,
   presetDefaults,
   reduceChatStream,
+  routerModelLabels,
   snapshotFromBody,
   titleFromMessage,
 } from '../src/features/chat/protocol';
@@ -79,6 +80,8 @@ describe('router policy and model list', () => {
     expect(modelPhase({ routerOk: true, listed: true, status: 'warming' })).toBe('other');
     const snap = snapshotFromBody('/v1/models', JSON.stringify({ data: [{ id: 'muse-glimmer-30b-fast' }] }));
     expect(snap).toEqual({ ok: true, error: null, source: '/v1/models', models: [{ id: 'muse-glimmer-30b-fast', status: null }] });
+    expect(routerModelLabels(snap)).toEqual(['muse-glimmer-30b-fast']);
+    expect(routerModelLabels({ ok: false, error: 'down', source: null, models: [] })).toEqual([]);
     expect(snapshotFromBody('/models', '{').ok).toBe(false);
   });
 });

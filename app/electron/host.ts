@@ -8,6 +8,11 @@ import { Downloader, CatalogFile, sha256File } from './downloader';
 import { isCatalogNewer, parseGitHubRepo, rawCatalogUrl, validateCatalogShape } from './catalog';
 import { autoUpdater } from 'electron-updater';
 import type { BrowserWindow } from 'electron';
+import { scriptChildEnv } from './buildLaunch';
+import { scriptInvocation } from './scriptArgs';
+import { sanitizeSettings } from './settingsSanitize';
+import { forgetPid, rememberPid, stopAllTracked, trackedPid } from './tracked';
+import { wingetIdAllowed } from './wingetIds';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
 interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
@@ -106,19 +111,33 @@ function recipeIds(): string[] {
 }
 
 function runScript(name: string, args: string[] = []): Promise<number> {
+  const key = `script:${name}`;
+  if (trackedPid(key)) {
+    log(`${name} is already running.`);
+    return Promise.resolve(1);
+  }
   const s = loadSettings();
+  const services = servicesSettings();
   const script = path.join(repoRoot(), 'scripts', name);
   const engineExe = path.join(s.engineDir, 'llama-server.exe');
-  const env = { ...process.env, SURFACE_ULTRA_MODELSDIR: s.modelsDir, SURFACE_ULTRA_LLAMASERVER: engineExe, SURFACE_ULTRA_ROUTERPORT: String(s.routerPort) };
+  const env = scriptChildEnv(process.env, {
+    modelsDir: s.modelsDir,
+    llamaServer: engineExe,
+    routerPort: s.routerPort,
+    servicesDir: services.servicesDir,
+    servicesPort: services.servicesPort,
+  }) as NodeJS.ProcessEnv;
   log(`> ${name} ${args.join(' ')}`);
   return new Promise((resolve) => {
     const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env, cwd: repoRoot(), windowsHide: true });
+    rememberPid(key, child.pid);
     child.stdout.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     child.stderr.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     let done = false;
     const finish = (c: number | null) => {
       if (done) return;
       done = true;
+      forgetPid(key, child.pid);
       log(`Finished with code ${c ?? 1}`);
       resolve(c ?? 1);
     };
@@ -314,7 +333,12 @@ function httpsGet(url: string, have: number, part: string, resolve: () => void, 
 }
 
 function settingsGet() { return loadSettings(); }
-function settingsSave(s: Settings) { saveSettings(s); return s; }
+function settingsSave(input: unknown) {
+  const parsed = sanitizeSettings(input);
+  if (!parsed.ok) return parsed;
+  saveSettings(parsed.settings);
+  return parsed.settings;
+}
 function catalogRecipes() { return catalog().recipes; }
 async function catalogRefresh() { await refreshLiveCatalog(); return { recipes: catalog().recipes, meta: catalogMeta() }; }
 async function updatesGet() { configureUpdater(); const signed = await ownSignatureSigned(); return { ...updateState, signed }; }
@@ -334,13 +358,19 @@ async function wingetStatus() {
   const out = await Promise.all(WINGET.map(async (w) => { const r = await exec('winget', ['list', '--id', w.id, '-e'], 60000); return { ...w, installed: r.includes(w.id) }; }));
   return out;
 }
-function wingetInstall(id: string) {
+function wingetInstall(id: unknown) {
+  if (!wingetIdAllowed(id)) return Promise.resolve(1);
+  const key = `winget:${id}`;
+  if (trackedPid(key)) return Promise.resolve(1);
   log(`> winget install --id ${id} -e --silent --accept-package-agreements --accept-source-agreements`);
   return new Promise<number>((resolve) => {
     const c = spawn('winget', ['install', '--id', id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements'], { windowsHide: false });
+    rememberPid(key, c.pid);
+    const finish = (code: number) => { forgetPid(key, c.pid); resolve(code); };
     c.stdout?.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     c.stderr?.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
-    c.on('error', (e) => { log(String(e)); resolve(1); }); c.on('close', (code) => resolve(code ?? 1));
+    c.on('error', (e) => { log(String(e)); finish(1); });
+    c.on('close', (code) => finish(code ?? 1));
   });
 }
 function engineStatus() { const s = loadSettings(); return { engineDir: s.engineDir, present: fs.existsSync(path.join(s.engineDir, 'llama-server.exe')), published: !!brand.engineUrl }; }
@@ -361,7 +391,10 @@ async function engineDownload() {
     const req = httpsGet(brand.engineUrl, have, part, resolve, reject);
     void req;
   });
-  if (brand.engineSha256) { const got = await sha256File(zip + '.part'); if (got.toLowerCase() !== brand.engineSha256.toLowerCase()) throw new Error('Engine SHA-256 mismatch.'); }
+  if (brand.engineSha256) {
+    const got = await sha256File(zip + '.part');
+    if (got.toLowerCase() !== brand.engineSha256.toLowerCase()) return { ok: false, error: 'Engine SHA-256 mismatch.' };
+  }
   fs.renameSync(zip + '.part', zip);
   await exec('powershell.exe', ['-NoProfile', '-Command', `Expand-Archive -Force -Path '${zip.replace(/'/g, "''")}' -DestinationPath '${s.engineDir.replace(/'/g, "''")}'`], 300000);
   return { ok: fs.existsSync(path.join(s.engineDir, 'llama-server.exe')), engineDir: s.engineDir };
@@ -401,13 +434,10 @@ function modelsDelete(recipeId: string) {
   }
   return { ok: true };
 }
-function scriptRun(name: string, args: string[]) {
-  const allowed: Record<string, string[]> = {
-    'Start-Local-Models.ps1': [], 'Stop-Local-Models.ps1': [], 'Build-LlamaCpp.ps1': [], 'Install-Startup.ps1': ['-Remove'], 'Add-Copilot-Provider.ps1': ['-Recipe'],
-    'Setup-NPU.ps1': ['-TensorRtZip', '-AllModels'], 'Start-AI-Services.ps1': [], 'Stop-AI-Services.ps1': [],
-  };
-  if (!(name in allowed)) return 1;
-  return runScript(name, args ?? []);
+function scriptRun(name: unknown, args: unknown) {
+  const parsed = scriptInvocation(name, args);
+  if ('error' in parsed) return 1;
+  return runScript(parsed.name, parsed.args);
 }
 async function npuPickZip() {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'TensorRT zip', extensions: ['zip'] }] });
@@ -496,6 +526,11 @@ async function copilotOpen() {
 }
 async function dialogModelsDir() { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; }
 function windowAction(action: string) { if (!win) return; if (action === 'min') win.minimize(); else if (action === 'max') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } else if (action === 'close') win.close(); }
+function servicePaths() {
+  const services = servicesSettings();
+  return { servicesDir: services.servicesDir, servicesPort: services.servicesPort };
+}
+function stopTracked() { stopAllTracked(); }
 function attachWindow(next: BrowserWindow | null) { win = next; }
 function onReady() {
   configureUpdater();
@@ -551,6 +586,8 @@ export interface Host {
   copilotOpen: typeof copilotOpen;
   dialogModelsDir: typeof dialogModelsDir;
   windowAction: typeof windowAction;
+  servicePaths: typeof servicePaths;
+  stopTracked: typeof stopTracked;
 }
 
 export function createHost(): Host {
@@ -562,6 +599,6 @@ export function createHost(): Host {
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,
-    dialogModelsDir, windowAction,
+    dialogModelsDir, windowAction, servicePaths, stopTracked,
   };
 }

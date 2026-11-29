@@ -95,6 +95,8 @@ function startBench(ctx: Host, recipe: string): { ok: boolean; error?: string } 
       modelsDir: settings.modelsDir,
       llamaServer: path.join(settings.engineDir, 'llama-server.exe'),
       routerPort: settings.routerPort,
+      servicesDir: ctx.servicePaths().servicesDir,
+      servicesPort: ctx.servicePaths().servicesPort,
     }) as NodeJS.ProcessEnv,
   });
   child = proc;

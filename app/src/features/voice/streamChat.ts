@@ -1,3 +1,4 @@
+import { loopbackFetch } from '../../lib/loopback';
 import { consumeSseBuffer, deltaFromEvent, type RouterTimings } from './sse';
 
 export async function streamChat(opts: {
@@ -7,7 +8,7 @@ export async function streamChat(opts: {
   signal: AbortSignal;
   onText: (text: string) => void;
 }): Promise<{ text: string; timings: RouterTimings | null }> {
-  const res = await fetch(`http://127.0.0.1:${opts.port}/v1/chat/completions`, {
+  const res = await loopbackFetch(`http://127.0.0.1:${opts.port}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: opts.model, stream: true, messages: opts.messages }),

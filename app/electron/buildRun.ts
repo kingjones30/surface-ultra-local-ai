@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { feedJsonl, finishJsonl, parseGateReport, sortReports, summarizeReport, type BuildEvent, type GateReport, type ReportSummary } from './buildEvents';
 import { buildCliArgs, builderChildEnv, safeReportName, taskkillArgs, validModelId, validRecipeId, wholeNumber, type LaunchRequest } from './buildLaunch';
+import { forgetPid, rememberPid } from './tracked';
 
 const LOG_CAP = 400;
 
@@ -22,7 +23,7 @@ export interface BuildSnapshot {
 
 interface Host {
   repoRoot: () => string;
-  settings: () => { modelsDir: string; routerPort: number; engineDir: string };
+  settings: () => { modelsDir: string; routerPort: number; engineDir: string; servicesDir: string; servicesPort: number };
   recipeIds: () => string[];
   send: (channel: string, payload: unknown) => void;
   log: (line: string) => void;
@@ -113,9 +114,12 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
       modelsDir: settings.modelsDir,
       llamaServer: path.join(settings.engineDir, 'llama-server.exe'),
       routerPort: settings.routerPort,
+      servicesDir: settings.servicesDir,
+      servicesPort: settings.servicesPort,
     }) as NodeJS.ProcessEnv,
   });
   child = proc;
+  rememberPid('build', proc.pid);
   let settled = false;
   const finish = (code: number | null, error?: string) => {
     if (settled) return;
@@ -123,6 +127,7 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
     for (const event of finishJsonl(stdoutBuf)) pushEvent(host, event);
     stdoutBuf = '';
     session = { ...session, running: false, exitCode: code, error: error ?? session.error };
+    forgetPid('build', proc.pid);
     if (child === proc) child = null;
     if (error) pushLog(host, error);
     pushLog(host, `Build finished with code ${code ?? 1}`);
