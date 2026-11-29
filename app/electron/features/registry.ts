@@ -1,0 +1,34 @@
+import type { IpcMain } from 'electron';
+import type { Host } from '../host';
+import { FEATURE_IDS } from './ids';
+import * as welcome from './welcome';
+import * as check from './check';
+import * as essentials from './essentials';
+import * as engine from './engine';
+import * as models from './models';
+import * as copilot from './copilot';
+import * as build from './build';
+import * as voice from './voice';
+import * as home from './home';
+import * as settings from './settings';
+import * as script from './script';
+import * as shell from './shell';
+
+const modules = [welcome, check, essentials, engine, models, copilot, build, voice, home, settings, script, shell];
+
+export function registerAll(ipc: IpcMain, ctx: Host) {
+  const covered = new Set<string>();
+  for (const mod of modules) {
+    for (const id of mod.prefixes) {
+      if (covered.has(id)) throw new Error(`Feature prefix ${id} is registered twice`);
+      covered.add(id);
+    }
+    mod.register(ipc, ctx);
+  }
+  for (const id of FEATURE_IDS) {
+    if (!covered.has(id)) throw new Error(`Feature prefix ${id} has no register()`);
+  }
+  for (const id of covered) {
+    if (!(FEATURE_IDS as readonly string[]).includes(id)) throw new Error(`Registered prefix ${id} is not in the allowlist`);
+  }
+}

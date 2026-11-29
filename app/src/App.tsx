@@ -1,34 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { bridge, invoke, preview, type Brand, type CatalogMeta, type Progress, type Recipe, type Settings, type UpdateState } from './bridge';
+import { shellCopy } from './copy/shell';
 import { computeStepDone } from './lib/setupState';
 import catalogData from '../../recipes/catalog.json';
 import type { Page } from './types';
-import { Icon, type IconName } from './components/Icon';
+import { Icon } from './components/Icon';
 import { Drawer } from './components/Drawer';
 import { Guide } from './components/Guide';
+import { LivingBackground } from './components/LivingBackground';
 import { Stepper, isSetupPage } from './components/Stepper';
-import { Welcome } from './screens/Welcome';
-import { Check } from './screens/Check';
-import { Essentials } from './screens/Essentials';
-import { Engine } from './screens/Engine';
-import { Models } from './screens/Models';
-import { ModelDetails } from './screens/ModelDetails';
-import { Copilot } from './screens/Copilot';
-import { Home } from './screens/Home';
-import { SettingsPage } from './screens/SettingsPage';
-import { VoiceSearch } from './screens/VoiceSearch';
-import { BuildWithCopilot } from './screens/Build';
+import { Button } from './components/Button';
+import { Toast } from './components/Feedback';
+import { ModelDetails } from './features/models/ModelDetails';
+import { featureGroups, features, featuresIn } from './features/registry';
+import { ShellProvider, type ShellValue } from './features/shell';
+import { page as pageMotion } from './theme/motion';
 
-const NAV: { id: Page; label: string; icon: IconName }[] = [
-  { id: 'home', label: 'Home', icon: 'home' }, { id: 'check', label: 'Check this PC', icon: 'check' },
-  { id: 'essentials', label: 'Essentials', icon: 'essentials' }, { id: 'engine', label: 'AI engine', icon: 'engine' },
-  { id: 'models', label: 'Models', icon: 'models' }, { id: 'copilot', label: 'Connect to Copilot', icon: 'copilot' },
-  { id: 'build', label: 'Build with Copilot', icon: 'wand' },
-  { id: 'voice', label: 'Voice & Search', icon: 'voice' },
-  { id: 'settings', label: 'Settings', icon: 'settings' },
-];
-const FALLBACK_BRAND: Brand = { productName: 'Super Ultra', tagline: 'Local AI for the Surface Laptop Ultra', accent: '#7c5cff', accent2: '#00c2ff', accent3: '#ff5ca8', repoUrl: '', engineUrl: '', engineSha256: '' };
+const FALLBACK_BRAND: Brand = {
+  productName: 'Super Ultra',
+  tagline: 'Fast private AI on your Surface Laptop Ultra.',
+  accent: '#6E4BFF',
+  accent2: '#22E0FF',
+  accent3: '#FF4FA3',
+  repoUrl: '',
+  engineUrl: '',
+  engineSha256: '',
+};
 
 export default function App() {
   const [brand, setBrand] = useState<Brand>(FALLBACK_BRAND);
@@ -90,62 +88,86 @@ export default function App() {
   const downloaded = recipes.filter((r) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present));
   const stepDone = computeStepDone({ preview, checkRan, wingetInstalled, enginePresent, modelsPresent: downloaded.length > 0, copilotConnected: settings.copilotConnected });
   const showUpdateToast = updateState?.status === 'downloaded' && !toastDismissed;
+  const Current = features.find((feature) => feature.id === page)?.component;
+
+  const shell = useMemo<ShellValue>(() => ({
+    brand,
+    settings,
+    setSettings,
+    run,
+    busy,
+    go: setPage,
+    openGuide: () => setGuideOpen(true),
+    onChecked: () => setCheckRan(true),
+    recipes,
+    downloaded,
+    progress,
+    fileState,
+    freeBytes,
+    refreshFiles,
+    setDetail,
+    catalogMeta,
+    markCopilotConnected: () => {
+      const next = { ...settings, copilotConnected: true };
+      setSettings(next);
+      if (!preview) invoke('settings:save', next).catch(() => undefined);
+    },
+  }), [brand, settings, busy, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, catalogMeta]);
 
   return (
-    <div className="shell">
-      <header className="titlebar">
-        <div className="tb-brand"><img src="./logo.svg" alt="" /><span>{brand.productName}</span></div>
-        <div className="tb-drag" />
-        {!preview && <div className="tb-btns">
-          <button onClick={() => bridge!.window('min')} aria-label="Minimise"><Icon name="minus" size={16} /></button>
-          <button onClick={() => bridge!.window('max')} aria-label="Maximise"><Icon name="maximise" size={14} /></button>
-          <button className="close" onClick={() => bridge!.window('close')} aria-label="Close"><Icon name="x" size={16} /></button>
-        </div>}
-      </header>
-      {preview && <div className="preview-banner">Preview mode — system actions are unavailable here</div>}
-      <div className="body">
-        <nav className="side" aria-label="Main">
-          <button className={`nav ${page === 'welcome' ? 'on' : ''}`} onClick={() => setPage('welcome')}><Icon name="welcome" size={19} /><span className="nav-label">Welcome</span></button>
-          {NAV.map((n) => (
-            <button key={n.id} className={`nav ${page === n.id ? 'on' : ''}`} onClick={() => setPage(n.id)} aria-current={page === n.id ? 'page' : undefined}>
-              <Icon name={n.icon} size={19} /><span className="nav-label">{n.label}</span>
-            </button>
-          ))}
-          <div className="side-foot">
-            <button className="nav" onClick={() => setGuideOpen(true)}><Icon name="guide" size={19} /><span className="nav-label">Easy guide</span></button>
-            <button className="nav" onClick={() => setLogOpen(true)}><Icon name="logs" size={19} /><span className="nav-label">Logs</span></button>
-          </div>
-        </nav>
-        <main className="main">
-          {isSetupPage(page) && <Stepper current={page} go={setPage} done={stepDone} />}
-          <AnimatePresence mode="wait">
-            <motion.div key={page} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.28 }}>
-              {page === 'welcome' && <Welcome brand={brand} go={() => setPage('check')} guide={() => setGuideOpen(true)} />}
-              {page === 'check' && <Check go={() => setPage('essentials')} onChecked={() => setCheckRan(true)} />}
-              {page === 'essentials' && <Essentials run={run} busy={busy} go={() => setPage('engine')} />}
-              {page === 'engine' && <Engine brand={brand} run={run} go={() => setPage('models')} />}
-              {page === 'models' && <Models recipes={recipes} progress={progress} fileState={fileState} freeBytes={freeBytes} refresh={refreshFiles} setDetail={setDetail} brand={brand} catalogMeta={catalogMeta} />}
-              {page === 'copilot' && <Copilot recipes={downloaded} run={run} onConnected={() => { const next = { ...settings, copilotConnected: true }; setSettings(next); if (!preview) invoke('settings:save', next).catch(() => undefined); }} />}
-              {page === 'build' && <BuildWithCopilot recipes={recipes} />}
-              {page === 'home' && <Home settings={settings} downloaded={downloaded} run={run} go={setPage} />}
-              {page === 'voice' && <VoiceSearch run={run} busy={busy} />}
-              {page === 'settings' && <SettingsPage settings={settings} setSettings={setSettings} brand={brand} />}
-            </motion.div>
-          </AnimatePresence>
-        </main>
+    <ShellProvider value={shell}>
+      <LivingBackground />
+      <div className="shell">
+        <header className="titlebar">
+          <div className="tb-brand"><img src="./logo.svg" alt="" /><span>{brand.productName}</span></div>
+          <div className="tb-drag" />
+          {!preview && <div className="tb-btns">
+            <button onClick={() => bridge!.window('min')} aria-label={shellCopy.minimise}><Icon name="minus" size={16} /></button>
+            <button onClick={() => bridge!.window('max')} aria-label={shellCopy.maximise}><Icon name="maximise" size={14} /></button>
+            <button className="close" onClick={() => bridge!.window('close')} aria-label={shellCopy.close}><Icon name="x" size={16} /></button>
+          </div>}
+        </header>
+        {preview && <div className="preview-banner">{shellCopy.preview}</div>}
+        <div className="body">
+          <nav className="side" aria-label="Main">
+            <div className="side-scroll">
+              {featureGroups.map((group) => (
+                <div key={group}>
+                  <div className="nav-group">{shellCopy.groups[group]}</div>
+                  {featuresIn(group).map((feature) => (
+                    <button key={feature.id} className={`nav ${page === feature.id ? 'on' : ''}`} onClick={() => setPage(feature.id)} aria-current={page === feature.id ? 'page' : undefined}>
+                      <Icon name={feature.icon} size={19} /><span className="nav-label">{feature.title}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="side-foot">
+              <button className="nav" onClick={() => setGuideOpen(true)}><Icon name="guide" size={19} /><span className="nav-label">{shellCopy.guide}</span></button>
+              <button className="nav" onClick={() => setLogOpen(true)}><Icon name="logs" size={19} /><span className="nav-label">{shellCopy.logs}</span></button>
+            </div>
+          </nav>
+          <main className="main">
+            {isSetupPage(page) && <Stepper current={page} go={setPage} done={stepDone} />}
+            <AnimatePresence mode="wait">
+              <motion.div key={page} initial={pageMotion.initial} animate={pageMotion.animate} exit={pageMotion.exit} transition={pageMotion.transition}>
+                {Current && <Current />}
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
+        <AnimatePresence>{logOpen && <Drawer key="logs" title={shellCopy.logs} close={() => setLogOpen(false)}><pre className="log">{logs.length ? logs.join('\n') : shellCopy.logsEmpty}</pre></Drawer>}</AnimatePresence>
+        <AnimatePresence>{guideOpen && <Drawer key="guide" title={shellCopy.guide} close={() => setGuideOpen(false)}><Guide /></Drawer>}</AnimatePresence>
+        <AnimatePresence>{detail && <Drawer key="detail" title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} /></Drawer>}</AnimatePresence>
+        <AnimatePresence>{showUpdateToast && (
+          <Toast key="update-toast" title={shellCopy.updateTitle} body={`${shellCopy.updateDownloaded(updateState?.availableVersion ?? null)}${updateState?.signed === false ? shellCopy.unsigned : ''}`}>
+            <div className="row">
+              <Button variant="primary" onClick={() => { if (!preview) invoke('updates:install').catch(() => undefined); }}>{shellCopy.restart}</Button>
+              <Button variant="ghost" onClick={() => setToastDismissed(true)}>{shellCopy.later}</Button>
+            </div>
+          </Toast>
+        )}</AnimatePresence>
       </div>
-      <AnimatePresence>{logOpen && <Drawer key="logs" title="Logs" close={() => setLogOpen(false)}><pre className="log">{logs.length ? logs.join('\n') : 'Nothing yet. Actions you start will write here.'}</pre></Drawer>}</AnimatePresence>
-      <AnimatePresence>{guideOpen && <Drawer key="guide" title="Easy guide" close={() => setGuideOpen(false)}><Guide /></Drawer>}</AnimatePresence>
-      <AnimatePresence>{detail && <Drawer key="detail" title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} /></Drawer>}</AnimatePresence>
-      <AnimatePresence>{showUpdateToast && (
-        <motion.div key="update-toast" className="update-toast" role="status" initial={{ x: 420, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 420, opacity: 0 }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
-          <div><b>Update ready — restart to install</b><p>{updateState?.availableVersion ? `Version ${updateState.availableVersion} has downloaded.` : 'A new version has downloaded.'}{updateState?.signed === false ? ' This update is unsigned.' : ''}</p></div>
-          <div className="row">
-            <button className="primary" onClick={() => { if (!preview) invoke('updates:install').catch(() => undefined); }}>Restart</button>
-            <button className="ghost" onClick={() => setToastDismissed(true)}>Later</button>
-          </div>
-        </motion.div>
-      )}</AnimatePresence>
-    </div>
+    </ShellProvider>
   );
 }

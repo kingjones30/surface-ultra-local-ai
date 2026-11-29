@@ -1,0 +1,18 @@
+import { navCopy } from '../../copy/nav';
+import { Home } from './Home';
+import { useShell } from '../shell';
+import type { FeatureModule } from '../types';
+
+export function HomeFeature() {
+  const shell = useShell();
+  return <Home settings={shell.settings} downloaded={shell.downloaded} run={shell.run} go={shell.go} />;
+}
+
+export const feature: FeatureModule = {
+  id: 'home',
+  title: navCopy.home,
+  icon: 'home',
+  group: 'use',
+  component: HomeFeature,
+  order: 10,
+};

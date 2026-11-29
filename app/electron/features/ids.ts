@@ -1,0 +1,13 @@
+export const FEATURE_IDS = [
+  'welcome', 'brand', 'check', 'system', 'essentials', 'winget', 'engine',
+  'models', 'catalog', 'download', 'copilot', 'build', 'voice', 'npu', 'services',
+  'home', 'router', 'startup', 'settings', 'updates', 'update', 'dialog',
+  'script', 'shell', 'log', 'window',
+] as const;
+
+export type FeatureId = (typeof FEATURE_IDS)[number];
+
+export function channelAllowed(channel: string): boolean {
+  if (!channel || channel.includes('..')) return false;
+  return FEATURE_IDS.some((id) => channel === id || channel.startsWith(`${id}:`) || channel.startsWith(`${id}-`));
+}

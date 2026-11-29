@@ -1,9 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="Super Ultra">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#7c5cff"/><stop offset=".55" stop-color="#00c2ff"/><stop offset="1" stop-color="#ff5ca8"/>
-  </linearGradient></defs>
-  <rect x="6" y="6" width="84" height="84" rx="22" fill="url(#g)"/>
-  <rect x="22" y="28" width="52" height="34" rx="6" fill="none" stroke="#fff" stroke-width="5"/>
-  <path d="M16 70h64l-6 8H22z" fill="#fff" opacity=".95"/>
-  <path d="M52 32 38 50h10l-4 12 16-20H50z" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Super Ultra">
+  <defs>
+    <linearGradient id="mark" x1="2" y1="8" x2="62" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6E4BFF"/>
+      <stop offset="0.52" stop-color="#22E0FF"/>
+      <stop offset="1" stop-color="#FF4FA3"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mark)" d="M2 8h18L32 32 20 56H2L14 32 2 8z"/>
+  <path fill="url(#mark)" d="M36 8h16l10 24-10 24H36l12-24L36 8z"/>
 </svg>

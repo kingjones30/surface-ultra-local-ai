@@ -1,0 +1,16 @@
+export const checkCopy = {
+  eyebrow: 'Get started',
+  title: 'Check this PC',
+  desc: 'These are real readings from your PC. Anything we cannot read shows as —.',
+  continue: 'Continue',
+  unavailable: 'Unavailable in preview',
+  yes: 'Yes',
+  unknown: '—',
+  arm: 'Windows on Arm64',
+  gpu: 'Graphics card',
+  driver: 'NVIDIA driver',
+  memory: 'Memory',
+  disk: 'Free space for models',
+  memoryValue: (total: number, free: number) => `${total} GB total · ${free} GB free`,
+  diskValue: (free: number) => `${free} GB on the models drive`,
+};

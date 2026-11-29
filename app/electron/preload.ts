@@ -1,13 +1,29 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { channelAllowed } from './features/ids';
+
+function assertChannel(channel: string) {
+  if (!channelAllowed(channel)) throw new Error('Channel not allowed');
+}
 
 const api = {
-  invoke: (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args),
-  onLog: (cb: (line: string) => void) => { const h = (_e: unknown, l: string) => cb(l); ipcRenderer.on('log', h); return () => ipcRenderer.removeListener('log', h); },
-  onProgress: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('download-progress', h); return () => ipcRenderer.removeListener('download-progress', h); },
-  onUpdate: (cb: (s: unknown) => void) => { const h = (_e: unknown, s: unknown) => cb(s); ipcRenderer.on('update-status', h); return () => ipcRenderer.removeListener('update-status', h); },
-  onCatalog: (cb: (m: unknown) => void) => { const h = (_e: unknown, m: unknown) => cb(m); ipcRenderer.on('catalog-updated', h); return () => ipcRenderer.removeListener('catalog-updated', h); },
-  onBuild: (cb: (msg: unknown) => void) => { const h = (_e: unknown, msg: unknown) => cb(msg); ipcRenderer.on('build-stream', h); return () => ipcRenderer.removeListener('build-stream', h); },
-  window: (action: string) => ipcRenderer.send('window', action),
+  invoke: (channel: string, payload?: unknown, ...rest: unknown[]) => {
+    assertChannel(channel);
+    const args = payload === undefined && rest.length === 0 ? [] : [payload, ...rest];
+    return ipcRenderer.invoke(channel, ...args);
+  },
+  on: (channel: string, cb: (payload: unknown) => void) => {
+    assertChannel(channel);
+    const h = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    ipcRenderer.on(channel, h);
+    return () => ipcRenderer.removeListener(channel, h);
+  },
+  onLog: (cb: (line: string) => void) => api.on('log', (line) => cb(String(line))),
+  onProgress: (cb: (p: unknown) => void) => api.on('download-progress', cb),
+  onUpdate: (cb: (s: unknown) => void) => api.on('update-status', cb),
+  onCatalog: (cb: (m: unknown) => void) => api.on('catalog-updated', cb),
+  onBuild: (cb: (msg: unknown) => void) => api.on('build-stream', cb),
+  window: (action: string) => { assertChannel('window'); ipcRenderer.send('window', action); },
 };
+
 contextBridge.exposeInMainWorld('superUltra', api);
 export type SuperUltraApi = typeof api;

@@ -1,0 +1,21 @@
+export const copilotCopy = {
+  eyebrow: 'Use',
+  title: 'Connect to Copilot',
+  desc: 'Adds every downloaded local model to GitHub Copilot. Copilot must be closed while this runs. Its database is backed up first.',
+  needModel: 'Download a local model first, then come back here.',
+  stillOpen: 'GitHub Copilot is open. It must be closed first — use “Close Copilot for me” (it asks the app to close politely) or close it yourself, then press Connect again.',
+  failed: 'Connecting did not finish — see Logs, then try again.',
+  done: 'Done. Open GitHub Copilot and pick your local model (see the three steps below).',
+  connect: 'Connect my models',
+  more: 'More actions',
+  closeForMe: 'Close Copilot for me',
+  closeMyself: 'I’ll close it myself',
+  closeHint: 'Close GitHub Copilot yourself, then press “Connect my models” again.',
+  open: 'Open Copilot',
+  pick: 'Pick your local model in GitHub Copilot',
+  steps: [
+    'Open the GitHub Copilot app.',
+    'Open the model picker at the top of a new chat.',
+    'Pick your local model by name — it loads in about half a minute the first time.',
+  ],
+};

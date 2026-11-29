@@ -1,0 +1,21 @@
+export const shellCopy = {
+  preview: 'Preview mode. System actions are turned off here.',
+  guide: 'Easy guide',
+  logs: 'Logs',
+  logsEmpty: 'Nothing yet. Actions you start will write here.',
+  minimise: 'Minimise',
+  maximise: 'Maximise',
+  close: 'Close',
+  groups: {
+    start: 'Get started',
+    use: 'Use',
+    build: 'Build',
+    manage: 'Manage',
+  },
+  updateTitle: 'Update ready. Restart to install.',
+  updateDownloaded: (version: string | null) => (version ? `Version ${version} has downloaded.` : 'A new version has downloaded.'),
+  unsigned: ' This update is unsigned.',
+  restart: 'Restart',
+  later: 'Later',
+  setup: 'Setup progress',
+};

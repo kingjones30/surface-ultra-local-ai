@@ -1,0 +1,21 @@
+import { feature as welcome } from './welcome';
+import { feature as check } from './check';
+import { feature as essentials } from './essentials';
+import { feature as engine } from './engine';
+import { feature as home } from './home';
+import { feature as models } from './models';
+import { feature as copilot } from './copilot';
+import { feature as voice } from './voice';
+import { feature as build } from './build';
+import { feature as settings } from './settings';
+import type { FeatureGroup, FeatureModule } from './types';
+
+export const features: FeatureModule[] = [
+  welcome, check, essentials, engine, home, models, copilot, voice, build, settings,
+];
+
+export const featureGroups: FeatureGroup[] = ['start', 'use', 'build', 'manage'];
+
+export function featuresIn(group: FeatureGroup): FeatureModule[] {
+  return features.filter((feature) => feature.group === group).sort((a, b) => a.order - b.order);
+}

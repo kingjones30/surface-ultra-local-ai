@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Orbit concept">
+  <title>Orbit</title>
+  <desc>A broken ring with a diamond head. Exploration for the Super Ultra symbol.</desc>
+  <defs>
+    <linearGradient id="orbit" x1="8" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6E4BFF"/>
+      <stop offset="0.62" stop-color="#22E0FF"/>
+      <stop offset="1" stop-color="#FF4FA3"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 8a24 24 0 1 1-18.2 8.2" fill="none" stroke="url(#orbit)" stroke-width="8" stroke-linecap="round"/>
+  <path d="M46.5 7.5 58 16l-11.5 8.5L35 16z" fill="#FF4FA3"/>
+</svg>

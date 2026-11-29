@@ -1,0 +1,21 @@
+export const essentialsCopy = {
+  eyebrow: 'Get started',
+  title: 'Install the essentials',
+  desc: 'An install button means you accept that package’s licence. Windows may ask for permission. That prompt comes from the package, not from this app.',
+  unknown: 'Unknown in preview',
+  installing: 'Installing…',
+  checking: 'Checking…',
+  installed: 'Installed',
+  missing: 'Not installed',
+  install: 'Install',
+  progressBusy: (done: number, total: number) => `Installing everything — ${done} of ${total} done`,
+  progressIdle: (done: number, total: number) => `${done} of ${total} installed`,
+  installAll: 'Install everything',
+  continue: 'Continue',
+  items: [
+    { id: 'GitHub.CopilotApp', label: 'GitHub Copilot app', desc: 'The app you will chat in.' },
+    { id: 'GitHub.Copilot', label: 'GitHub Copilot CLI', desc: 'Copilot in the terminal, if you want it.' },
+    { id: 'Git.Git', label: 'Git', desc: 'Downloads and manages code.' },
+    { id: 'Python.Python.3.13', label: 'Python 3.13', desc: 'Needed to add local models to GitHub Copilot.' },
+  ],
+};

@@ -1,14 +1,16 @@
 import { Fragment } from 'react';
 import { motion } from 'framer-motion';
 import { Icon } from './Icon';
+import { navCopy } from '../copy/nav';
+import { shellCopy } from '../copy/shell';
 import type { Page } from '../types';
 
 export const SETUP_STEPS: { id: Page; label: string }[] = [
-  { id: 'check', label: 'Check this PC' },
-  { id: 'essentials', label: 'Essentials' },
-  { id: 'engine', label: 'AI engine' },
-  { id: 'models', label: 'Models' },
-  { id: 'copilot', label: 'Connect to Copilot' },
+  { id: 'check', label: navCopy.check },
+  { id: 'essentials', label: navCopy.essentials },
+  { id: 'engine', label: navCopy.engine },
+  { id: 'models', label: navCopy.models },
+  { id: 'copilot', label: navCopy.copilot },
 ];
 
 export function isSetupPage(page: Page): boolean { return SETUP_STEPS.some((s) => s.id === page); }
@@ -18,7 +20,7 @@ export function Stepper({ current, go, done }: { current: Page; go: (p: Page) =>
   const idx = SETUP_STEPS.findIndex((s) => s.id === current);
   if (idx < 0) return null;
   return (
-    <ol className="stepper" aria-label="Setup progress">
+    <ol className="stepper" aria-label={shellCopy.setup}>
       {SETUP_STEPS.map((s, i) => {
         const isDone = done[s.id] === true;
         const state = isDone ? 'done' : i === idx ? 'current' : 'next';

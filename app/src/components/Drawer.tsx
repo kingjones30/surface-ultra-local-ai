@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
+import { drawerMotion, fade } from '../theme/motion';
 import { Icon } from './Icon';
 
 export function Drawer({ title, close, children, wide }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
@@ -25,11 +26,9 @@ export function Drawer({ title, close, children, wide }: { title: string; close:
 
   return (
     <>
-      <motion.div className="backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-        transition={{ duration: 0.22 }} onClick={close} aria-hidden="true" />
+      <motion.div className="backdrop" initial={fade.initial} animate={fade.animate} exit={fade.exit} transition={fade.transition} onClick={close} aria-hidden="true" />
       <motion.aside ref={ref} className={`drawer${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}
-        initial={{ x: 460, opacity: 0.6 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 460, opacity: 0 }}
-        transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.9 }}>
+        initial={drawerMotion.initial} animate={drawerMotion.animate} exit={drawerMotion.exit} transition={drawerMotion.transition}>
         <div className="drawer-head"><h3>{title}</h3>
           <button ref={closeRef} className="ghost icon-btn" onClick={close} aria-label={`Close ${title}`}><Icon name="x" size={18} /></button></div>
         <div className="drawer-body">{children}</div>

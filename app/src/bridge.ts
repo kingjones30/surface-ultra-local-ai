@@ -7,7 +7,8 @@ export interface Recipe { id: string; title: string; family?: string; summary: s
 export interface Progress { recipeId: string; saveAs: string; received: number; total: number; pct: number; bytesPerSec: number; etaSec: number | null; state: string }
 
 interface Api {
-  invoke(channel: string, ...args: unknown[]): Promise<any>;
+  invoke(channel: string, payload?: unknown, ...rest: unknown[]): Promise<any>;
+  on(channel: string, cb: (payload: unknown) => void): () => void;
   onLog(cb: (line: string) => void): () => void;
   onProgress(cb: (p: Progress) => void): () => void;
   onUpdate(cb: (s: UpdateState) => void): () => void;
