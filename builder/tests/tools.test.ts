@@ -301,6 +301,45 @@ describe('recipes, logs, and load', () => {
     expect(offline.detail).toMatch(/Could not reach the router/);
   });
 
+  it('keeps waiting while a model is loading or still reports unloaded', async () => {
+    const host = routerHost();
+    let reads = 0;
+    const warming = await listen(host, (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (_req.url !== '/models') {
+        res.end('{}');
+        return;
+      }
+      reads += 1;
+      const value = reads < 2 ? 'loading' : 'loaded';
+      res.end(JSON.stringify({ data: [{ id: 'qwen3.8-27b-fast', status: { value } }] }));
+    });
+    servers.push(warming.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(warming.port);
+    const warmed = await loadModel('qwen3.8-27b-fast', { timeoutSec: 5, pollMs: 20 });
+    expect(warmed.ok).toBe(true);
+    expect(warmed.state).toBe('loaded');
+    expect(reads).toBeGreaterThanOrEqual(2);
+
+    let staleReads = 0;
+    const stale = await listen(host, (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (_req.url !== '/models') {
+        res.end('{}');
+        return;
+      }
+      staleReads += 1;
+      const value = staleReads < 2 ? 'unloaded' : 'loaded';
+      res.end(JSON.stringify({ data: [{ id: 'qwen3.8-27b-fast', status: { value } }] }));
+    });
+    servers.push(stale.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(stale.port);
+    const settled = await loadModel('qwen3.8-27b-fast', { timeoutSec: 5, pollMs: 20 });
+    expect(settled.ok).toBe(true);
+    expect(settled.state).toBe('loaded');
+    expect(staleReads).toBeGreaterThanOrEqual(2);
+  });
+
   it('calls the gate harness for a known recipe', async () => {
     // The temp repo used by these tests has no standards/ folder, so reaching the real harness shows up as its
     // "Standard not found" error: proof the tool delegates to runGates() instead of judging anything itself.
@@ -457,6 +496,21 @@ describe('powershell scripts', () => {
     const refused = await runRepoScript('Format-Disk.ps1', []);
     expect(refused.code).toBe(1);
     expect(refused.stderr).toMatch(/Unknown script/);
+  }, 30_000);
+
+  it('quotes every PowerShell argument, including spaces, quotes, and a trailing backslash', async () => {
+    const dir = path.join(root, 'dir with spaces');
+    fs.mkdirSync(dir);
+    const script = path.join(dir, 'echo arg.ps1');
+    const out = path.join(dir, 'out.txt');
+    const arg = 'say "hi" C:\\dir with spaces\\';
+    fs.writeFileSync(script, [
+      'param([Parameter(Mandatory)][string]$Arg)',
+      `Set-Content -LiteralPath ${psQuote(out)} -Value $Arg -Encoding utf8`,
+    ].join('\n'), 'utf8');
+    const result = await runPowershellFile(script, ['-Arg', arg], 20_000);
+    expect(result.code, result.stderr).toBe(0);
+    expect(fs.readFileSync(out, 'utf8').replace(/^\uFEFF/, '').trim()).toBe(arg);
   }, 30_000);
 });
 

@@ -357,9 +357,12 @@ class VectorEstimatorNPU:
         import contextlib  # noqa: PLC0415
         self.w, self.dev, self.log = w, dev, log
         self.buckets = tuple(sorted(buckets))
+        import threading  # noqa: PLC0415
         self.lock = lock or contextlib.nullcontext()
         self.mods: dict = {}
         self.last_used: dict = {}
+        self.pins: dict = {}
+        self._mu = threading.Lock()
         self._ctx_id = None
 
     def pick(self, n_lat: int, n_text: int):
@@ -369,13 +372,28 @@ class VectorEstimatorNPU:
         import time  # noqa: PLC0415
         from .build import load_or_compile  # noqa: PLC0415
         from .dla import DlaModule  # noqa: PLC0415
-        if key not in self.mods:
-            T, Tt = key
-            blob = load_or_compile(f"supertonic3_ve_T{T}_Tt{Tt}", lambda: build_ve_graph(self.w, T, Tt), self.log)
-            self.dev.cuda.bind()
-            self.mods[key] = (DlaModule(self.dev, blob), DlaModule(self.dev, blob))
-        self.last_used[key] = time.monotonic()
-        return self.mods[key]
+        with self._mu:
+            if key not in self.mods:
+                T, Tt = key
+                blob = load_or_compile(f"supertonic3_ve_T{T}_Tt{Tt}", lambda: build_ve_graph(self.w, T, Tt), self.log)
+                self.dev.cuda.bind()
+                self.mods[key] = (DlaModule(self.dev, blob), DlaModule(self.dev, blob))
+            self.last_used[key] = time.monotonic()
+            return self.mods[key]
+
+    def pin(self, key) -> None:
+        with self._mu:
+            self.pins[key] = self.pins.get(key, 0) + 1
+
+    def unpin(self, key) -> None:
+        import time  # noqa: PLC0415
+        with self._mu:
+            left = self.pins.get(key, 0) - 1
+            if left <= 0:
+                self.pins.pop(key, None)
+            else:
+                self.pins[key] = left
+            self.last_used[key] = time.monotonic()
 
     def _write_context(self, mods, ctxs) -> None:
         for mod, c in zip(mods, ctxs):
@@ -396,38 +414,46 @@ class VectorEstimatorNPU:
         """x [144, T] (bucket length) -> next latent [144, T]; ctxs = [conditional, unconditional] BranchContexts."""
         from .dla import keep_awake  # noqa: PLC0415
         T = ctxs[0].T
+        bucket = (T, ctxs[0].Tt)
         with self.lock, keep_awake():
-            mods = self.modules((T, ctxs[0].Tt))
-            self.dev.cuda.bind()
-            key = (T, ctxs[0].Tt, ctxs[0].serial, ctxs[1].serial)
-            if self._ctx_id != key:
-                self._write_context(mods, ctxs)
-                self._ctx_id = key
-            outs = []
-            for mod in mods:
-                mod.write("x", x.reshape(1, 144, 1, T))
-                for g, b in enumerate(tbias):
-                    mod.write(f"tb{g}", np.broadcast_to(b.reshape(1, 512, 1, 1), (1, 512, 1, T)))
-            for mod in mods:
-                mod.submit()
-            for mod in mods:
-                self.dev.cuda.sync(mod.stream)
-                outs.append(mod.read(0).astype(np.float32).reshape(144, T))
+            mods = self.modules(bucket)
+            self.pin(bucket)
+            try:
+                self.dev.cuda.bind()
+                key = (T, ctxs[0].Tt, ctxs[0].serial, ctxs[1].serial)
+                if self._ctx_id != key:
+                    self._write_context(mods, ctxs)
+                    self._ctx_id = key
+                outs = []
+                for mod in mods:
+                    mod.write("x", x.reshape(1, 144, 1, T))
+                    for g, b in enumerate(tbias):
+                        mod.write(f"tb{g}", np.broadcast_to(b.reshape(1, 512, 1, 1), (1, 512, 1, T)))
+                for mod in mods:
+                    mod.submit()
+                for mod in mods:
+                    self.dev.cuda.sync(mod.stream)
+                    outs.append(mod.read(0).astype(np.float32).reshape(144, T))
+            finally:
+                self.unpin(bucket)
         vc, vu = outs
         return (x + (self.w.cfg_cond * vc - self.w.cfg_uncond * vu) / total) * ctxs[0].m[None]
 
     def unload_idle(self, max_idle_s: float) -> list:
         import time  # noqa: PLC0415
-        freed = []
-        for key in list(self.mods):
-            if time.monotonic() - self.last_used.get(key, 0) > max_idle_s:
-                self.dev.cuda.bind()
-                for mod in self.mods.pop(key):
-                    mod.close()
-                freed.append(key)
-                if self._ctx_id is not None:
-                    self._ctx_id = None
-        return freed
+        with self._mu:
+            freed = []
+            for key in list(self.mods):
+                if self.pins.get(key, 0) > 0:
+                    continue
+                if time.monotonic() - self.last_used.get(key, 0) > max_idle_s:
+                    self.dev.cuda.bind()
+                    for mod in self.mods.pop(key):
+                        mod.close()
+                    freed.append(key)
+                    if self._ctx_id is not None:
+                        self._ctx_id = None
+            return freed
 
     def close(self) -> None:
         for mods in self.mods.values():

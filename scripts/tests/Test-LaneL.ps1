@@ -1,0 +1,559 @@
+# Lane L script checks. No router, no AI services, no model download, no NPU probe.
+# Run from anywhere: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\Test-LaneL.ps1
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$failures = New-Object System.Collections.Generic.List[string]
+
+function Fail([string]$Name, [string]$Detail) {
+    Write-Host "FAIL $Name"
+    if ($Detail) { Write-Host $Detail }
+    $script:failures.Add("$Name :: $Detail")
+}
+
+function Pass([string]$Name) {
+    Write-Host "PASS $Name"
+}
+
+function New-Work {
+    $dir = Join-Path $env:TEMP ("su-lane-l-" + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    return $dir
+}
+
+function Remove-Work([string]$Dir) {
+    if ($Dir -and (Test-Path -LiteralPath $Dir)) {
+        Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Copy-ScriptTree([string]$Dest) {
+    foreach ($name in @('scripts', 'config', 'recipes', 'models', 'npu', 'services', 'logs')) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $Dest $name) | Out-Null
+    }
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\common.ps1') -Destination (Join-Path $Dest 'scripts\common.ps1')
+    @{
+        ModelsDir = 'models'
+        LlamaServer = 'bin\llama.cpp\llama-server.exe'
+        RouterPort = 9
+        ListenAddress = '127.0.0.1'
+        ServicesDir = 'services-data'
+        ServicesPort = 9
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Dest 'config\settings.example.json') -Encoding ascii
+}
+
+function Assert-Parse([string]$Path) {
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        Fail "parse $(Split-Path -Leaf $Path)" (($parseErrors | ForEach-Object { $_.ToString() }) -join "`n")
+    }
+}
+
+Write-Host "Parsing scripts"
+Get-ChildItem -LiteralPath (Join-Path $repo 'scripts') -Recurse -Filter '*.ps1' | ForEach-Object { Assert-Parse $_.FullName }
+if ($failures.Count -eq 0) { Pass 'parse every script' }
+
+. (Join-Path $repo 'scripts\common.ps1')
+
+Write-Host "Custom recipes and overrides"
+$iniWork = New-Work
+try {
+    $models = Join-Path $iniWork 'models'
+    $config = Join-Path $iniWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $iniWork 'logs') | Out-Null
+    $customPath = Join-Path $models 'my models\custom.bin'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $customPath) | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'built.bin') -Value 'x' -Encoding ascii
+    Set-Content -LiteralPath $customPath -Value 'y' -Encoding ascii
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{ 'flash-attn' = 'on' }
+        recipes = @(
+            [pscustomobject]@{
+                id = 'built-in'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'built.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 32768 }
+            },
+            [pscustomobject]@{
+                id = 'qwen3.8-27b-fast'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'custom.bin'; absolutePath = $customPath })
+                preset = [pscustomobject]@{ 'ctx-size' = 8192; temp = 1 }
+            },
+            [pscustomobject]@{
+                id = 'mine'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'built.bin' })
+            }
+        )
+    }
+    @{
+        'built-in' = @{ 'ctx-size' = 4096 }
+        'qwen3.8-27b-fast' = @{ 'ctx-size' = 16384; temp = 0.6; 'flash-attn' = 'off' }
+        'mine' = @{ 'ctx-size' = 16384; 'flash-attn' = 'off' }
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $iniWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+        CatalogPath = (Join-Path $iniWork 'catalog.json')
+        RepoRoot = $iniWork
+    }
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $ok = $ini -match '\[built-in\]' -and $ini -match '\[qwen3.8-27b-fast\]' -and $ini -match '\[mine\]' `
+        -and $ini -match 'ctx-size = 4096' -and $ini -match 'ctx-size = 16384' `
+        -and $ini -match 'temp = 0\.6' -and $ini -match 'flash-attn = off' `
+        -and $ini -match [regex]::Escape($customPath)
+    if ($ok) { Pass 'custom recipes with overrides' } else { Fail 'custom recipes with overrides' $ini }
+} catch {
+    Fail 'custom recipes with overrides' $_.Exception.Message
+} finally {
+    Remove-Work $iniWork
+}
+
+Write-Host "Windows argument quoting"
+try {
+    $quote = Format-WindowsArg 'say "hi" C:\dir\'
+    $expected = '"say \"hi\" C:\dir\\"'
+    if ($quote -ne $expected) { Fail 'Format-WindowsArg' "got $quote" }
+    else {
+        $dir = New-Work
+        try {
+            $out = Join-Path $dir 'out.txt'
+            $script = Join-Path $dir 'dir with spaces\show.ps1'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script) | Out-Null
+            Set-Content -LiteralPath $script -Value "param([string]`$A)`nSet-Content -LiteralPath '$out' -Value `$A -Encoding utf8" -Encoding utf8
+            $arg = 'say "hi" C:\dir with spaces\'
+            $line = Format-ProcessArgumentList @('-NoProfile', '-File', $script, '-A', $arg)
+            $proc = Start-Process -FilePath powershell.exe -ArgumentList $line -Wait -PassThru -WindowStyle Hidden
+            $text = if (Test-Path -LiteralPath $out) { (Get-Content -LiteralPath $out -Raw).Trim() } else { '' }
+            if ($proc.ExitCode -eq 0 -and $text -eq $arg) { Pass 'Start-Process quoting' } else { Fail 'Start-Process quoting' "exit=$($proc.ExitCode) text=$text" }
+        } finally {
+            Remove-Work $dir
+        }
+    }
+} catch {
+    Fail 'Start-Process quoting' $_.Exception.Message
+}
+
+function Start-Http([scriptblock]$Handler) {
+    $tcp = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $gate = New-Object System.Threading.ManualResetEvent $false
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript({
+        param($Prefix, $Ready, $HandlerBody)
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($Prefix)
+        $listener.Start()
+        $Ready.Set() | Out-Null
+        try {
+            while ($listener.IsListening) {
+                $async = $listener.BeginGetContext($null, $null)
+                while (-not $async.AsyncWaitHandle.WaitOne(500)) {
+                    if (-not $listener.IsListening) { break }
+                }
+                if (-not $listener.IsListening) { break }
+                $ctx = $null
+                try { $ctx = $listener.EndGetContext($async) } catch { break }
+                & ([scriptblock]::Create($HandlerBody)) $ctx
+            }
+        } finally {
+            $listener.Close()
+        }
+    }).AddArgument($prefix).AddArgument($gate).AddArgument($Handler.ToString())
+    $handle = $ps.BeginInvoke()
+    if (-not $gate.WaitOne(5000)) { throw "HTTP listener did not start on $prefix" }
+    return @{ Port = $port; PowerShell = $ps; Handle = $handle; Prefix = $prefix }
+}
+
+function Stop-Http($Server) {
+    if (-not $Server) { return }
+    try { $Server.PowerShell.Stop() } catch {}
+    try { $Server.PowerShell.Dispose() } catch {}
+}
+
+Write-Host "Get-Model resume, wrong size, and HTTP error"
+$downloadWork = New-Work
+$http = $null
+try {
+    Copy-ScriptTree $downloadWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Get-Model.ps1') -Destination (Join-Path $downloadWork 'scripts\Get-Model.ps1')
+    $body = [byte[]](0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68)
+    $state = [hashtable]::Synchronized(@{ Mode = 'ok'; Body = $body })
+    $handler = {
+        param($ctx)
+        $req = $ctx.Request
+        $res = $ctx.Response
+        $payload = [byte[]]$state.Body
+        try {
+            if ($state.Mode -eq '404') {
+                $res.StatusCode = 404
+                $msg = [Text.Encoding]::ASCII.GetBytes('missing')
+                $res.ContentLength64 = $msg.Length
+                $res.OutputStream.Write($msg, 0, $msg.Length)
+                return
+            }
+            $start = 0
+            $range = $req.Headers['Range']
+            if ($range -and $range -match 'bytes=(\d+)-') {
+                $start = [int]$Matches[1]
+                $res.StatusCode = 206
+                $res.Headers['Content-Range'] = "bytes $start-$($payload.Length - 1)/$($payload.Length)"
+            } else {
+                $res.StatusCode = 200
+            }
+            $count = $payload.Length - $start
+            $res.ContentLength64 = $count
+            if ($count -gt 0) { $res.OutputStream.Write($payload, $start, $count) }
+        } finally {
+            $res.Close()
+        }
+    }
+    # The runspace cannot see $state unless it is passed. Rebuild the handler as text with the state in the runspace.
+    $shared = $state
+    $http = $null
+    $tcp = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $ready = New-Object System.Threading.ManualResetEvent $false
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript({
+        param($Prefix, $Ready, $State)
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($Prefix)
+        $listener.Start()
+        $Ready.Set() | Out-Null
+        try {
+            while ($listener.IsListening) {
+                $async = $listener.BeginGetContext($null, $null)
+                while (-not $async.AsyncWaitHandle.WaitOne(500)) {
+                    if (-not $listener.IsListening) { break }
+                }
+                if (-not $listener.IsListening) { break }
+                try { $ctx = $listener.EndGetContext($async) } catch { break }
+                $req = $ctx.Request
+                $res = $ctx.Response
+                $payload = [byte[]]$State.Body
+                try {
+                    if ($State.Mode -eq '404') {
+                        $res.StatusCode = 404
+                        $msg = [Text.Encoding]::ASCII.GetBytes('missing')
+                        $res.ContentLength64 = $msg.Length
+                        $res.OutputStream.Write($msg, 0, $msg.Length)
+                    } else {
+                        $start = 0
+                        $range = $req.Headers['Range']
+                        if ($range -and $range -match 'bytes=(\d+)-') {
+                            $start = [int]$Matches[1]
+                            $res.StatusCode = 206
+                            $res.Headers['Content-Range'] = "bytes $start-$($payload.Length - 1)/$($payload.Length)"
+                        } else { $res.StatusCode = 200 }
+                        $count = $payload.Length - $start
+                        $res.ContentLength64 = $count
+                        if ($count -gt 0) { $res.OutputStream.Write($payload, $start, $count) }
+                    }
+                } finally { $res.Close() }
+            }
+        } finally { $listener.Close() }
+    }).AddArgument($prefix).AddArgument($ready).AddArgument($shared)
+    $invoke = $ps.BeginInvoke()
+    if (-not $ready.WaitOne(5000)) { throw 'download listener did not start' }
+    $http = $ps
+
+    $catalog = @{
+        defaults = @{}
+        recipes = @(@{
+            id = 'tiny'
+            title = 'Tiny'
+            files = @(@{ role = 'model'; repo = 'local'; path = 'tiny.bin'; saveAs = 'tiny.bin'; size = $body.Length })
+        })
+    } | ConvertTo-Json -Depth 6
+    Set-Content -LiteralPath (Join-Path $downloadWork 'recipes\catalog.json') -Value $catalog -Encoding utf8
+    $getModel = Join-Path $downloadWork 'scripts\Get-Model.ps1'
+    $dest = Join-Path $downloadWork 'models\tiny.bin'
+    $part = "$dest.part"
+
+    Set-Content -LiteralPath $part -Value 'TOO-BIG-PARTIAL-FILE' -Encoding ascii
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    if ($code -eq 0 -and $got.Length -eq $body.Length) { Pass 'oversized partial is replaced' } else { Fail 'oversized partial is replaced' "exit=$code bytes=$($got.Length)" }
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+
+    [IO.File]::WriteAllBytes($part, $body[0..2])
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    $same = ($code -eq 0 -and $got.Length -eq $body.Length -and ([Text.Encoding]::ASCII.GetString($got) -eq 'abcdefgh'))
+    if ($same) { Pass 'partial resume' } else { Fail 'partial resume' "exit=$code bytes=$($got.Length)" }
+
+    [IO.File]::WriteAllBytes($dest, [byte[]](1, 2, 3))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    if ($code -eq 0 -and $got.Length -eq $body.Length) { Pass 'wrong-size destination is replaced' } else { Fail 'wrong-size destination is replaced' "exit=$code bytes=$($got.Length)" }
+
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    $shared.Mode = '404'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $sw.Stop()
+    if ($code -eq 22 -and $sw.Elapsed.TotalSeconds -lt 20) { Pass 'HTTP error stops' } else { Fail 'HTTP error stops' "exit=$code seconds=$($sw.Elapsed.TotalSeconds)" }
+} catch {
+    Fail 'Get-Model' $_.Exception.Message
+} finally {
+    if ($http) { try { $http.Stop() } catch {}; try { $http.Dispose() } catch {} }
+    Remove-Work $downloadWork
+}
+
+Write-Host "Stop when the PID was reused"
+$stopWork = New-Work
+try {
+    Copy-ScriptTree $stopWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Stop-Local-Models.ps1') -Destination (Join-Path $stopWork 'scripts\Stop-Local-Models.ps1')
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Stop-AI-Services.ps1') -Destination (Join-Path $stopWork 'scripts\Stop-AI-Services.ps1')
+    Set-Content -LiteralPath (Join-Path $stopWork 'config\router.pid') -Value $PID -Encoding ascii
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stopWork 'scripts\Stop-Local-Models.ps1')
+    $code = $LASTEXITCODE
+    $alive = Get-Process -Id $PID -ErrorAction SilentlyContinue
+    $gone = -not (Test-Path -LiteralPath (Join-Path $stopWork 'config\router.pid'))
+    if ($code -eq 0 -and $alive -and $gone) { Pass 'router PID reuse' } else { Fail 'router PID reuse' "exit=$code alive=$([bool]$alive) gone=$gone" }
+
+    Set-Content -LiteralPath (Join-Path $stopWork 'config\services.pid') -Value $PID -Encoding ascii
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stopWork 'scripts\Stop-AI-Services.ps1')
+    $code = $LASTEXITCODE
+    $alive = Get-Process -Id $PID -ErrorAction SilentlyContinue
+    $gone = -not (Test-Path -LiteralPath (Join-Path $stopWork 'config\services.pid'))
+    if ($code -eq 0 -and $alive -and $gone) { Pass 'services PID reuse' } else { Fail 'services PID reuse' "exit=$code alive=$([bool]$alive) gone=$gone" }
+} catch {
+    Fail 'PID reuse' $_.Exception.Message
+} finally {
+    Remove-Work $stopWork
+}
+
+Write-Host "Load waits through unloaded"
+$loadWork = New-Work
+$loadPs = $null
+try {
+    Copy-ScriptTree $loadWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Start-Local-Models.ps1') -Destination (Join-Path $loadWork 'scripts\Start-Local-Models.ps1')
+    @{
+        defaults = @{}
+        recipes = @(@{ id = 'tiny'; title = 'Tiny'; files = @(@{ role = 'model'; saveAs = 'missing.bin' }); preset = @{ 'ctx-size' = 8192 } })
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $loadWork 'recipes\catalog.json') -Encoding utf8
+    $tcp = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $ready = New-Object System.Threading.ManualResetEvent $false
+    $hits = [hashtable]::Synchronized(@{ Models = 0 })
+    $loadPs = [powershell]::Create()
+    [void]$loadPs.AddScript({
+        param($Prefix, $Ready, $Hits)
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($Prefix)
+        $listener.Start()
+        $Ready.Set() | Out-Null
+        try {
+            while ($listener.IsListening) {
+                $async = $listener.BeginGetContext($null, $null)
+                while (-not $async.AsyncWaitHandle.WaitOne(500)) {
+                    if (-not $listener.IsListening) { break }
+                }
+                if (-not $listener.IsListening) { break }
+                try { $ctx = $listener.EndGetContext($async) } catch { break }
+                $path = $ctx.Request.Url.AbsolutePath
+                $json = '{"status":"ok"}'
+                if ($path -eq '/models') {
+                    $Hits.Models = [int]$Hits.Models + 1
+                    $value = if ([int]$Hits.Models -lt 2) { 'unloaded' } else { 'loaded' }
+                    $json = "{`"data`":[{`"id`":`"tiny`",`"status`":{`"value`":`"$value`"}}]}"
+                }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+                $ctx.Response.ContentType = 'application/json'
+                $ctx.Response.ContentLength64 = $bytes.Length
+                $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+                $ctx.Response.Close()
+            }
+        } finally { $listener.Close() }
+    }).AddArgument($prefix).AddArgument($ready).AddArgument($hits)
+    [void]$loadPs.BeginInvoke()
+    if (-not $ready.WaitOne(5000)) { throw 'load listener did not start' }
+    $env:SURFACE_ULTRA_ROUTERPORT = "$port"
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $loadWork 'scripts\Start-Local-Models.ps1') -Model tiny
+    $code = $LASTEXITCODE
+    $sw.Stop()
+    Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
+    if ($code -eq 0 -and [int]$hits.Models -ge 2) { Pass 'load waits through unloaded' } else { Fail 'load waits through unloaded' "exit=$code reads=$($hits.Models) seconds=$($sw.Elapsed.TotalSeconds)" }
+} catch {
+    Fail 'load waits through unloaded' $_.Exception.Message
+} finally {
+    Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
+    if ($loadPs) { try { $loadPs.Stop() } catch {}; try { $loadPs.Dispose() } catch {} }
+    Remove-Work $loadWork
+}
+
+Write-Host "Services port already taken"
+$portWork = New-Work
+$taken = $null
+try {
+    Copy-ScriptTree $portWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Start-AI-Services.ps1') -Destination (Join-Path $portWork 'scripts\Start-AI-Services.ps1')
+    $tcp = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $ready = New-Object System.Threading.ManualResetEvent $false
+    $taken = [powershell]::Create()
+    [void]$taken.AddScript({
+        param($Prefix, $Ready)
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($Prefix)
+        $listener.Start()
+        $Ready.Set() | Out-Null
+        try {
+            while ($listener.IsListening) {
+                $async = $listener.BeginGetContext($null, $null)
+                while (-not $async.AsyncWaitHandle.WaitOne(500)) {
+                    if (-not $listener.IsListening) { break }
+                }
+                if (-not $listener.IsListening) { break }
+                try { $ctx = $listener.EndGetContext($async) } catch { break }
+                $bytes = [Text.Encoding]::UTF8.GetBytes('{"status":"ok","npu":{"ready":false}}')
+                $ctx.Response.ContentType = 'application/json'
+                $ctx.Response.ContentLength64 = $bytes.Length
+                $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+                $ctx.Response.Close()
+            }
+        } finally { $listener.Close() }
+    }).AddArgument($prefix).AddArgument($ready)
+    [void]$taken.BeginInvoke()
+    if (-not $ready.WaitOne(5000)) { throw 'services listener did not start' }
+    $env:SURFACE_ULTRA_SERVICESPORT = "$port"
+    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $portWork 'scripts\Start-AI-Services.ps1') 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    Remove-Item Env:SURFACE_ULTRA_SERVICESPORT -ErrorAction SilentlyContinue
+    $pidFile = Test-Path -LiteralPath (Join-Path $portWork 'config\services.pid')
+    if ($code -ne 0 -and $output -match 'already in use' -and -not $pidFile) { Pass 'services port taken' } else { Fail 'services port taken' "exit=$code pid=$pidFile $output" }
+} catch {
+    Fail 'services port taken' $_.Exception.Message
+} finally {
+    Remove-Item Env:SURFACE_ULTRA_SERVICESPORT -ErrorAction SilentlyContinue
+    if ($taken) { try { $taken.Stop() } catch {}; try { $taken.Dispose() } catch {} }
+    Remove-Work $portWork
+}
+
+Write-Host "Setup-NPU -WhatIf without running the real probe"
+$npuWork = New-Work
+try {
+    Copy-ScriptTree $npuWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Setup-NPU.ps1') -Destination (Join-Path $npuWork 'scripts\Setup-NPU.ps1')
+    $marker = Join-Path $npuWork 'probe-ran.txt'
+    @"
+import pathlib, sys
+pathlib.Path(r'$marker').write_text('ran', encoding='utf-8')
+print('no DLA device')
+sys.exit(1)
+"@ | Set-Content -LiteralPath (Join-Path $npuWork 'npu\cudla_probe.py') -Encoding ascii
+    $setup = Join-Path $npuWork 'scripts\Setup-NPU.ps1'
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -WhatIf 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $ran = Test-Path -LiteralPath $marker
+    $plan = ($out -match 'would open the TensorRT download page') -and ($out -notmatch 'Set Alias') -and ($out -match 'did not report a DLA device')
+    if ($code -eq 0 -and $ran -and $plan) { Pass 'WhatIf probe is a warning' } else { Fail 'WhatIf probe is a warning' "exit=$code ran=$ran $out" }
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+
+    $child = @"
+`$env:PROCESSOR_ARCHITECTURE = 'AMD64'
+`$env:PATH = '$env:SystemRoot\System32'
+& '$setup' -WhatIf
+exit `$LASTEXITCODE
+"@
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $child 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $ran = Test-Path -LiteralPath $marker
+    if ($code -eq 0 -and -not $ran -and $out -match 'not detected' -and $out -match 'Python 3.13') { Pass 'WhatIf on a PC without the NPU stack' } else { Fail 'WhatIf on a PC without the NPU stack' "exit=$code ran=$ran $out" }
+
+    $childReal = @"
+`$env:PROCESSOR_ARCHITECTURE = 'AMD64'
+`$env:PATH = '$env:SystemRoot\System32'
+& '$setup'
+exit `$LASTEXITCODE
+"@
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $childReal 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    if ($code -eq 1 -and $out -match 'not detected') { Pass 'real run still stops on the wrong architecture' } else { Fail 'real run still stops on the wrong architecture' "exit=$code $out" }
+} catch {
+    Fail 'Setup-NPU -WhatIf' $_.Exception.Message
+} finally {
+    Remove-Work $npuWork
+}
+
+Write-Host "Remove a provider that is not in the database"
+$dbWork = New-Work
+try {
+    $db = Join-Path $dbWork 'data.db'
+    $py = Join-Path $repo 'scripts\copilot_provider.py'
+    $create = @"
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute('create table model_providers (id text primary key, name text, created_at text, updated_at text, type text, settings_json text, account_id text)')
+con.execute('create table provider_models (id text primary key, provider_id text, model_id text, wire_model text, display_name text, max_prompt_tokens integer, max_output_tokens integer, wire_api_override text, created_at text, updated_at text, supported_reasoning_efforts text, supports_vision integer)')
+con.commit()
+con.close()
+"@
+    $create | & python - $db
+    if ($LASTEXITCODE -ne 0) { throw 'could not create the temp database' }
+    # The app-open guard returns before the database. Skip only that guard so a missing provider is checked
+    # against this temp file, including while the GitHub Copilot app is open.
+    $helper = Join-Path $dbWork 'remove-missing.py'
+    @'
+import importlib.util
+import sys
+from pathlib import Path
+
+db = Path(sys.argv[1])
+src = Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("copilot_provider", src)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.copilot_running = lambda: False
+sys.argv = [str(src), "--remove", "--name", "Missing provider", "--model", "missing-model", "--db", str(db)]
+raise SystemExit(mod.main())
+'@ | Set-Content -LiteralPath $helper -Encoding ascii
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = & python $helper $db $py 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $old
+    $backups = @(Get-ChildItem -LiteralPath $dbWork -Filter 'data.db.backup-*' -ErrorAction SilentlyContinue)
+    if ($code -eq 0 -and $backups.Count -eq 0 -and $output -match 'No matching provider to remove') {
+        Pass 'remove missing provider'
+    } else {
+        Fail 'remove missing provider' "exit=$code backups=$($backups.Count) $output"
+    }
+} catch {
+    Fail 'remove missing provider' $_.Exception.Message
+} finally {
+    Remove-Work $dbWork
+}
+
+if ($failures.Count -gt 0) {
+    Write-Host ""
+    Write-Host "$($failures.Count) failed"
+    $failures | ForEach-Object { Write-Host $_ }
+    exit 1
+}
+Write-Host ""
+Write-Host "All script checks passed"
+exit 0

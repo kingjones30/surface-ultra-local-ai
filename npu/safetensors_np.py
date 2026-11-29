@@ -20,6 +20,27 @@ class SafeTensors:
         self.base = 8 + n
         self.mm = np.memmap(self.path, dtype=np.uint8, mode="r")
 
+    def close(self) -> None:
+        mm = getattr(self, "mm", None)
+        if mm is None:
+            return
+        mapped = getattr(mm, "_mmap", None)
+        if mapped is not None:
+            mapped.close()
+        self.mm = None
+
+    def __enter__(self) -> "SafeTensors":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            return
+
     def keys(self):
         return self.header.keys()
 

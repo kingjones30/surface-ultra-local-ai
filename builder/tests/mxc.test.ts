@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildHttpMcpConfig, redactSecret } from '../src/copilot/command.js';
 import { parseArgs } from '../src/cli.js';
@@ -5,6 +8,7 @@ import { runBuild, type RunOptions } from '../src/loop/run.js';
 import type { AgentRequest, LoopDeps } from '../src/loop/deps.js';
 import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch } from '../src/mxc/decision.js';
 import { quoteWindowsArg } from '../src/mxc/command-line.js';
+import { runContainedCopilot } from '../src/mxc/runtime.js';
 import { COPILOT_EGRESS_HOSTS } from '../src/mxc/hosts.js';
 import { buildIsolationPolicy, describeDryRunIsolation } from '../src/mxc/policy.js';
 import { createBrokerToken, startHttpBroker } from '../src/server.js';
@@ -251,6 +255,35 @@ describe('loop sandbox gate', () => {
     expect(text).toContain('not a direct host launch');
     expect(text).toContain('copilot -C');
     expect(text).toContain('"type": "http"');
+  }, 30_000);
+});
+
+describe('contained copilot launch', () => {
+  it('does not start a container when copilot.exe is missing', async () => {
+    const missing = path.join(os.tmpdir(), 'su-builder-no-copilot.exe');
+    const cwd = path.join(os.tmpdir(), 'su-builder-mxc-missing');
+    const result = await runContainedCopilot({
+      cwd,
+      model: 'any-model',
+      prompt: 'hi',
+      timeoutMs: 5_000,
+      command: missing,
+      broker: { url: 'http://127.0.0.1:9/mcp', token: 'unit-test-token-not-a-secret', port: 9 },
+    });
+    expect(result.error).toBe('copilot was not found on PATH');
+    expect(result.exitCode).toBeNull();
+    expect(fs.existsSync(cwd)).toBe(false);
+
+    const blank = await runContainedCopilot({
+      cwd,
+      model: 'any-model',
+      prompt: 'hi',
+      timeoutMs: 5_000,
+      command: '',
+      broker: { url: 'http://127.0.0.1:9/mcp', token: 'unit-test-token-not-a-secret', port: 9 },
+    });
+    expect(blank.error).toBe('copilot was not found on PATH');
+    expect(fs.existsSync(cwd)).toBe(false);
   });
 });
 

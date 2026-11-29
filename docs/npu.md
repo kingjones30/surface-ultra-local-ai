@@ -13,7 +13,7 @@ The NPU runtime is in `npu\`, the HTTP service in `services\`, and both are driv
 .\scripts\Stop-AI-Services.ps1                                                   # stop (saved PID only)
 ```
 
-What `Setup-NPU.ps1` does, step by step (each step skips work already done, and `-WhatIf` only prints the plan):
+What `Setup-NPU.ps1` does, step by step (each step skips work already done). `-WhatIf` prints the plan and still runs the read-only checks (architecture, free disk, Python, and the NPU probe). A missing NPU is a warning on that pass. It does not download, unpack, install, or open a browser:
 
 1. Checks Windows on Arm64, probes the NVIDIA NPU (`npu\cudla_probe.py`), and looks for Python 3.13 (Arm64) plus `uv` or `venv`.
 2. **TensorRT (you download it).** NVIDIA's TensorRT for Windows on Arm64 contains the NPU compiler (`nvdla_compiler.dll`) and is licence-gated, so the script cannot fetch it for you: it explains this and opens the TensorRT download page when no zip is given. After you accept NVIDIA's licence there and download the zip, only the compiler DLLs and the matching Python wheel are unpacked into `bin\tensorrt\`.

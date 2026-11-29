@@ -154,13 +154,18 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
     }
     closed = true;
     safeRollback(resolved, io);
-    if (last) {
-      try {
-        saveReport(resolved, io, last);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        io.log(`report: fail (${message})`);
-      }
+    const written: GateReport = last ?? {
+      recipe: options.recipe,
+      startedAt: iso(startedMs),
+      finishedAt: iso(resolved.now()),
+      gates: [],
+      pass: false,
+    };
+    try {
+      saveReport(resolved, io, written);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      io.log(`report: fail (${message})`);
     }
     return finish(io, resolved, false, summary, last);
   };
@@ -209,7 +214,13 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       }
     }
 
-    const saved = saveReport(resolved, io, last);
+    let saved = 'report not written';
+    try {
+      saved = saveReport(resolved, io, last);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      io.log(`report: fail (${message})`);
+    }
     closed = true;
     const done = finish(io, resolved, true, `Gates passed for ${options.recipe}. Report: ${saved}`, last);
     io.log(`done: pass (${saved})`);
@@ -289,12 +300,13 @@ async function repair(
     return { report, gaveUp: true, summary: 'No Copilot attempts were allowed' };
   }
   for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
-    if (expired()) {
+    const remaining = budgetMs - (deps.now() - startedMs);
+    if (expired() || remaining <= 0) {
       const summary = 'Time budget ran out before the next Copilot attempt';
       io.log(summary);
       return { report, gaveUp: true, summary };
     }
-    const timeoutMs = Math.max(0, budgetMs - (deps.now() - startedMs));
+    const timeoutMs = remaining;
     io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'start' });
     io.log(`agent attempt ${attempt} of ${options.maxAttempts}`);
     const supported = deps.mxcSupported ? deps.mxcSupported() : true;

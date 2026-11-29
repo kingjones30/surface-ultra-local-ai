@@ -1,6 +1,6 @@
 // start_router / stop_router. A running router is restarted only when overrides changed and
-// config/router.pid is this repo's llama-server (--models-preset). Stop goes through
-// Stop-Local-Models.ps1, which refuses any other PID.
+// config/router.pid is this repo's llama-server using this repo's models preset. Stop goes
+// through Stop-Local-Models.ps1, which refuses any other PID.
 import fs from 'node:fs';
 import path from 'node:path';
 import { appendEntry, fileSnapshot, markResult } from '../journal.js';
@@ -18,7 +18,13 @@ export function stopWillChangePid(ownership: RouterOwnership): boolean {
   return ownership === 'owned' || ownership === 'dead';
 }
 
-export async function savedRouterOwnership(pidPath: string): Promise<RouterOwnership> {
+function commandOwnsPreset(commandLine: string, presetPath: string): boolean {
+  const line = commandLine.toLowerCase();
+  const preset = path.resolve(presetPath).toLowerCase();
+  return line.includes('--models-preset') && line.includes(preset);
+}
+
+export async function savedRouterOwnership(pidPath: string, presetPath?: string): Promise<RouterOwnership> {
   let text: string;
   try {
     text = fs.readFileSync(pidPath, 'utf8');
@@ -29,7 +35,8 @@ export async function savedRouterOwnership(pidPath: string): Promise<RouterOwner
   if (!Number.isInteger(pid) || pid <= 0) return 'other';
   const info = await queryWinProcess(pid);
   if (!info) return 'dead';
-  if (info.name.toLowerCase() === 'llama-server.exe' && info.commandLine.includes('--models-preset')) return 'owned';
+  const preset = presetPath ?? path.join(loadSettings().configDir, 'local-models.ini');
+  if (info.name.toLowerCase() === 'llama-server.exe' && commandOwnsPreset(info.commandLine, preset)) return 'owned';
   return 'other';
 }
 
@@ -95,7 +102,8 @@ export async function loadModel(
       last = null;
       note = err instanceof Error ? err.message : String(err);
     }
-    if (last === 'loaded' || last === 'failed' || last === 'unloaded') {
+    // `loading` and a stale `unloaded` right after POST /models/load are not finished.
+    if (last === 'loaded' || last === 'failed') {
       const ok = last === 'loaded';
       const extra = note ? ` ${note}` : '';
       return {
@@ -128,14 +136,16 @@ export async function startRouter(): Promise<{ ok: boolean; base: string; detail
   const pidPath = path.join(settings.configDir, 'router.pid');
   const running = await routerIsRunning(settings.routerBase);
   const changed = running ? overridesDifferFromIni(settings) : false;
-  const ownership = running && changed ? await savedRouterOwnership(pidPath) : 'missing';
+  const ownership = running ? await savedRouterOwnership(pidPath, iniPath) : 'missing';
   const restart = routerRestartPlan({ running, overridesChanged: changed, owned: ownership === 'owned' }).restart;
   const files = [iniPath];
   if (!running || restart) files.push(pidPath);
   const entry = appendEntry('start_router', {}, files.map((file) => fileSnapshot(file)));
   const notes: string[] = [];
-  if (running && changed && !restart) {
-    notes.push('Overrides changed, but the running router was not started by this repo, so it was left running.');
+  if (running && !restart && ownership !== 'owned') {
+    notes.push(changed
+      ? 'Overrides changed, but the running router was not started by this repo, so it was left running.'
+      : 'The router on this port was not started by this repo, so it was left running.');
   }
   try {
     if (restart) {

@@ -23,8 +23,14 @@ OpenAI-style endpoints (default http://127.0.0.1:9940):
 """
 import io
 import os
+import sys
 import threading
 import time
+
+_SERVICES_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SERVICES_DIR not in sys.path:
+    sys.path.insert(0, _SERVICES_DIR)
+from audio_check import audio_problem, speech_problem
 
 import numpy as np
 import onnxruntime as ort
@@ -241,6 +247,9 @@ ASR = Lazy(_load_asr)
 
 
 def to_16k_mono(data: np.ndarray, sr: int) -> np.ndarray:
+    problem = audio_problem(int(np.asarray(data).size), int(sr))
+    if problem:
+        raise ValueError(problem)
     if data.ndim > 1:
         data = data.mean(axis=1)
     data = data.astype(np.float32)
@@ -327,7 +336,7 @@ def health():
             "npu": {"enabled": NPU_ENABLED, "ready": npu is not None, "error": NPU_ERROR,
                     "models": npu.status() if npu is not None else None,
                     "speech": {GRANITE_MODEL: {"loaded": ASR_NPU.loaded, "buckets_s": [round(b * 0.02, 2) for b in asr.buckets] if asr else None,
-                                               "loaded_buckets_s": [round(b * 0.02, 2) for b in sorted(asr.loaded)] if asr else None},
+                                               "loaded_buckets_s": [round(b * 0.02, 2) for b in asr.loaded_keys()] if asr else None},
                                SUPERTONIC_MODEL: {"loaded": TTS_ST.loaded}}},
             "cpu_models_loaded": {k: v.loaded for k, v in MODELS.items()}}
 
@@ -359,7 +368,7 @@ class EmbeddingRequest(BaseModel):
 @app.post("/v1/embeddings")
 def embeddings(req: EmbeddingRequest):
     texts = [req.input] if isinstance(req.input, str) else list(req.input)
-    if not texts:
+    if not texts or any(not isinstance(t, str) or not t.strip() for t in texts):
         raise HTTPException(400, "input is empty")
     vecs, backend, model = embed_texts(texts, req.model, req.input_type or "document", req.instruction)
     if req.dimensions:
@@ -386,7 +395,7 @@ class RerankRequest(BaseModel):
 
 @app.post("/v1/rerank")
 def rerank(req: RerankRequest):
-    if not req.documents:
+    if not req.documents or any(not isinstance(d, str) or not d.strip() for d in req.documents):
         raise HTTPException(400, "documents is empty")
     scores, backend, model = rerank_scores(req.query, req.documents, req.model)
     order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[: req.top_n or len(scores)]
@@ -423,7 +432,14 @@ async def transcriptions(file: UploadFile = File(...), model: str | None = Form(
         data, sr = sf.read(io.BytesIO(raw), always_2d=False)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"could not read audio ({e}); send wav, flac, ogg or mp3")
-    audio = to_16k_mono(np.asarray(data), sr)
+    arr = np.asarray(data)
+    problem = audio_problem(int(arr.size), int(sr) if sr else 0)
+    if problem:
+        raise HTTPException(400, problem)
+    try:
+        audio = to_16k_mono(arr, int(sr))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     t = time.perf_counter()
     text, used, backend = transcribe(audio, model)
     elapsed = time.perf_counter() - t
@@ -447,6 +463,9 @@ class SpeechRequest(BaseModel):
 def speech(req: SpeechRequest):
     if not req.input.strip():
         raise HTTPException(400, "input is empty")
+    problem = speech_problem(req.speed, req.steps)
+    if problem:
+        raise HTTPException(400, problem)
     model = req.model
     if model in (None, "", "tts-1", "tts-1-hd"):
         # no model named: a Kokoro voice name (af_heart, bm_george, ...) keeps working as before

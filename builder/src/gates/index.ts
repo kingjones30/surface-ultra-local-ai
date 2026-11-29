@@ -91,6 +91,10 @@ export async function runGates(recipe: RecipeId, opts: { gates?: GateId[] } = {}
     gates: results,
     pass: gates.length > 0 && results.every((gate) => gate.status === 'pass'),
   };
-  appendLog(settings.stateDir, report);
+  try {
+    appendLog(settings.stateDir, report);
+  } catch {
+    // A log write must not drop a measurement that already finished.
+  }
   return report;
 }

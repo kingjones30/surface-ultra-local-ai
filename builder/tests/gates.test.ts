@@ -613,6 +613,37 @@ describe('runGates', () => {
     });
   }, 20000);
 
+  it('returns a failed gate when the router drops the connection mid-run', async () => {
+    await session({
+      handler: (req, _body, res) => {
+        if (req.url === '/health') return send(res, 200, { status: 'ok' });
+        if (req.url === '/models') return send(res, 200, { data: [{ id: 'fixture', status: { value: 'loaded' } }] });
+        req.socket.destroy();
+      },
+    }, async () => {
+      const report = await runGates('fixture', { gates: ['router', 'chat'] });
+      expect(report.pass).toBe(false);
+      expect(byId(report, 'router').status).toBe('pass');
+      expect(byId(report, 'chat').status).toBe('fail');
+    });
+  });
+
+  it('still returns the report when the log file cannot be written', async () => {
+    await session({
+      handler: (req, _body, res) => {
+        if (req.url === '/health') return send(res, 200, { status: 'ok' });
+        send(res, 200, {});
+      },
+    }, async ({ world }) => {
+      const blocker = path.join(world.state, 'blocked');
+      fs.writeFileSync(blocker, 'x');
+      process.env.SURFACE_ULTRA_BUILDER_STATE = blocker;
+      const report = await runGates('fixture', { gates: ['files'] });
+      expect(report.gates).toHaveLength(1);
+      expect(report.pass).toBe(true);
+    });
+  });
+
   it('passes chat on text and fails on empty text or HTTP errors', async () => {
     await session({
       handler: (_req, body, res) => send(res, 200, answerChat(body)),

@@ -34,14 +34,19 @@ function readCache(file: string): HashCache {
 }
 
 function writeCache(file: string, cache: HashCache): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(cache, null, 2));
+  // The cache only skips a repeat hash. A blocked state path must not fail a file that already matched.
   try {
-    fs.renameSync(tmp, file);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(cache, null, 2));
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      fs.rmSync(file, { force: true });
+      fs.renameSync(tmp, file);
+    }
   } catch {
-    fs.rmSync(file, { force: true });
-    fs.renameSync(tmp, file);
+    // Leave the measurement as it is. The next run hashes again.
   }
 }
 

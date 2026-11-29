@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { windowsCommand } from '../mxc/command-line.js';
 import { loadSettings } from '../settings.js';
 
 export interface ScriptResult {
@@ -59,7 +60,14 @@ function killTree(pid: number): void {
 export function runProcess(command: string, args: string[], timeoutMs: number): Promise<ScriptResult> {
   const cwd = fs.existsSync(loadSettings().repoRoot) ? loadSettings().repoRoot : process.cwd();
   return new Promise((resolve) => {
-    const child = spawn(command, args, { windowsHide: true, cwd });
+    // Quote each argument ourselves. Node's default Windows quoting breaks a trailing
+    // backslash, and PowerShell must see one argv per script argument.
+    const verbatim = process.platform === 'win32';
+    const child = spawn(command, verbatim ? [windowsCommand(args)] : args, {
+      windowsHide: true,
+      cwd,
+      windowsVerbatimArguments: verbatim,
+    });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let outLen = 0;

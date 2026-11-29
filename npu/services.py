@@ -25,27 +25,51 @@ class _Buckets:
         self.dev, self.files, self.chains = dev, {int(t): f for t, f in files.items()}, {}
         self.sizes = sorted(self.files)
         self.last_used: dict[int, float] = {}
+        self.pins: dict[int, int] = {}
+        self._mu = threading.Lock()
 
     def pick(self, n: int) -> int | None:
         return next((t for t in self.sizes if t >= n), None)
 
+    def pin(self, T: int) -> None:
+        """A request has this bucket checked out. Idle unload will not close it."""
+        with self._mu:
+            self.pins[T] = self.pins.get(T, 0) + 1
+
+    def unpin(self, T: int) -> None:
+        with self._mu:
+            left = self.pins.get(T, 0) - 1
+            if left <= 0:
+                self.pins.pop(T, None)
+            else:
+                self.pins[T] = left
+            self.last_used[T] = time.monotonic()
+
+    def loaded_keys(self) -> list[int]:
+        with self._mu:
+            return sorted(self.chains)
+
     def chain(self, T: int) -> DlaChain:
-        if T not in self.chains:
-            blobs = [(LAB / "cache" / f).read_bytes() for f in self.files[T]]
-            self.chains[T] = DlaChain(self.dev, blobs, chain_input="x", shared=("mask",))
-        self.last_used[T] = time.monotonic()
-        return self.chains[T]
+        with self._mu:
+            if T not in self.chains:
+                blobs = [(LAB / "cache" / f).read_bytes() for f in self.files[T]]
+                self.chains[T] = DlaChain(self.dev, blobs, chain_input="x", shared=("mask",))
+            self.last_used[T] = time.monotonic()
+            return self.chains[T]
 
     def unload_idle(self, max_idle_s: float, keep_smallest: bool = False) -> list[int]:
-        """Frees buckets unused for max_idle_s (caller holds the NPU lock); keep_smallest keeps the smallest loaded one."""
-        freed = []
-        loaded = sorted(self.chains)
-        for T in loaded[1:] if keep_smallest else loaded:
-            if time.monotonic() - self.last_used.get(T, 0) > max_idle_s:
-                self.dev.cuda.bind()
-                self.chains.pop(T).close()
-                freed.append(T)
-        return freed
+        """Frees buckets unused for max_idle_s. A pinned bucket stays, even if its checkout was long ago."""
+        with self._mu:
+            freed = []
+            loaded = sorted(self.chains)
+            for T in loaded[1:] if keep_smallest else loaded:
+                if self.pins.get(T, 0) > 0:
+                    continue
+                if time.monotonic() - self.last_used.get(T, 0) > max_idle_s:
+                    self.dev.cuda.bind()
+                    self.chains.pop(T).close()
+                    freed.append(T)
+            return freed
 
 
 class _LlamaCore:
@@ -88,9 +112,13 @@ class _LlamaCore:
         x[:n] = self.w.st.rows(self.w.table, ids) * self.res_scale
         with self.lock, keep_awake():  # covers loading a bucket too: in Modern Standby that takes minutes
             chain = self.b.chain(T)
-            chain.write("x", x.T.reshape(1, self.w.D, 1, T))
-            chain.write("mask", self._mask(n, T))
-            y = chain.run()
+            self.b.pin(T)
+            try:
+                chain.write("x", x.T.reshape(1, self.w.D, 1, T))
+                chain.write("mask", self._mask(n, T))
+                y = chain.run()
+            finally:
+                self.b.unpin(T)
         h = self._rms(y.astype(np.float32).reshape(self.w.D, T).T[:n], self.norm, self.w.eps * self.res_scale ** 2)
         return h[-1] if self.pooling == "last" else h.mean(0)
 
@@ -150,9 +178,13 @@ class NpuXlmrReranker:
         x = self.cpu.embed(padded).T.reshape(1, self.w.D, 1, T)
         with self.lock, keep_awake():
             chain = self.b.chain(T)
-            chain.write("x", x)
-            chain.write("mask", self.additive_mask(n, T, self.w.H))
-            y = chain.run()
+            self.b.pin(T)
+            try:
+                chain.write("x", x)
+                chain.write("mask", self.additive_mask(n, T, self.w.H))
+                y = chain.run()
+            finally:
+                self.b.unpin(T)
         return self.cpu.head(y.astype(np.float32).reshape(self.w.D, T)[:, 0])
 
     def scores(self, query: str, docs: list[str]) -> list[float | None]:
@@ -200,7 +232,13 @@ class NpuServices:
                         print(f"NPU: unloaded idle {Path(m.entry['weights']).name} buckets {freed}", flush=True)
 
     def status(self) -> dict:
-        for kind, models in (("embedders", self.embedders), ("rerankers", self.rerankers)):
-            for n, m in models.items():
-                self.info[kind][n]["loaded_buckets"] = sorted(m.b.chains)
-        return self.info
+        """Copy bucket keys under the locks. Iterating the live dict races the idle-unload thread."""
+        with self.lock:
+            snapshot: dict = {}
+            for kind, models in (("embedders", self.embedders), ("rerankers", self.rerankers)):
+                snapshot[kind] = {}
+                for n, m in models.items():
+                    info = dict(self.info[kind][n])
+                    info["loaded_buckets"] = m.b.loaded_keys()
+                    snapshot[kind][n] = info
+            return snapshot

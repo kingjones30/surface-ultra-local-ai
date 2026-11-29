@@ -28,16 +28,27 @@ Write-Host "Services port   : $($settings.ServicesPort)"
 Write-Host ""
 
 # --- 1. Checks: Windows on Arm64, the NVIDIA NPU, Python 3.13, uv or venv ---
+# -WhatIf still runs these read-only checks. $WhatIfPreference also makes CimCmdlets
+# treat Set-Alias as a pretend change, so disk and the probe run with it turned off.
 Write-Host "1. Checking this PC ..."
+$planOnly = [bool]$WhatIfPreference
 $arch = $env:PROCESSOR_ARCHITECTURE
 if ($arch -ne 'ARM64') {
     Write-Host "  Windows on Arm64: not detected (PROCESSOR_ARCHITECTURE=$arch). These services target Windows on Arm64." -ForegroundColor Red
-    exit 1
+    if (-not $planOnly) { exit 1 }
+    Write-Host "  -WhatIf: the rest of the plan is printed anyway."
+} else {
+    Write-Host "  Windows on Arm64: ok"
 }
-Write-Host "  Windows on Arm64: ok"
-$driveRoot = [IO.Path]::GetPathRoot($servicesDir)
-$drive = Get-PSDrive -Name $driveRoot.Substring(0, 1) -ErrorAction SilentlyContinue
-if ($drive) { Write-Host ("  Free disk on {0} {1:N1} GB (weights plus compiled NPU files need several GB)" -f $driveRoot, ($drive.Free / 1GB)) }
+$savedWhatIf = $WhatIfPreference
+$WhatIfPreference = $false
+try {
+    $driveRoot = [IO.Path]::GetPathRoot($servicesDir)
+    $drive = Get-PSDrive -Name $driveRoot.Substring(0, 1) -ErrorAction SilentlyContinue
+    if ($drive) { Write-Host ("  Free disk on {0} {1:N1} GB (weights plus compiled NPU files need several GB)" -f $driveRoot, ($drive.Free / 1GB)) }
+} finally {
+    $WhatIfPreference = $savedWhatIf
+}
 
 $pythonCmd = $null
 $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
@@ -54,23 +65,41 @@ if ($pythonCmd) {
     Write-Host "  Python 3.13: ok ($pythonCmd)"
 } else {
     Write-Host "  Python 3.13 (Arm64) not found. Install Python 3.13 for Windows on Arm64, then run this again." -ForegroundColor Red
-    exit 1
+    if (-not $planOnly) { exit 1 }
+    Write-Host "  -WhatIf: the rest of the plan is printed anyway."
 }
 $uv = Get-Command uv -ErrorAction SilentlyContinue
 if ($uv) { Write-Host "  Environment tool: uv ($($uv.Source))" }
 else { Write-Host "  Environment tool: venv (uv not found; using python -m venv + pip)" }
 
 $probe = Join-Path $root 'npu\cudla_probe.py'
-if ($PSCmdlet.ShouldProcess('NVIDIA NPU', 'probe with npu\cudla_probe.py')) {
-    Write-Host "  Probing the NVIDIA NPU (npu\cudla_probe.py) ..."
-    if ($pythonCmd -eq 'py -3.13') { $probeOut = & py -3.13 $probe 2>&1 | Out-String }
-    else { $probeOut = & python $probe 2>&1 | Out-String }
-    if ($probeOut -match 'DLA devices:\s*([1-9])') {
-        Write-Host "  NVIDIA NPU: ok ($($Matches[0].Trim()))"
+Write-Host "  Probing the NVIDIA NPU (npu\cudla_probe.py) ..."
+$savedWhatIf = $WhatIfPreference
+$WhatIfPreference = $false
+try {
+    $probeOut = ''
+    $probeCode = 0
+    if (-not $pythonCmd) {
+        $probeOut = 'Python 3.13 is not available, so the NPU was not probed.'
+        $probeCode = 1
+    } elseif (-not (Test-Path -LiteralPath $probe)) {
+        $probeOut = "Probe script not found: $probe"
+        $probeCode = 1
+    } elseif ($pythonCmd -eq 'py -3.13') {
+        $probeOut = & py -3.13 $probe 2>&1 | Out-String
+        $probeCode = $LASTEXITCODE
     } else {
-        Write-Host "  NVIDIA NPU: the probe did not report a DLA device. Check the NVIDIA driver and that a CUDA runtime (cudart64_*.dll) is on PATH, then run this again. Probe said:" -ForegroundColor Yellow
-        Write-Host ($probeOut -split "`n" | Select-Object -Last 6 | Out-String)
+        $probeOut = & python $probe 2>&1 | Out-String
+        $probeCode = $LASTEXITCODE
     }
+} finally {
+    $WhatIfPreference = $savedWhatIf
+}
+if ($probeCode -eq 0 -and $probeOut -match 'DLA devices:\s*([1-9])') {
+    Write-Host "  NVIDIA NPU: ok ($($Matches[0].Trim()))"
+} else {
+    Write-Host "  NVIDIA NPU: the probe did not report a DLA device. The services can still run on the CPU. Check the NVIDIA driver and that a CUDA runtime (cudart64_*.dll) is on PATH, then run this again. Probe said:" -ForegroundColor Yellow
+    Write-Host ($probeOut -split "`n" | Select-Object -Last 6 | Out-String)
 }
 
 # --- 2. TensorRT: the user downloads it from NVIDIA under NVIDIA's licence ---

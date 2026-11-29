@@ -16,8 +16,16 @@ $log = Join-Path $logDir 'ai-services.log'
 $serverPy = Join-Path $settings.RepoRoot 'services\server.py'
 
 if (Test-ServicesRunning $settings) {
-    Write-Host "AI services are already running at $base."
-    exit 0
+    if (Test-SavedServicesOwned $settings) {
+        Write-Host "AI services are already running at $base."
+        exit 0
+    }
+    Write-Host "Port $($settings.ServicesPort) is already in use by another process, so the AI services were not started." -ForegroundColor Red
+    exit 1
+}
+if (Test-TcpPortOpen '127.0.0.1' ([int]$settings.ServicesPort)) {
+    Write-Host "Port $($settings.ServicesPort) is already in use, so the AI services were not started." -ForegroundColor Red
+    exit 1
 }
 $python = $settings.ServicesPython
 if (-not (Test-Path $python)) {
@@ -36,15 +44,22 @@ $env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
 $env:SURFACE_ULTRA_SERVICESPORT = "$($settings.ServicesPort)"
 Write-Host "Starting AI services on $($settings.ServicesPort) (data folder: $servicesDir) ..."
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$proc = Start-Process -FilePath $python -ArgumentList @($serverPy) -WorkingDirectory $settings.RepoRoot -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
-Set-Content -Path $settings.ServicesPidPath -Value $proc.Id -Encoding ascii
+$proc = Start-Process -FilePath $python -ArgumentList (Format-ProcessArgumentList @($serverPy)) -WorkingDirectory $settings.RepoRoot -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
+Set-Content -LiteralPath $settings.ServicesPidPath -Value $proc.Id -Encoding ascii
+$ready = $false
 while (-not $proc.HasExited -and $sw.Elapsed.TotalSeconds -lt 240) {
-    try { if ((Invoke-RestMethod "$base/health" -TimeoutSec 2).status -eq 'ok') { break } } catch {}
+    try {
+        if (-not $proc.HasExited -and (Invoke-RestMethod "$base/health" -TimeoutSec 2).status -eq 'ok') { $ready = $true; break }
+    } catch {}
     Start-Sleep -Milliseconds 500
 }
-if ($proc.HasExited -or -not (Test-ServicesRunning $settings)) {
+if ($proc.HasExited -or -not $ready) {
+    if (Test-Path -LiteralPath $settings.ServicesPidPath) {
+        $savedPid = (Get-Content -LiteralPath $settings.ServicesPidPath -TotalCount 1).Trim()
+        if ($savedPid -eq "$($proc.Id)") { Remove-Item -LiteralPath $settings.ServicesPidPath -ErrorAction SilentlyContinue }
+    }
     Write-Host "AI services did not start. Last log lines ($log.err):" -ForegroundColor Red
-    if (Test-Path "$log.err") { Get-Content "$log.err" -Tail 25 }
+    if (Test-Path -LiteralPath "$log.err") { Get-Content -LiteralPath "$log.err" -Tail 25 }
     exit 1
 }
 Write-Host ("Ready in {0:N0}s: {1}  (PID {2}, log {3})" -f $sw.Elapsed.TotalSeconds, $base, $proc.Id, $log) -ForegroundColor Green

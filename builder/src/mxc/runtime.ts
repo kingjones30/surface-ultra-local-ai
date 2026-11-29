@@ -198,6 +198,19 @@ export interface ContainedCopilotRequest {
   routerPort?: number;
 }
 
+function resolveCopilotExecutable(command: string | undefined): string | null {
+  if (command !== undefined) {
+    if (!command.trim()) return null;
+    try {
+      if (fs.existsSync(command) && fs.statSync(command).isFile()) return command;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  return findExecutable('copilot');
+}
+
 export async function runContainedCopilot(request: ContainedCopilotRequest): Promise<CopilotRunResult> {
   const args = buildCopilotArgs({ cwd: request.cwd, model: request.model, prompt: request.prompt });
   if (request.timeoutMs <= 0) {
@@ -210,7 +223,7 @@ export async function runContainedCopilot(request: ContainedCopilotRequest): Pro
       summary: 'No time left in the build budget',
     };
   }
-  const exe = request.command ?? findExecutable('copilot');
+  const exe = resolveCopilotExecutable(request.command);
   if (!exe) {
     const error = 'copilot was not found on PATH';
     return { commandLine: 'copilot', args, exitCode: null, timedOut: false, toolCalls: 0, summary: error, error };

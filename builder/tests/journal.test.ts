@@ -120,4 +120,41 @@ describe('journal', () => {
     expect(fs.readFileSync(db, 'utf8')).toBe('original');
     expect(fs.existsSync(backup)).toBe(true);
   });
+
+  it('continues rollback when one file in an entry cannot be restored', () => {
+    const kept = path.join(root, 'config', 'kept.txt');
+    const first = path.join(root, 'config', 'first.txt');
+    const blocker = path.join(root, 'config', 'blocker');
+    const second = path.join(blocker, 'child.txt');
+    fs.writeFileSync(kept, 'K1', 'utf8');
+    fs.writeFileSync(first, 'A1', 'utf8');
+    fs.writeFileSync(blocker, 'not-a-directory', 'utf8');
+    appendEntry('set_preset_value', { recipe: 'a' }, [{ file: kept, previous: 'K0' }]);
+    markResult(1, 'ok');
+    appendEntry('set_preset_value', { recipe: 'b' }, [
+      { file: first, previous: 'A0' },
+      { file: second, previous: 'B0' },
+    ]);
+    expect(rollback(0)).toBe(1);
+    expect(fs.readFileSync(kept, 'utf8')).toBe('K0');
+    expect(fs.readFileSync(first, 'utf8')).toBe('A0');
+    const note = String(readJournal().at(-1)?.args.note);
+    expect(readJournal().at(-1)?.tool).toBe('rollback');
+    expect(note).toMatch(/Restored 1 journal entry/);
+    expect(note).toMatch(/Could not restore child\.txt/);
+  });
+
+  it('restores a file whose path is longer than MAX_PATH', () => {
+    let dir = path.join(root, 'config', 'deep');
+    const segment = 'segment-name-'.repeat(8);
+    while (path.join(dir, 'note.txt').length < 280) dir = path.join(dir, segment);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'note.txt');
+    expect(file.length).toBeGreaterThan(260);
+    fs.writeFileSync(file, 'before', 'utf8');
+    appendEntry('set_preset_value', { recipe: 'qwen3.8-27b-fast' }, [{ file, previous: 'before' }]);
+    fs.writeFileSync(file, 'after', 'utf8');
+    expect(rollback(0)).toBe(1);
+    expect(fs.readFileSync(file, 'utf8')).toBe('before');
+  });
 });

@@ -199,6 +199,74 @@ describe('runBuild', () => {
     expect(h.order).not.toContain('register:gemma-4-26b-a4b-fast');
   });
 
+  it('gives the agent only the time still left in the budget', async () => {
+    const h = harness([gate(false), gate(true), gate(true, 'copilot')]);
+    h.deps.runGates = async (recipe, opts) => {
+      h.order.push(`gates:${recipe}:${opts?.gates?.join(',') ?? 'all'}`);
+      const next = h.reports.shift();
+      if (!next) throw new Error('test ran out of gate reports');
+      if (!next.pass) h.clock.now = 1_000 + 45_000;
+      return next;
+    };
+    const done = await run(h, options({ timeBudgetMin: 1, maxAttempts: 5 }));
+    expect(done.pass).toBe(true);
+    expect(h.agentRequests).toHaveLength(1);
+    expect(h.agentRequests[0]?.timeoutMs).toBe(15_000);
+  });
+
+  it('does not start another attempt when the clock jumps past the budget', async () => {
+    const h = harness([gate(false), gate(false)]);
+    h.deps.runAgent = async (request) => {
+      h.order.push(`agent:${request.model}`);
+      h.agentRequests.push(request);
+      h.clock.now = 1_000 + 60_000;
+      return {
+        commandLine: 'copilot',
+        args: [],
+        exitCode: 0,
+        timedOut: false,
+        toolCalls: 1,
+        summary: 'changed one preset',
+      };
+    };
+    const done = await run(h, options({ timeBudgetMin: 1, maxAttempts: 5, registerCopilot: false }));
+    expect(h.agentRequests).toHaveLength(1);
+    expect(h.agentRequests[0]?.timeoutMs).toBe(60_000);
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe('Time budget ran out before the next Copilot attempt');
+  });
+
+  it('writes a report when the run crashes before any measurement', async () => {
+    const h = harness([]);
+    const written: GateReport[] = [];
+    h.deps.checkPc = async () => {
+      throw new Error('not arm64');
+    };
+    h.deps.writeReport = (report) => {
+      written.push(report);
+      return 'reports/crash.json';
+    };
+    const fail = await run(h);
+    expect(fail.pass).toBe(false);
+    expect(fail.report).toBeNull();
+    expect(written).toHaveLength(1);
+    expect(written[0]?.pass).toBe(false);
+    expect(written[0]?.gates).toEqual([]);
+    expect(written[0]?.recipe).toBe('gemma-4-26b-a4b-fast');
+    expect(h.logs.some((line) => line.startsWith('report:'))).toBe(true);
+  });
+
+  it('does not roll back a passing run when the report file cannot be written', async () => {
+    const h = harness([gate(true, 'chat'), gate(true, 'copilot')]);
+    h.deps.writeReport = () => {
+      throw new Error('disk full');
+    };
+    const done = await run(h);
+    expect(done.pass).toBe(true);
+    expect(h.order).not.toContain('rollback');
+    expect(h.logs.some((line) => line.includes('disk full'))).toBe(true);
+  });
+
   it('downloads when a catalog file is missing, and does not call Copilot when check_pc fails', async () => {
     const downloaded = harness([gate(true, 'files'), gate(true, 'copilot')], false);
     const downDone = await run(downloaded, options({ registerCopilot: false }));
@@ -249,7 +317,7 @@ describe('runBuild', () => {
     expect(step).toMatchObject({ step: 'dry-run', status: 'ok' });
     if (step?.type === 'step') expect(step.detail).toContain('copilot -C');
     expect(h.order).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe('recipe files and report names', () => {

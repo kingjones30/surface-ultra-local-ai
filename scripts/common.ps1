@@ -141,6 +141,80 @@ function Format-PresetPath([string]$Path) {
     return $Path
 }
 
+# One argv element, quoted the way CommandLineToArgvW reads it. A single string of these
+# is what Start-Process and ProcessStartInfo must receive on Windows PowerShell 5.1.
+function Format-WindowsArg([string]$Arg) {
+    if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
+    if ($Arg -notmatch "[\t\n\v\f `"]") { return $Arg }
+    $out = '"'
+    $slashes = 0
+    foreach ($ch in $Arg.ToCharArray()) {
+        if ($ch -eq '\') { $slashes++; continue }
+        if ($ch -eq '"') {
+            $out += ('\' * (($slashes * 2) + 1))
+            $out += '"'
+            $slashes = 0
+            continue
+        }
+        if ($slashes -gt 0) { $out += ('\' * $slashes); $slashes = 0 }
+        $out += $ch
+    }
+    if ($slashes -gt 0) { $out += ('\' * ($slashes * 2)) }
+    $out += '"'
+    return $out
+}
+
+function Format-ProcessArgumentList {
+    param([string[]]$ArgumentList)
+    return (($ArgumentList | ForEach-Object { Format-WindowsArg $_ }) -join ' ')
+}
+
+# Paths longer than MAX_PATH need the \\?\ prefix for Windows PowerShell 5.1.
+function ConvertTo-ExtendedPath([string]$Path) {
+    $full = [System.IO.Path]::GetFullPath($Path)
+    if ($full.StartsWith('\\?\')) { return $full }
+    if ($full.Length -lt 240) { return $full }
+    if ($full.StartsWith('\\')) { return ('\\?\UNC\' + $full.Substring(2)) }
+    return ('\\?\' + $full)
+}
+
+function Test-ModelLoadSettled([string]$State) {
+    return ($State -eq 'loaded' -or $State -eq 'failed')
+}
+
+function Test-CommandOwnsPreset([string]$CommandLine, [string]$PresetPath) {
+    if ([string]::IsNullOrWhiteSpace($CommandLine) -or [string]::IsNullOrWhiteSpace($PresetPath)) { return $false }
+    if ($CommandLine -notmatch '--models-preset') { return $false }
+    $full = [System.IO.Path]::GetFullPath($PresetPath)
+    return $CommandLine.ToLowerInvariant().Contains($full.ToLowerInvariant())
+}
+
+function Test-TcpPortOpen([string]$HostName, [int]$Port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $wait = $client.BeginConnect($HostName, $Port, $null, $null)
+        $opened = $wait.AsyncWaitHandle.WaitOne(400, $false)
+        if (-not $opened) { return $false }
+        $client.EndConnect($wait) | Out-Null
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
+function Test-SavedServicesOwned($Settings) {
+    if (-not (Test-Path -LiteralPath $Settings.ServicesPidPath)) { return $false }
+    $servicesPid = 0
+    if (-not [int]::TryParse((Get-Content -LiteralPath $Settings.ServicesPidPath -TotalCount 1).Trim(), [ref]$servicesPid)) { return $false }
+    $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$servicesPid" -ErrorAction SilentlyContinue
+    if (-not $procInfo) { return $false }
+    $serverPy = [System.IO.Path]::GetFullPath((Join-Path $Settings.RepoRoot 'services\server.py'))
+    $cmd = [string]$procInfo.CommandLine
+    return (($procInfo.Name -match '^python') -and $cmd.ToLowerInvariant().Contains($serverPy.ToLowerInvariant()))
+}
+
 function Test-RouterRunning($Settings) {
     try {
         $r = Invoke-RestMethod "$(Get-RouterBase $Settings)/health" -TimeoutSec 3

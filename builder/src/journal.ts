@@ -23,13 +23,29 @@ function isModelFile(file: string): boolean {
   return path.basename(file).toLowerCase().includes('.gguf');
 }
 
+/** Windows MAX_PATH is 260. The `\\?\` prefix is what PowerShell 5.1 and a long-path-off process can still open. */
+function fsPath(file: string): string {
+  const resolved = path.resolve(file);
+  if (process.platform !== 'win32') return resolved;
+  if (resolved.startsWith('\\\\?\\')) return resolved;
+  if (resolved.length < 240) return resolved;
+  if (resolved.startsWith('\\\\')) return `\\\\?\\UNC\\${resolved.slice(2)}`;
+  return `\\\\?\\${resolved}`;
+}
+
+function stripExtended(file: string): string {
+  if (file.startsWith('\\\\?\\UNC\\')) return `\\\\${file.slice(8)}`;
+  if (file.startsWith('\\\\?\\')) return file.slice(4);
+  return file;
+}
+
 function realInsideRepo(file: string, root: string): boolean {
   const resolved = path.resolve(file);
   if (!isInsideRepo(resolved, root)) return false;
   try {
-    if (fs.existsSync(resolved)) return isInsideRepo(fs.realpathSync(resolved), root);
+    if (fs.existsSync(fsPath(resolved))) return isInsideRepo(stripExtended(fs.realpathSync(fsPath(resolved))), root);
     const parent = path.dirname(resolved);
-    if (fs.existsSync(parent)) return isInsideRepo(path.join(fs.realpathSync(parent), path.basename(resolved)), root);
+    if (fs.existsSync(fsPath(parent))) return isInsideRepo(path.join(stripExtended(fs.realpathSync(fsPath(parent))), path.basename(resolved)), root);
   } catch {
     return false;
   }
@@ -89,8 +105,8 @@ function parseEntry(line: string, lineNo: number): JournalEntry {
 
 export function readJournal(): JournalEntry[] {
   const file = journalPath();
-  if (!fs.existsSync(file)) return [];
-  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  if (!fs.existsSync(fsPath(file))) return [];
+  const text = fs.readFileSync(fsPath(file), 'utf8').replace(/^\uFEFF/, '');
   const entries: JournalEntry[] = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
@@ -103,20 +119,20 @@ export function readJournal(): JournalEntry[] {
 
 function writeEntries(entries: JournalEntry[]): void {
   const file = journalPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(fsPath(path.dirname(file)), { recursive: true });
   const body = entries.map((entry) => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : '');
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, body, 'utf8');
-  fs.copyFileSync(tmp, file);
-  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(fsPath(tmp), body, 'utf8');
+  fs.copyFileSync(fsPath(tmp), fsPath(file));
+  fs.rmSync(fsPath(tmp), { force: true });
 }
 
 function appendLine(entry: JournalEntry): void {
   const file = journalPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(fsPath(path.dirname(file)), { recursive: true });
   let prefix = '';
-  if (fs.existsSync(file) && fs.statSync(file).size > 0) {
-    const fd = fs.openSync(file, 'r');
+  if (fs.existsSync(fsPath(file)) && fs.statSync(fsPath(file)).size > 0) {
+    const fd = fs.openSync(fsPath(file), 'r');
     try {
       const buf = Buffer.alloc(1);
       fs.readSync(fd, buf, 0, 1, fs.fstatSync(fd).size - 1);
@@ -125,17 +141,17 @@ function appendLine(entry: JournalEntry): void {
       fs.closeSync(fd);
     }
   }
-  fs.appendFileSync(file, prefix + JSON.stringify(entry) + '\n', 'utf8');
+  fs.appendFileSync(fsPath(file), prefix + JSON.stringify(entry) + '\n', 'utf8');
 }
 
 /** Snapshot a text file before changing it. previous is null when the file does not exist yet. */
 export function fileSnapshot(file: string): { file: string; previous: string | null } {
   const abs = path.resolve(file);
-  if (!fs.existsSync(abs)) return { file: abs, previous: null };
-  const info = fs.statSync(abs);
+  if (!fs.existsSync(fsPath(abs))) return { file: abs, previous: null };
+  const info = fs.statSync(fsPath(abs));
   if (!info.isFile()) throw new Error(`Cannot journal ${path.basename(abs)} because it is not a file.`);
   if (info.size > MAX_UNDO_BYTES) throw new Error(`Cannot journal ${path.basename(abs)} because it is larger than 20 MB.`);
-  return { file: abs, previous: fs.readFileSync(abs, 'utf8') };
+  return { file: abs, previous: fs.readFileSync(fsPath(abs), 'utf8') };
 }
 
 /** Appends one entry with result "error" until markResult. Call this before changing files. */
@@ -178,40 +194,56 @@ interface RestoreOutcome {
   copilot?: boolean;
 }
 
+function writeRestored(file: string, text: string): void {
+  const dest = fsPath(file);
+  fs.mkdirSync(fsPath(path.dirname(file)), { recursive: true });
+  const tmp = fsPath(`${file}.${process.pid}.restore.tmp`);
+  fs.writeFileSync(tmp, text, 'utf8');
+  try {
+    fs.copyFileSync(tmp, dest);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
 function restoreItem(item: { file: string; previous: string | null }, root: string): RestoreOutcome {
   const file = path.resolve(item.file);
-  if (!realInsideRepo(file, root)) {
-    if (path.basename(file).toLowerCase() !== 'data.db') {
-      return { ok: false, problem: 'Skipped a file outside the repo.' };
+  try {
+    if (!realInsideRepo(file, root)) {
+      if (path.basename(file).toLowerCase() !== 'data.db') {
+        return { ok: false, problem: 'Skipped a file outside the repo.' };
+      }
+      if (!item.previous || !isCopilotBackupPath(file, item.previous)) {
+        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
+      }
+      const open = copilotAppOpenState();
+      if (open === true) {
+        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app is open.' };
+      }
+      if (open === 'unknown') {
+        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app state could not be checked.' };
+      }
+      if (!fs.existsSync(fsPath(item.previous)) || !fs.statSync(fsPath(item.previous)).isFile()) {
+        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
+      }
+      fs.copyFileSync(fsPath(item.previous), fsPath(file));
+      return { ok: true };
     }
-    if (!item.previous || !isCopilotBackupPath(file, item.previous)) {
-      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
-    }
-    const open = copilotAppOpenState();
-    if (open === true) {
-      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app is open.' };
-    }
-    if (open === 'unknown') {
-      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app state could not be checked.' };
-    }
-    if (!fs.existsSync(item.previous) || !fs.statSync(item.previous).isFile()) {
-      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
-    }
-    fs.copyFileSync(item.previous, file);
-    return { ok: true };
-  }
 
-  if (isModelFile(file)) return { ok: false, problem: 'Skipped a model file.' };
-  if (item.previous === null) {
-    if (fs.existsSync(file)) {
-      if (!fs.statSync(file).isFile()) return { ok: false, problem: 'Skipped a path that is not a file.' };
-      fs.rmSync(file);
+    if (isModelFile(file)) return { ok: false, problem: 'Skipped a model file.' };
+    if (item.previous === null) {
+      if (fs.existsSync(fsPath(file))) {
+        if (!fs.statSync(fsPath(file)).isFile()) return { ok: false, problem: 'Skipped a path that is not a file.' };
+        fs.rmSync(fsPath(file));
+      }
+      return { ok: true };
     }
+    writeRestored(file, item.previous);
     return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, problem: `Could not restore ${path.basename(file)} (${message}).` };
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, item.previous, 'utf8');
-  return { ok: true };
 }
 
 /** Reverts entries after `toEntry` (default 0 = everything). Returns how many were reverted. */

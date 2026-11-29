@@ -19,6 +19,7 @@ vi.mock('../src/tools/run-script.js', async () => {
 import { readJournal } from '../src/journal.js';
 import { loadSettings } from '../src/settings.js';
 import { queryWinProcess, runRepoScript } from '../src/tools/run-script.js';
+import { setPresetValue } from '../src/tools/preset.js';
 import { startRouter, stopRouter } from '../src/tools/router.js';
 import { makeTempRepo, pushEnv, removeTemp } from './helpers.js';
 
@@ -66,7 +67,7 @@ describe('start_router and stop_router', () => {
     });
     vi.mocked(queryWinProcess).mockResolvedValue({
       name: 'llama-server.exe',
-      commandLine: 'llama-server.exe --models-preset config\\local-models.ini',
+      commandLine: `llama-server.exe --models-preset ${path.join(root, 'config', 'local-models.ini')}`,
     });
   });
 
@@ -132,6 +133,75 @@ describe('start_router and stop_router', () => {
     expect(vi.mocked(queryWinProcess)).toHaveBeenCalledWith(4242);
     expect(previousAtCall).toContain('131072.0');
     expect(readJournal()[0].result).toBe('ok');
+  });
+
+  it('restarts an owned router after set_preset_value changes the ini', async () => {
+    const settings = loadSettings();
+    fs.writeFileSync(path.join(settings.configDir, 'local-models.ini'), [
+      'version = 1',
+      '',
+      '[qwen3.8-27b-fast]',
+      'ctx-size = 131072.0',
+      '',
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(path.join(settings.configDir, 'router.pid'), '4242\n', 'utf8');
+    setPresetValue('qwen3.8-27b-fast', 'ctx-size', 8192);
+    const health = await listen(host(), (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok' }));
+    });
+    servers.push(health.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(health.port);
+    const result = await startRouter();
+    expect(result.ok).toBe(true);
+    expect(result.detail).toMatch(/Restarted the router this repo started/);
+    expect(calls).toEqual(['Stop-Local-Models.ps1', 'Start-Local-Models.ps1']);
+  });
+
+  it('does not restart when the ini already has the same number', async () => {
+    const settings = loadSettings();
+    fs.writeFileSync(path.join(settings.configDir, 'local-models.ini'), [
+      'version = 1',
+      '',
+      '[qwen3.8-27b-fast]',
+      'ctx-size = 8192.0',
+      '',
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(settings.overridesPath, JSON.stringify({
+      'qwen3.8-27b-fast': { 'ctx-size': 8192 },
+    }) + '\n', 'utf8');
+    fs.writeFileSync(path.join(settings.configDir, 'router.pid'), '4242\n', 'utf8');
+    const health = await listen(host(), (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok' }));
+    });
+    servers.push(health.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(health.port);
+    const result = await startRouter();
+    expect(result.ok).toBe(true);
+    expect(result.detail).not.toMatch(/Restarted/);
+    expect(result.detail).not.toMatch(/not started by this repo/);
+    expect(calls).toEqual(['Start-Local-Models.ps1']);
+  });
+
+  it('does not stop a llama-server that uses another preset file', async () => {
+    writeChangedOverrides();
+    vi.mocked(queryWinProcess).mockResolvedValue({
+      name: 'llama-server.exe',
+      commandLine: 'llama-server.exe --models-preset D:\\other\\local-models.ini',
+    });
+    const health = await listen(host(), (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok' }));
+    });
+    servers.push(health.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(health.port);
+    const result = await startRouter();
+    expect(result.ok).toBe(true);
+    expect(result.detail).toMatch(/not started by this repo/);
+    expect(calls).toEqual(['Start-Local-Models.ps1']);
+    const files = readJournal().filter((entry) => entry.tool === 'start_router').at(-1)?.undo.map((item) => path.basename(item.file)) ?? [];
+    expect(files).not.toContain('router.pid');
   });
 
   it('leaves a router alone when this repo did not start it', async () => {

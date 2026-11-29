@@ -40,7 +40,8 @@ else {
     # (it can load models). Desktop apps call it directly, which CORS does not affect.
     $routerArgs = @('--host', $settings.ListenAddress, '--port', "$($settings.RouterPort)", '--models-preset', $settings.PresetPath, '--models-max', '1', '--cors-origins', 'localhost')
     Write-Host "Starting the local model router on $($settings.ListenAddress):$($settings.RouterPort) ..."
-    $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList $routerArgs -RedirectStandardError $log -WindowStyle Hidden -PassThru
+    # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
+    $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru
     Set-Content -Path $settings.PidPath -Value $proc.Id -Encoding ascii
     $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $false
     while (-not $proc.HasExited -and $sw.Elapsed.TotalSeconds -lt 60) {
@@ -63,7 +64,7 @@ if ($Model) {
         Write-Host "Loading $Model (unloads any other model) ..."
         $sw = [Diagnostics.Stopwatch]::StartNew()
         try { Invoke-RestMethod "$base/models/load" -Method Post -ContentType 'application/json' -Body (@{ model = $Model } | ConvertTo-Json) | Out-Null } catch {}
-        do { Start-Sleep 1; $state = Get-LoadedModelState $settings $Model } while ($state -notin 'loaded', 'unloaded', 'failed' -and $sw.Elapsed.TotalSeconds -lt 300)
+        do { Start-Sleep 1; $state = Get-LoadedModelState $settings $Model } while (-not (Test-ModelLoadSettled $state) -and $sw.Elapsed.TotalSeconds -lt 300)
         if ($state -ne 'loaded') {
             Write-Host "$Model did not load (state: $state). Last log lines ($log):" -ForegroundColor Red
             if (Test-Path $log) { Get-Content $log -Tail 25 }

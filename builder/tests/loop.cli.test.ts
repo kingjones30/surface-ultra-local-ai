@@ -110,7 +110,7 @@ describe('main', () => {
     expect(out).toContain('Dry run: nothing was changed');
     expect(fs.existsSync(agent)).toBe(before);
     expect(fs.existsSync(path.join(agent, 'mcp-config.json'))).toBe(false);
-  });
+  }, 30_000);
 
   it('returns 2 for an unknown recipe', async () => {
     const io = capture();

@@ -18,7 +18,7 @@ if ($Model) {
     exit 0
 }
 
-if (-not (Test-Path $settings.PidPath)) {
+if (-not (Test-Path -LiteralPath $settings.PidPath)) {
     Write-Host "No saved router PID ($($settings.PidPath)), so nothing was stopped. The router is only stopped by its saved PID."
     exit 0
 }
@@ -30,12 +30,14 @@ if (-not [int]::TryParse((Get-Content $settings.PidPath -TotalCount 1).Trim(), [
 $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$routerPid" -ErrorAction SilentlyContinue
 if (-not $procInfo) {
     Write-Host "The router (saved PID $routerPid) is not running any more."
-    Remove-Item $settings.PidPath -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $settings.PidPath -ErrorAction SilentlyContinue
     exit 0
 }
-if ($procInfo.Name -ne 'llama-server.exe' -or $procInfo.CommandLine -notmatch '--models-preset') {
-    Write-Host "Saved PID $routerPid is not this router's llama-server, so nothing was stopped." -ForegroundColor Red
-    exit 1
+$ownsPreset = ($procInfo.Name -eq 'llama-server.exe') -and (Test-CommandOwnsPreset ([string]$procInfo.CommandLine) $settings.PresetPath)
+if (-not $ownsPreset) {
+    Write-Host "Saved PID $routerPid is not this repo's llama-server, so nothing was stopped. The stale PID file was removed."
+    Remove-Item -LiteralPath $settings.PidPath -ErrorAction SilentlyContinue
+    exit 0
 }
 # Model instances are child processes of the router: note them first, stop the
 # router so it cannot start new ones, then stop the children.
@@ -46,5 +48,5 @@ foreach ($k in $kids) {
     Wait-Process -Id $k.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
 }
 Wait-Process -Id $routerPid -Timeout 30 -ErrorAction SilentlyContinue
-Remove-Item $settings.PidPath -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $settings.PidPath -ErrorAction SilentlyContinue
 Write-Host "Stopped the local model router (PID $routerPid) and $($kids.Count) loaded model(s)."

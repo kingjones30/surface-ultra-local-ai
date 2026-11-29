@@ -315,8 +315,11 @@ class GraniteSpeechNPU:
         self.dev, self.log = dev, log
         self.buckets = tuple(sorted(buckets))
         self.tok = Tokenizer.from_file(str(Path(model_dir) / "tokenizer.json"))
+        import threading  # noqa: PLC0415
         self.loaded: dict[int, _Bucket] = {}
         self.last_used: dict[int, float] = {}
+        self.pins: dict[int, int] = {}
+        self._mu = threading.Lock()
         self.max_seconds = self.buckets[-1] * 2 * HOP / SR
         if preload:
             for T0 in self.buckets:
@@ -345,22 +348,45 @@ class GraniteSpeechNPU:
 
     def bucket(self, T0: int) -> _Bucket:
         import time  # noqa: PLC0415
-        if T0 not in self.loaded:
-            self.loaded[T0] = _Bucket(self.dev, self.w, T0, self.blobs(T0))
-        self.last_used[T0] = time.monotonic()
-        return self.loaded[T0]
+        with self._mu:
+            if T0 not in self.loaded:
+                created = _Bucket(self.dev, self.w, T0, self.blobs(T0))
+                self.loaded[T0] = created
+            self.last_used[T0] = time.monotonic()
+            return self.loaded[T0]
+
+    def pin(self, T0: int) -> None:
+        with self._mu:
+            self.pins[T0] = self.pins.get(T0, 0) + 1
+
+    def unpin(self, T0: int) -> None:
+        import time  # noqa: PLC0415
+        with self._mu:
+            left = self.pins.get(T0, 0) - 1
+            if left <= 0:
+                self.pins.pop(T0, None)
+            else:
+                self.pins[T0] = left
+            self.last_used[T0] = time.monotonic()
+
+    def loaded_keys(self) -> list[int]:
+        with self._mu:
+            return sorted(self.loaded)
 
     def unload_idle(self, max_idle_s: float, keep_smallest: bool = True) -> list[int]:
-        """Frees buckets (about 1 GB each) unused for max_idle_s; the caller holds the NPU lock."""
+        """Frees buckets unused for max_idle_s. A pinned bucket stays until the request checks it back in."""
         import time  # noqa: PLC0415
-        freed = []
-        loaded = sorted(self.loaded)
-        for T0 in loaded[1:] if keep_smallest else loaded:
-            if time.monotonic() - self.last_used.get(T0, 0) > max_idle_s:
-                self.dev.cuda.bind()
-                self.loaded.pop(T0).close()
-                freed.append(T0)
-        return freed
+        with self._mu:
+            freed = []
+            loaded = sorted(self.loaded)
+            for T0 in loaded[1:] if keep_smallest else loaded:
+                if self.pins.get(T0, 0) > 0:
+                    continue
+                if time.monotonic() - self.last_used.get(T0, 0) > max_idle_s:
+                    self.dev.cuda.bind()
+                    self.loaded.pop(T0).close()
+                    freed.append(T0)
+            return freed
 
     def masks(self, n0: int, T0: int) -> dict:
         w, B, H = self.w, self.w.block, self.w.H
@@ -381,20 +407,24 @@ class GraniteSpeechNPU:
         if T0 is None:
             raise ValueError(f"audio longer than {self.max_seconds:.1f} s; split it first")
         bk = self.bucket(T0)
-        self.dev.cuda.bind()
-        x = np.zeros((T0, feats.shape[1]), np.float32)
-        x[:len(feats)] = feats
-        bk.write("x", x.T.reshape(1, -1, 1, T0))
-        for name, m in self.masks(n0, T0).items():
-            if name in bk.owners:
-                bk.write(name, m)
-        mid = bk.run_first().astype(np.float32).reshape(self.w.V, bk.T)
-        mid = np.exp(mid - mid.max(0, keepdims=True))
-        mid /= mid.sum(0, keepdims=True)
-        G = self.w.V // 4
-        y = bk.run_second([mid[g * G:(g + 1) * G].reshape(1, G, 1, bk.T) for g in range(4)])
-        n12 = n0 // 2 // 2
-        return y.astype(np.float32).reshape(self.w.V, bk.T)[:, :n12].T
+        self.pin(T0)
+        try:
+            self.dev.cuda.bind()
+            x = np.zeros((T0, feats.shape[1]), np.float32)
+            x[:len(feats)] = feats
+            bk.write("x", x.T.reshape(1, -1, 1, T0))
+            for name, m in self.masks(n0, T0).items():
+                if name in bk.owners:
+                    bk.write(name, m)
+            mid = bk.run_first().astype(np.float32).reshape(self.w.V, bk.T)
+            mid = np.exp(mid - mid.max(0, keepdims=True))
+            mid /= mid.sum(0, keepdims=True)
+            G = self.w.V // 4
+            y = bk.run_second([mid[g * G:(g + 1) * G].reshape(1, G, 1, bk.T) for g in range(4)])
+            n12 = n0 // 2 // 2
+            return y.astype(np.float32).reshape(self.w.V, bk.T)[:, :n12].T
+        finally:
+            self.unpin(T0)
 
     def transcribe_segment(self, audio: np.ndarray) -> str:
         feats, n0 = features(audio, self.w.n_mels)
