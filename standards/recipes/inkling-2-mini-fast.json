@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/inkling-2-mini.md speed table, row Q4_K_XL + ngram-simple (default): prose 36.2, code edit 36.9, long prompt 32.8. README.md recipe table also lists code edit 36.9 tok/s.",
+  "expectedTokS": {
+    "prose": 36.2,
+    "codeEdit": 36.9,
+    "longPrompt": 32.8
+  }
+}

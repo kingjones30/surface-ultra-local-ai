@@ -1,0 +1,6 @@
+{
+  "source": "README.md recipe table, row MiniCPM-V 4.7 thinking, code edit 126.4 tok/s. docs/recipes/minicpm-v-4.7.md speed table is not split by reasoning mode, so prose and long prompt are left out.",
+  "expectedTokS": {
+    "codeEdit": 126.4
+  }
+}

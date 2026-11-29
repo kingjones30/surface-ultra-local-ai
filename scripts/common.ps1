@@ -117,3 +117,77 @@ function Get-LoadedModelState($Settings, [string]$Id) {
     $m = (Invoke-RestMethod "$base/models" -TimeoutSec 5).data | Where-Object { $_.id -eq $Id }
     if ($m) { $m.status.value } else { $null }
 }
+
+function ConvertTo-IniValue($Value) {
+    if ($Value -is [bool]) { if ($Value) { 'true' } else { 'false' } }
+    elseif ($Value -is [double]) {
+        # Keep the catalog's decimal spelling (1.0 stays 1.0, as in the presets).
+        if ($Value -eq [math]::Truncate($Value)) { $Value.ToString('F1', [Globalization.CultureInfo]::InvariantCulture) }
+        else { $Value.ToString('G', [Globalization.CultureInfo]::InvariantCulture) }
+    }
+    else { [string]$Value }
+}
+
+# config\overrides.json is missing until a builder tool writes one. Empty means no overrides.
+function Get-PresetOverrides($Settings) {
+    $path = Join-Path $Settings.ConfigDir 'overrides.json'
+    if (-not (Test-Path $path)) { return $null }
+    $raw = Get-Content $path -Raw
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
+    $raw | ConvertFrom-Json
+}
+
+# Catalog preset keys first, then override-only keys. An override replaces the catalog value.
+function Get-RecipePresetEntries($Recipe, $Overrides) {
+    $written = @{}
+    $entries = @()
+    $recipeOv = $null
+    if ($null -ne $Overrides) {
+        $recipeProp = $Overrides.PSObject.Properties[$Recipe.id]
+        if ($recipeProp) { $recipeOv = $recipeProp.Value }
+    }
+    foreach ($prop in $Recipe.preset.PSObject.Properties) {
+        $value = $prop.Value
+        if ($null -ne $recipeOv) {
+            $ov = $recipeOv.PSObject.Properties[$prop.Name]
+            if ($ov -and $null -ne $ov.Value) { $value = $ov.Value }
+        }
+        $entries += [pscustomobject]@{ Name = $prop.Name; Value = $value }
+        $written[$prop.Name] = $true
+    }
+    if ($null -ne $recipeOv) {
+        foreach ($prop in $recipeOv.PSObject.Properties) {
+            if (-not $written.ContainsKey($prop.Name) -and $null -ne $prop.Value) {
+                $entries += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value }
+            }
+        }
+    }
+    return $entries
+}
+
+# Writes config\local-models.ini for recipes whose files all exist. Returns the ready recipe ids.
+function Write-LocalModelsIni($Settings, $Catalog) {
+    $overrides = Get-PresetOverrides $Settings
+    New-Item -ItemType Directory -Force $Settings.ConfigDir, $Settings.LogDir | Out-Null
+    $lines = @('version = 1', '', '[*]')
+    foreach ($prop in $Catalog.defaults.PSObject.Properties) {
+        $lines += "$($prop.Name) = $(ConvertTo-IniValue $prop.Value)"
+    }
+    $ready = @()
+    $roleKey = @{ model = 'model'; mmproj = 'mmproj'; draft = 'spec-draft-model' }
+    foreach ($recipe in $Catalog.recipes) {
+        if (-not (Test-RecipeFilesPresent $Settings $recipe)) { continue }
+        $ready += $recipe.id
+        $lines += ''
+        $lines += "[$($recipe.id)]"
+        foreach ($file in $recipe.files) {
+            $lines += "$($roleKey[$file.role]) = $(Get-RecipeFilePath $Settings $file)"
+        }
+        foreach ($entry in @(Get-RecipePresetEntries $recipe $overrides)) {
+            $lines += "$($entry.Name) = $(ConvertTo-IniValue $entry.Value)"
+        }
+    }
+    Set-Content -Path $Settings.PresetPath -Value $lines -Encoding ascii
+    foreach ($id in $ready) { Write-Output $id }
+}

@@ -1,0 +1,38 @@
+{
+  "promptCacheReuseMin": 0.9,
+  "speedMinRatio": 0.7,
+  "loadTimeoutSec": 300,
+  "quality": {
+    "fixedAnswers": [
+      {
+        "prompt": "A trip starts at 14:35 and ends at 17:10. How long is the trip? Answer with the duration only.",
+        "expectRegex": "(?i)(?<!\\d)(?:2\\s*(?:hours?|hrs?|h)\\s*(?:and\\s*)?35\\s*(?:minutes?|mins?|m)|155\\s*(?:minutes?|mins?|m)|2:35)(?!\\d)"
+      },
+      {
+        "prompt": "What is 47 multiplied by 83? Answer with the number only.",
+        "expectRegex": "\\b3901\\b"
+      },
+      {
+        "prompt": "Write a Python function named is_palindrome that takes one string and returns True if the string is a palindrome. Output only the function.",
+        "expectRegex": "(?i)def\\s+is_palindrome\\s*\\("
+      },
+      {
+        "prompt": "What is the capital of France? Answer with the city name only.",
+        "expectRegex": "(?i)\\bParis\\b"
+      }
+    ],
+    "vision": true,
+    "toolCall": true
+  },
+  "gates": [
+    "files",
+    "router",
+    "load",
+    "chat",
+    "prompt-cache",
+    "speed",
+    "quality",
+    "long-answer",
+    "copilot"
+  ]
+}

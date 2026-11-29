@@ -1,6 +1,6 @@
 # Starts the local model router: one llama-server that serves every ready recipe
 # and loads whichever model a request names, one model at a time. Writes
-# config\local-models.ini from recipes\catalog.json plus your settings first.
+# config\local-models.ini from recipes\catalog.json, config\overrides.json, and your settings.
 #   .\scripts\Start-Local-Models.ps1
 #   .\scripts\Start-Local-Models.ps1 -Model minicpm-v-4.7-fast
 param([string]$Model, [string]$ListenAddress)
@@ -12,37 +12,9 @@ $catalog = Get-RecipeCatalog $settings
 $base = Get-RouterBase $settings
 $log = Join-Path $settings.LogDir 'local-models.log'
 
-function ConvertTo-IniValue($Value) {
-    if ($Value -is [bool]) { if ($Value) { 'true' } else { 'false' } }
-    elseif ($Value -is [double]) {
-        # Keep the catalog's decimal spelling (1.0 stays 1.0, as in the presets).
-        if ($Value -eq [math]::Truncate($Value)) { $Value.ToString('F1', [Globalization.CultureInfo]::InvariantCulture) }
-        else { $Value.ToString('G', [Globalization.CultureInfo]::InvariantCulture) }
-    }
-    else { [string]$Value }
-}
-
 # --- Generate config\local-models.ini (only recipes whose files all exist) ---
-New-Item -ItemType Directory -Force $settings.ConfigDir, $settings.LogDir | Out-Null
-$lines = @('version = 1', '', '[*]')
-foreach ($prop in $catalog.defaults.PSObject.Properties) {
-    $lines += "$($prop.Name) = $(ConvertTo-IniValue $prop.Value)"
-}
-$ready = @()
-$roleKey = @{ model = 'model'; mmproj = 'mmproj'; draft = 'spec-draft-model' }
-foreach ($recipe in $catalog.recipes) {
-    if (-not (Test-RecipeFilesPresent $settings $recipe)) { continue }
-    $ready += $recipe.id
-    $lines += ''
-    $lines += "[$($recipe.id)]"
-    foreach ($file in $recipe.files) {
-        $lines += "$($roleKey[$file.role]) = $(Get-RecipeFilePath $settings $file)"
-    }
-    foreach ($prop in $recipe.preset.PSObject.Properties) {
-        $lines += "$($prop.Name) = $(ConvertTo-IniValue $prop.Value)"
-    }
-}
-Set-Content -Path $settings.PresetPath -Value $lines -Encoding ascii
+# config\overrides.json values replace the catalog preset for the same key.
+$ready = @(Write-LocalModelsIni $settings $catalog)
 if ($ready.Count -eq 0) {
     Write-Host "No recipe has all its files yet, so the presets file has no models. Download one first:" -ForegroundColor Yellow
     Write-Host "  .\scripts\Get-Model.ps1 -List"

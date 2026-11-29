@@ -1,0 +1,297 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { recipeFilesPresent, reportFileName, type AgentRequest, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
+import { runBuild, type RunOptions } from '../src/loop/run.js';
+import { loadSettings, type Settings } from '../src/settings.js';
+import type { BuildEvent, GateId, GateReport, PcInfo } from '../src/types.js';
+
+const pc: PcInfo = {
+  arm64: true,
+  gpu: null,
+  driver: null,
+  gpuMemoryMiB: null,
+  memoryGB: null,
+  freeDiskGB: null,
+};
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function gate(pass: boolean, id: GateId = 'speed'): GateReport {
+  return {
+    recipe: 'gemma-4-26b-a4b-fast',
+    startedAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:00:01.000Z',
+    pass,
+    gates: [
+      {
+        id,
+        status: pass ? 'pass' : 'fail',
+        measured: {},
+        threshold: {},
+        detail: pass ? 'passed' : 'failed',
+        durationMs: 0,
+      },
+    ],
+  };
+}
+
+function options(extra: Partial<RunOptions> = {}): RunOptions {
+  return {
+    recipe: 'gemma-4-26b-a4b-fast',
+    model: 'any-model',
+    maxAttempts: 5,
+    timeBudgetMin: 90,
+    registerCopilot: true,
+    dryRun: false,
+    localAgent: false,
+    ...extra,
+  };
+}
+
+interface Harness {
+  deps: LoopDeps;
+  events: BuildEvent[];
+  logs: string[];
+  order: string[];
+  agentRequests: AgentRequest[];
+  reports: GateReport[];
+  clock: { now: number };
+}
+
+function harness(reports: GateReport[], filesPresent = true): Harness {
+  const events: BuildEvent[] = [];
+  const logs: string[] = [];
+  const order: string[] = [];
+  const agentRequests: AgentRequest[] = [];
+  const queue = [...reports];
+  const clock = { now: 1_000 };
+  const ok = async (detail: string): Promise<ToolResult> => ({ ok: true, detail });
+  const deps: LoopDeps = {
+    settings: loadSettings(),
+    now: () => clock.now,
+    checkPc: async () => {
+      order.push('check_pc');
+      return pc;
+    },
+    filesPresent: async () => {
+      order.push('files');
+      return filesPresent;
+    },
+    downloadRecipe: async (recipe) => {
+      order.push(`download:${recipe}`);
+      return ok('downloaded');
+    },
+    startRouter: async () => {
+      order.push('start_router');
+      return ok('router up');
+    },
+    registerCopilot: async (recipe) => {
+      order.push(`register:${recipe}`);
+      return ok('registered');
+    },
+    runGates: async (recipe, opts) => {
+      order.push(`gates:${recipe}:${opts?.gates?.join(',') ?? 'all'}`);
+      const next = queue.shift();
+      if (!next) throw new Error('test ran out of gate reports');
+      return next;
+    },
+    rollback: () => {
+      order.push('rollback');
+      return 3;
+    },
+    runAgent: async (request) => {
+      order.push(`agent:${request.model}`);
+      agentRequests.push(request);
+      return {
+        commandLine: 'copilot',
+        args: [],
+        exitCode: 0,
+        timedOut: false,
+        toolCalls: 1,
+        summary: 'changed one preset',
+      };
+    },
+    writeReport: (_report, atIso) => `reports/${reportFileName('gemma-4-26b-a4b-fast', atIso)}`,
+  };
+  return { deps, events, logs, order, agentRequests, reports: queue, clock };
+}
+
+async function run(h: Harness, opts: RunOptions = options()) {
+  const done = await runBuild(opts, h.deps, {
+    emit: (event) => h.events.push(event),
+    log: (line) => h.logs.push(line),
+  });
+  return done;
+}
+
+describe('runBuild', () => {
+  it('passes on the first measurement, then registers and runs the copilot gate', async () => {
+    const h = harness([gate(true, 'chat'), gate(true, 'copilot')]);
+    const done = await run(h);
+    expect(done.pass).toBe(true);
+    expect(done.report?.pass).toBe(true);
+    expect(h.order).toEqual([
+      'check_pc',
+      'files',
+      'start_router',
+      'gates:gemma-4-26b-a4b-fast:all',
+      'register:gemma-4-26b-a4b-fast',
+      'gates:gemma-4-26b-a4b-fast:copilot',
+    ]);
+    expect(h.agentRequests).toHaveLength(0);
+    expect(h.events.some((event) => event.type === 'rollback')).toBe(false);
+    expect(h.events.some((event) => event.type === 'agent')).toBe(false);
+    expect(h.logs.some((line) => line.startsWith('report: reports/'))).toBe(true);
+  });
+
+  it('calls Copilot on a failure and accepts the harness measurement on attempt 2', async () => {
+    const h = harness([
+      gate(false),
+      gate(false),
+      gate(true, 'speed'),
+      gate(true, 'copilot'),
+    ]);
+    const done = await run(h, options({ maxAttempts: 5 }));
+    expect(done.pass).toBe(true);
+    expect(h.agentRequests).toHaveLength(2);
+    expect(h.agentRequests[0]?.report.pass).toBe(false);
+    expect(h.agentRequests[0]?.localAgent).toBe(false);
+    expect(h.agentRequests[0]?.model).toBe('any-model');
+    expect(h.order.filter((step) => step.startsWith('agent:'))).toEqual(['agent:any-model', 'agent:any-model']);
+    expect(h.order.filter((step) => step.startsWith('gates:'))).toHaveLength(4);
+    expect(h.events.some((event) => event.type === 'rollback')).toBe(false);
+    const agents = h.events.filter((event) => event.type === 'agent' && event.status === 'done');
+    expect(agents).toHaveLength(2);
+  });
+
+  it('rolls back and reports pass false when Copilot never fixes the gates', async () => {
+    const h = harness([gate(false), gate(false), gate(false)]);
+    const done = await run(h, options({ maxAttempts: 2 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe('Gates still fail after 2 Copilot attempts');
+    expect(done.report?.pass).toBe(false);
+    expect(h.agentRequests).toHaveLength(2);
+    expect(h.order.filter((step) => step.startsWith('gates:'))).toHaveLength(3);
+    expect(h.order).not.toContain('register:gemma-4-26b-a4b-fast');
+    const rollback = h.events.find((event) => event.type === 'rollback');
+    expect(rollback).toMatchObject({ type: 'rollback', reverted: 3 });
+    expect(h.events.at(-1)).toMatchObject({ type: 'done', pass: false });
+  });
+
+  it('does not start Copilot when the time budget is already gone after the first failure', async () => {
+    const h = harness([gate(false)]);
+    h.deps.runGates = async () => {
+      h.order.push('gates');
+      h.clock.now = 1_000 + 60_000;
+      return gate(false);
+    };
+    const done = await run(h, options({ timeBudgetMin: 1, maxAttempts: 5 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe('Time budget ran out before the next Copilot attempt');
+    expect(h.agentRequests).toHaveLength(0);
+    expect(h.events.some((event) => event.type === 'rollback')).toBe(true);
+    expect(h.order).not.toContain('register:gemma-4-26b-a4b-fast');
+  });
+
+  it('downloads when a catalog file is missing, and does not call Copilot when check_pc fails', async () => {
+    const downloaded = harness([gate(true, 'files'), gate(true, 'copilot')], false);
+    const downDone = await run(downloaded, options({ registerCopilot: false }));
+    expect(downDone.pass).toBe(true);
+    expect(downloaded.order).toContain('download:gemma-4-26b-a4b-fast');
+    expect(downloaded.order).not.toContain('register:gemma-4-26b-a4b-fast');
+
+    const broken = harness([]);
+    broken.deps.checkPc = async () => {
+      throw new Error('not arm64');
+    };
+    const fail = await run(broken);
+    expect(fail.pass).toBe(false);
+    expect(fail.summary).toBe('not arm64');
+    expect(fail.report).toBeNull();
+    expect(broken.agentRequests).toHaveLength(0);
+    expect(broken.order).not.toContain('gates');
+    expect(broken.events.some((event) => event.type === 'rollback')).toBe(true);
+  });
+
+  it('passes localAgent through to the Copilot request', async () => {
+    const h = harness([gate(false), gate(true), gate(true, 'copilot')]);
+    await run(h, options({ model: 'gemma-4-26b-a4b-fast', localAgent: true, maxAttempts: 1 }));
+    expect(h.agentRequests[0]?.localAgent).toBe(true);
+    expect(h.agentRequests[0]?.model).toBe('gemma-4-26b-a4b-fast');
+  });
+
+  it('prints the plan and the Copilot command on a dry run without calling tools', async () => {
+    const h = harness([]);
+    h.deps.checkPc = async () => {
+      throw new Error('dry run called a tool');
+    };
+    const done = await run(h, options({ dryRun: true }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe('Dry run: nothing was changed');
+    expect(done.report).toBeNull();
+    const text = h.logs.join('\n');
+    expect(text).toContain('Plan for gemma-4-26b-a4b-fast');
+    expect(text).toContain('Copilot command:');
+    expect(text).toContain('--additional-mcp-config @mcp-config.json');
+    expect(text).toContain('--disable-builtin-mcps');
+    expect(text).toContain('mcp:super-ultra-builder-run_gates');
+    expect(text).toContain('--allow-tool super-ultra-builder');
+    expect(text).toContain('--deny-tool shell,write,read,url,memory');
+    expect(text).toContain('--output-format json');
+    expect(text).toContain('Dry run: nothing was changed.');
+    const step = h.events.find((event) => event.type === 'step');
+    expect(step).toMatchObject({ step: 'dry-run', status: 'ok' });
+    if (step?.type === 'step') expect(step.detail).toContain('copilot -C');
+    expect(h.order).toEqual([]);
+  });
+});
+
+describe('recipe files and report names', () => {
+  it('requires every catalog file to exist at the catalog size', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'super-ultra-files-'));
+    dirs.push(root);
+    const models = path.join(root, 'models');
+    fs.mkdirSync(models);
+    const catalog = {
+      defaults: {},
+      recipes: [
+        {
+          id: 'fixture-recipe',
+          title: 'Fixture',
+          family: 'fixture',
+          summary: 'temp catalog for the size check',
+          memoryGB: 1,
+          files: [
+            { role: 'model', repo: 'local', path: 'a.bin', saveAs: 'a.bin', size: 4, sha256: 'ab' },
+          ],
+          preset: {},
+          copilot: { name: 'Fixture', vision: false, maxPromptTokens: 8 },
+        },
+      ],
+    };
+    const catalogPath = path.join(root, 'catalog.json');
+    fs.writeFileSync(catalogPath, JSON.stringify(catalog));
+    const settings = {
+      ...loadSettings(),
+      modelsDir: models,
+      catalogPath,
+    } satisfies Settings;
+    expect(recipeFilesPresent('fixture-recipe', settings)).toBe(false);
+    fs.writeFileSync(path.join(models, 'a.bin'), 'abcd');
+    expect(recipeFilesPresent('fixture-recipe', settings)).toBe(true);
+    fs.writeFileSync(path.join(models, 'a.bin'), 'abcde');
+    expect(recipeFilesPresent('fixture-recipe', settings)).toBe(false);
+  });
+
+  it('names the report from the recipe and the measurement time', () => {
+    expect(reportFileName('gemma-4-26b-a4b-fast', '2026-01-01T00:00:00.000Z')).toBe(
+      'gemma-4-26b-a4b-fast-2026-01-01T00-00-00-000Z.json',
+    );
+  });
+});

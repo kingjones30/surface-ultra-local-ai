@@ -1,0 +1,4 @@
+{
+  "source": "docs/recipes/qwen3.8-27b.md speed table (Short chat 46-52, tool call 42, 5.5K-token prompt 52) and README.md recipe table (short chat 46-52 tok/s). Those figures are ranges or other tests, not prose, code edit, and long prompt, so expectedTokS has no kinds.",
+  "expectedTokS": {}
+}

@@ -1,0 +1,4 @@
+{
+  "source": "docs/recipes/inkling-2-mini.md speed table and README.md recipe table. The shipped preset is ngram-simple on UD-Q8_K_XL. The table measures Q8_K_XL with no drafting (27.1 / 26.1 / 24.5) and Q8_K_XL + ngram-mod (28.1 / 31.2 / 26.1). README.md lists code edit 26.1 tok/s for no drafting. There is no ngram-simple row for Q8_K_XL, so expectedTokS has no kinds.",
+  "expectedTokS": {}
+}

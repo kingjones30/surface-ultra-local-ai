@@ -1,0 +1,183 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildCopilotArgs,
+  buildMcpConfig,
+  buildProvidersConfig,
+  formatCopilotCommand,
+  MCP_CONFIG_FILENAME,
+  PROVIDERS_CONFIG_FILENAME,
+  type ProvidersConfig,
+} from './command.js';
+
+export interface CopilotRunRequest {
+  /** Directory Copilot uses as -C. The MCP config is written here. */
+  cwd: string;
+  model: string;
+  prompt: string;
+  /** Absolute path to builder/dist/server.js. */
+  serverJs: string;
+  repoRoot: string;
+  /** Kill the process we started after this many milliseconds. */
+  timeoutMs: number;
+  /** When set, write providers.json and point COPILOT_PROVIDERS_CONFIG at it. */
+  localProvider?: ProvidersConfig;
+  /** Executable name. Default `copilot`. */
+  command?: string;
+}
+
+export interface CopilotRunResult {
+  commandLine: string;
+  args: string[];
+  exitCode: number | null;
+  timedOut: boolean;
+  toolCalls: number;
+  summary: string;
+  error?: string;
+}
+
+const STDOUT_CAP = 2_000_000;
+
+export function prepareCopilotRun(request: CopilotRunRequest): { args: string[]; commandLine: string; env: NodeJS.ProcessEnv } {
+  fs.mkdirSync(request.cwd, { recursive: true });
+  const mcpPath = path.join(request.cwd, MCP_CONFIG_FILENAME);
+  fs.writeFileSync(mcpPath, `${JSON.stringify(buildMcpConfig(request.serverJs, request.repoRoot), null, 2)}\n`, 'utf8');
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  let envPrefix: string | undefined;
+  if (request.localProvider) {
+    const providersPath = path.join(request.cwd, PROVIDERS_CONFIG_FILENAME);
+    fs.writeFileSync(providersPath, `${JSON.stringify(request.localProvider, null, 2)}\n`, 'utf8');
+    env.COPILOT_PROVIDERS_CONFIG = providersPath;
+    envPrefix = `COPILOT_PROVIDERS_CONFIG=${providersPath}`;
+  }
+  const args = buildCopilotArgs({ cwd: request.cwd, model: request.model, prompt: request.prompt });
+  return { args, commandLine: formatCopilotCommand(args, envPrefix), env };
+}
+
+export function localProviderForRecipe(input: {
+  recipeId: string;
+  displayName: string;
+  routerBase: string;
+  maxPromptTokens: number;
+  vision: boolean;
+}): ProvidersConfig {
+  const base = input.routerBase.endsWith('/') ? input.routerBase.slice(0, -1) : input.routerBase;
+  return buildProvidersConfig({
+    recipeId: input.recipeId,
+    displayName: input.displayName,
+    baseUrl: `${base}/v1`,
+    maxPromptTokens: input.maxPromptTokens,
+    vision: input.vision,
+  });
+}
+
+/** Count tool.execution_start records in Copilot's JSONL stdout. Other lines do not count. */
+export function countToolCalls(stdout: string): number {
+  let n = 0;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const obj = JSON.parse(trimmed) as { type?: string; event?: { type?: string } };
+      if (obj.type === 'tool.execution_start' || obj.event?.type === 'tool.execution_start') n += 1;
+    } catch {
+      // Not a JSON record.
+    }
+  }
+  return n;
+}
+
+export function summarizeCopilotOutput(stdout: string, stderr: string, timedOut: boolean, error?: string): string {
+  const messages: string[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const obj = JSON.parse(trimmed) as { type?: string; data?: { content?: unknown }; content?: unknown };
+      if (obj.type !== 'assistant.message') continue;
+      const content = obj.data?.content ?? obj.content;
+      if (typeof content === 'string' && content.trim()) messages.push(content.trim());
+    } catch {
+      // Not a JSON record.
+    }
+  }
+  if (messages.length > 0) return clip(messages[messages.length - 1]!);
+  if (error) return clip(error);
+  if (timedOut) return 'Copilot timed out before it exited';
+  const tail = stderr.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ');
+  return tail ? clip(tail) : 'Copilot exited with no assistant message';
+}
+
+function clip(text: string): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim();
+  return oneLine.length > 400 ? `${oneLine.slice(0, 400)}…` : oneLine;
+}
+
+function stopProcess(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    return;
+  }
+  child.kill('SIGTERM');
+}
+
+export async function runCopilot(request: CopilotRunRequest): Promise<CopilotRunResult> {
+  const prepared = prepareCopilotRun(request);
+  const command = request.command ?? 'copilot';
+  if (request.timeoutMs <= 0) {
+    return {
+      commandLine: prepared.commandLine,
+      args: prepared.args,
+      exitCode: null,
+      timedOut: true,
+      toolCalls: 0,
+      summary: 'No time left in the build budget',
+    };
+  }
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    let spawnError: string | undefined;
+    const child = spawn(command, prepared.args, {
+      cwd: request.cwd,
+      env: prepared.env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const finish = (exitCode: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const error = spawnError;
+      resolve({
+        commandLine: prepared.commandLine,
+        args: prepared.args,
+        exitCode,
+        timedOut,
+        toolCalls: countToolCalls(stdout),
+        summary: summarizeCopilotOutput(stdout, stderr, timedOut, error),
+        error,
+      });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stopProcess(child);
+    }, request.timeoutMs);
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (stdout.length < STDOUT_CAP) stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < STDOUT_CAP) stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => {
+      spawnError = err.message;
+      finish(null);
+    });
+    child.on('close', (code) => finish(code));
+  });
+}

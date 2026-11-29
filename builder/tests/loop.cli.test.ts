@@ -1,0 +1,129 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { runGates } = vi.hoisted(() => ({
+  runGates: vi.fn(async () => {
+    throw new Error('gate runner unavailable');
+  }),
+}));
+
+vi.mock('../src/gates/index.js', () => ({ runGates }));
+
+import { main, parseArgs } from '../src/cli.js';
+import { loadSettings } from '../src/settings.js';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function capture() {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    stdout.push(String(chunk));
+    return true;
+  });
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+    stderr.push(String(chunk));
+    return true;
+  });
+  return { stdout, stderr };
+}
+
+describe('parseArgs', () => {
+  it('applies the documented defaults', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'any-model']);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.request.kind !== 'run') throw new Error('expected a run request');
+    expect(parsed.request.options).toEqual({
+      recipe: 'gemma-4-26b-a4b-fast',
+      model: 'any-model',
+      maxAttempts: 5,
+      timeBudgetMin: 90,
+      registerCopilot: true,
+      dryRun: false,
+      localAgent: false,
+    });
+  });
+
+  it('reads equals-form flags and the switches', () => {
+    const parsed = parseArgs([
+      'run',
+      '--recipe=gemma-4-26b-a4b-fast',
+      '--model=any-model',
+      '--max-attempts=2',
+      '--time-budget=30',
+      '--no-register',
+      '--dry-run',
+    ]);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.request.kind !== 'run') throw new Error('expected a run request');
+    expect(parsed.request.options.maxAttempts).toBe(2);
+    expect(parsed.request.options.timeBudgetMin).toBe(30);
+    expect(parsed.request.options.registerCopilot).toBe(false);
+    expect(parsed.request.options.dryRun).toBe(true);
+  });
+
+  it('rejects a local agent that is not the recipe being tuned', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'other', '--local-agent']);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.message).toContain('--local-agent requires --model gemma-4-26b-a4b-fast');
+  });
+
+  it('lets gates take only --recipe', () => {
+    const ok = parseArgs(['gates', '--recipe', 'gemma-4-26b-a4b-fast']);
+    expect(ok).toEqual({ ok: true, request: { kind: 'gates', recipe: 'gemma-4-26b-a4b-fast' } });
+    for (const flag of ['--model', 'x', '--dry-run', '--max-attempts', '1', '--no-register', '--local-agent']) {
+      const parsed = parseArgs(['gates', '--recipe', 'gemma-4-26b-a4b-fast', flag]);
+      expect(parsed.ok).toBe(false);
+    }
+  });
+
+  it('rejects a missing model and a non-numeric budget', () => {
+    expect(parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast']).ok).toBe(false);
+    const budget = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'any-model', '--time-budget', '90m']);
+    expect(budget.ok).toBe(false);
+  });
+});
+
+describe('main', () => {
+  it('prints the dry-run plan and command and writes nothing', async () => {
+    const agent = path.join(loadSettings().stateDir, 'agent', 'dry-run');
+    const before = fs.existsSync(agent);
+    const io = capture();
+    const code = await main(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'any-model', '--dry-run']);
+    expect(code).toBe(0);
+    const err = io.stderr.join('');
+    const out = io.stdout.join('');
+    expect(err).toContain('Plan for gemma-4-26b-a4b-fast');
+    expect(err).toContain('copilot -C');
+    expect(err).toContain('--model any-model');
+    expect(err).toContain('--additional-mcp-config @mcp-config.json');
+    expect(err).toContain('--disable-builtin-mcps');
+    expect(err).toContain('mcp:super-ultra-builder-check_pc');
+    expect(err).toContain('Dry run: nothing was changed.');
+    expect(out).toContain('"type":"step"');
+    expect(out).toContain('"step":"dry-run"');
+    expect(out).toContain('"type":"done"');
+    expect(out).toContain('Dry run: nothing was changed');
+    expect(fs.existsSync(agent)).toBe(before);
+    expect(fs.existsSync(path.join(agent, 'mcp-config.json'))).toBe(false);
+  });
+
+  it('returns 2 for an unknown recipe', async () => {
+    const io = capture();
+    const code = await main(['run', '--recipe', 'no-such-recipe', '--model', 'any-model', '--dry-run']);
+    expect(code).toBe(2);
+    expect(io.stderr.join('')).toContain("No recipe named 'no-such-recipe'");
+  });
+
+  it('returns 1 when gates throws', async () => {
+    const io = capture();
+    const code = await main(['gates', '--recipe', 'gemma-4-26b-a4b-fast']);
+    expect(code).toBe(1);
+    expect(runGates).toHaveBeenCalledWith('gemma-4-26b-a4b-fast');
+    expect(io.stderr.join('')).toContain('gate runner unavailable');
+  });
+});

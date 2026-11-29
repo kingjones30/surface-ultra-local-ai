@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/nemotron-3.5-lightning.md speed table, row MTP, 2 tokens (chosen): plain 109, code edit 117, long 101. README.md recipe table also lists code edit 117 tok/s.",
+  "expectedTokS": {
+    "prose": 109,
+    "codeEdit": 117,
+    "longPrompt": 101
+  }
+}

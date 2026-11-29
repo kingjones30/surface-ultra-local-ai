@@ -1,0 +1,350 @@
+import path from 'node:path';
+import { buildMcpConfig, buildCopilotArgs, formatCopilotCommand, MCP_CONFIG_FILENAME } from '../copilot/command.js';
+import { localProviderForRecipe } from '../copilot/driver.js';
+import { buildPrompt } from '../copilot/prompt.js';
+import { getRecipe, loadSettings } from '../settings.js';
+import type { BuildEvent, BuildOptions, GateId, GateReport, RecipeId } from '../types.js';
+import { createLoopDeps, serverJsPath, type LoopDeps, type ToolResult } from './deps.js';
+
+export interface RunOptions extends BuildOptions {
+  /** Use the router model as the agent. Allowed only when `model` is this recipe. */
+  localAgent?: boolean;
+}
+
+export interface LoopIO {
+  emit: (event: BuildEvent) => void;
+  log: (line: string) => void;
+}
+
+const defaultIo: LoopIO = {
+  emit: (event) => {
+    process.stdout.write(`${JSON.stringify(event)}\n`);
+  },
+  log: (line) => {
+    process.stderr.write(`${line}\n`);
+  },
+};
+
+function iso(now: number): string {
+  return new Date(now).toISOString();
+}
+
+function pcDetail(info: { arm64: boolean; gpu: string | null; driver: string | null; memoryGB: number | null; freeDiskGB: number | null }): string {
+  const parts = [
+    `arm64=${info.arm64}`,
+    `gpu=${info.gpu ?? 'unknown'}`,
+    `driver=${info.driver ?? 'unknown'}`,
+  ];
+  if (info.memoryGB !== null) parts.push(`memoryGB=${info.memoryGB}`);
+  if (info.freeDiskGB !== null) parts.push(`freeDiskGB=${info.freeDiskGB}`);
+  return parts.join(' ');
+}
+
+function mergeCopilot(main: GateReport, copilot: GateReport): GateReport {
+  const extra = copilot.gates.filter((gate) => gate.id === 'copilot');
+  const gates = [...main.gates.filter((gate) => gate.id !== 'copilot'), ...(extra.length > 0 ? extra : copilot.gates)];
+  return {
+    recipe: main.recipe,
+    startedAt: main.startedAt,
+    finishedAt: copilot.finishedAt,
+    gates,
+    pass: main.pass && copilot.pass,
+  };
+}
+
+export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string; commandLine: string } {
+  const recipe = getRecipe(options.recipe, deps.settings);
+  const cwd = path.join(deps.settings.stateDir, 'agent', 'dry-run');
+  const prompt = buildPrompt(recipe, null);
+  const args = buildCopilotArgs({ cwd, model: options.model, prompt });
+  const providers = options.localAgent
+    ? localProviderForRecipe({
+        recipeId: recipe.id,
+        displayName: recipe.copilot.name,
+        routerBase: deps.settings.routerBase,
+        maxPromptTokens: recipe.copilot.maxPromptTokens,
+        vision: recipe.copilot.vision,
+      })
+    : undefined;
+  const providersPath = path.join(cwd, 'providers.json');
+  const commandLine = formatCopilotCommand(args, options.localAgent ? `COPILOT_PROVIDERS_CONFIG=${providersPath}` : undefined);
+  const mcp = buildMcpConfig(serverJsPath(deps.settings), deps.settings.repoRoot);
+  const lines = [
+    `Plan for ${options.recipe}`,
+    '1. check_pc',
+    '2. download_recipe if a catalog file is missing or the wrong size',
+    '3. start_router',
+    '4. run_gates',
+    `5. If gates fail: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`,
+    options.registerCopilot
+      ? '6. If those gates pass: register_copilot, then the copilot gate'
+      : '6. Registration is off (--no-register): stop after the gates pass',
+    '7. If the budget or the attempt limit runs out: rollback, then report pass false',
+    options.localAgent
+      ? 'Agent: the local router model (same recipe). One model is loaded at a time.'
+      : 'Agent: a Copilot-hosted model. A different local model cannot be the agent while this recipe is loaded.',
+    '',
+    'Copilot command:',
+    commandLine,
+    '',
+    `MCP config that would be written to ${MCP_CONFIG_FILENAME} inside the agent directory:`,
+    JSON.stringify(mcp, null, 2),
+  ];
+  if (providers) {
+    lines.push('', 'providers.json that would be written for --local-agent:', JSON.stringify(providers, null, 2));
+  }
+  lines.push('', 'Dry run: nothing was changed.');
+  return { text: lines.join('\n'), commandLine };
+}
+
+function dryRunDeps(): LoopDeps {
+  const settings = loadSettings();
+  const unused = async (): Promise<never> => {
+    throw new Error('dry run does not call tools');
+  };
+  return {
+    settings,
+    now: () => Date.now(),
+    checkPc: unused,
+    filesPresent: async () => false,
+    downloadRecipe: unused,
+    startRouter: unused,
+    registerCopilot: unused,
+    runGates: unused,
+    rollback: () => {
+      throw new Error('dry run does not roll back');
+    },
+    runAgent: unused,
+    writeReport: () => {
+      throw new Error('dry run does not write a report');
+    },
+  };
+}
+
+export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO = defaultIo): Promise<Extract<BuildEvent, { type: 'done' }>> {
+  if (options.dryRun) return emitDryRun(options, deps ?? dryRunDeps(), io);
+  const resolved = deps ?? await createLoopDeps();
+
+  const startedMs = resolved.now();
+  const budgetMs = options.timeBudgetMin * 60_000;
+  const expired = () => resolved.now() - startedMs >= budgetMs;
+  let last: GateReport | null = null;
+  let closed = false;
+
+  const fail = (summary: string): Extract<BuildEvent, { type: 'done' }> => {
+    if (closed) {
+      return { type: 'done', at: iso(resolved.now()), pass: false, summary, report: last };
+    }
+    closed = true;
+    safeRollback(resolved, io);
+    if (last) {
+      try {
+        saveReport(resolved, io, last);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        io.log(`report: fail (${message})`);
+      }
+    }
+    return finish(io, resolved, false, summary, last);
+  };
+
+  try {
+    io.log(`check_pc: ${options.recipe}`);
+    const checked = await step(io, resolved, 'check_pc', async () => {
+      const info = await resolved.checkPc();
+      return { ok: true, detail: pcDetail(info) };
+    });
+    if (!checked.ok) return fail(checked.detail);
+
+    const present = await resolved.filesPresent(options.recipe);
+    if (!present) {
+      io.log('files: missing, download_recipe');
+      const downloaded = await step(io, resolved, 'download_recipe', () => resolved.downloadRecipe(options.recipe));
+      if (!downloaded.ok) return fail(downloaded.detail);
+    } else {
+      io.log('files: present');
+      emitStep(io, resolved, 'files', 'ok', 'present');
+    }
+
+    io.log('start_router');
+    const router = await step(io, resolved, 'start_router', () => resolved.startRouter());
+    if (!router.ok) return fail(router.detail);
+
+    last = await measure(io, resolved, options.recipe);
+    if (!last.pass) {
+      const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs);
+      last = repaired.report;
+      if (repaired.gaveUp || !last.pass) return fail(repaired.summary);
+    }
+
+    if (options.registerCopilot) {
+      if (expired()) return fail('Time budget ran out before register_copilot');
+      io.log('register_copilot');
+      const registered = await step(io, resolved, 'register_copilot', () => resolved.registerCopilot(options.recipe));
+      if (!registered.ok) io.log(`register_copilot: ${registered.detail}`);
+      let copilotReport = await measure(io, resolved, options.recipe, ['copilot']);
+      last = mergeCopilot(last, copilotReport);
+      if (!copilotReport.pass) {
+        const repaired = await repair(options, resolved, io, copilotReport, expired, budgetMs, startedMs, ['copilot']);
+        copilotReport = repaired.report;
+        last = mergeCopilot(last, copilotReport);
+        if (repaired.gaveUp || !copilotReport.pass) return fail(repaired.summary);
+      }
+    }
+
+    const saved = saveReport(resolved, io, last);
+    closed = true;
+    const done = finish(io, resolved, true, `Gates passed for ${options.recipe}. Report: ${saved}`, last);
+    io.log(`done: pass (${saved})`);
+    return done;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    io.log(`error: ${message}`);
+    return fail(message);
+  }
+}
+
+async function emitDryRun(options: RunOptions, deps: LoopDeps, io: LoopIO): Promise<Extract<BuildEvent, { type: 'done' }>> {
+  const plan = dryRunPlan(options, deps);
+  io.log(plan.text);
+  const event: BuildEvent = {
+    type: 'step',
+    at: iso(deps.now()),
+    step: 'dry-run',
+    status: 'ok',
+    detail: plan.commandLine,
+  };
+  io.emit(event);
+  const done: Extract<BuildEvent, { type: 'done' }> = {
+    type: 'done',
+    at: iso(deps.now()),
+    pass: false,
+    summary: 'Dry run: nothing was changed',
+    report: null,
+  };
+  // A dry run is not a failed measurement. The plan is the step above.
+  // `done` still marks the end of the process so a reader of stdout sees a close.
+  io.emit(done);
+  return done;
+}
+
+function emitStep(io: LoopIO, deps: LoopDeps, stepName: string, status: 'start' | 'ok' | 'fail', detail?: string): void {
+  io.emit({ type: 'step', at: iso(deps.now()), step: stepName, status, detail });
+}
+
+async function step(io: LoopIO, deps: LoopDeps, name: string, fn: () => Promise<ToolResult>): Promise<ToolResult> {
+  emitStep(io, deps, name, 'start');
+  try {
+    const result = await fn();
+    emitStep(io, deps, name, result.ok ? 'ok' : 'fail', result.detail);
+    io.log(`${name}: ${result.ok ? 'ok' : 'fail'}${result.detail ? ` (${result.detail})` : ''}`);
+    return result;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    emitStep(io, deps, name, 'fail', detail);
+    io.log(`${name}: fail (${detail})`);
+    return { ok: false, detail };
+  }
+}
+
+async function measure(io: LoopIO, deps: LoopDeps, recipe: RecipeId, gates?: GateId[]): Promise<GateReport> {
+  const label = gates ? `run_gates ${gates.join(',')}` : 'run_gates';
+  emitStep(io, deps, label, 'start');
+  const report = await deps.runGates(recipe, gates ? { gates } : {});
+  io.emit({ type: 'gates', at: iso(deps.now()), report });
+  emitStep(io, deps, label, report.pass ? 'ok' : 'fail', report.pass ? 'pass' : 'fail');
+  io.log(`${label}: ${report.pass ? 'pass' : 'fail'}`);
+  return report;
+}
+
+async function repair(
+  options: RunOptions,
+  deps: LoopDeps,
+  io: LoopIO,
+  initial: GateReport,
+  expired: () => boolean,
+  budgetMs: number,
+  startedMs: number,
+  gates?: GateId[],
+): Promise<{ report: GateReport; gaveUp: boolean; summary: string }> {
+  let report = initial;
+  if (options.maxAttempts <= 0) {
+    return { report, gaveUp: true, summary: 'No Copilot attempts were allowed' };
+  }
+  for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+    if (expired()) {
+      const summary = 'Time budget ran out before the next Copilot attempt';
+      io.log(summary);
+      return { report, gaveUp: true, summary };
+    }
+    const timeoutMs = Math.max(0, budgetMs - (deps.now() - startedMs));
+    io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'start' });
+    io.log(`agent attempt ${attempt} of ${options.maxAttempts}`);
+    try {
+      const result = await deps.runAgent({
+        recipe: options.recipe,
+        model: options.model,
+        localAgent: options.localAgent === true,
+        report,
+        timeoutMs,
+      });
+      io.emit({
+        type: 'agent',
+        at: iso(deps.now()),
+        attempt,
+        status: result.error || result.timedOut ? 'error' : 'done',
+        summary: result.summary,
+        toolCalls: result.toolCalls,
+      });
+      io.log(`agent attempt ${attempt}: ${result.summary}`);
+    } catch (err) {
+      const summary = err instanceof Error ? err.message : String(err);
+      io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
+      io.log(`agent attempt ${attempt}: ${summary}`);
+    }
+    report = await measure(io, deps, options.recipe, gates);
+    if (report.pass) return { report, gaveUp: false, summary: 'Gates passed' };
+  }
+  const summary = `Gates still fail after ${options.maxAttempts} Copilot attempts`;
+  io.log(summary);
+  return { report, gaveUp: true, summary };
+}
+
+function safeRollback(deps: LoopDeps, io: LoopIO): number {
+  try {
+    const reverted = deps.rollback();
+    io.emit({ type: 'rollback', at: iso(deps.now()), reverted });
+    io.log(`rollback: reverted ${reverted}`);
+    return reverted;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    io.emit({ type: 'rollback', at: iso(deps.now()), reverted: 0 });
+    io.log(`rollback: fail (${detail})`);
+    return 0;
+  }
+}
+
+function saveReport(deps: LoopDeps, io: LoopIO, report: GateReport): string {
+  const filePath = deps.writeReport(report, report.finishedAt);
+  io.log(`report: ${filePath}`);
+  return filePath;
+}
+
+function finish(
+  io: LoopIO,
+  deps: LoopDeps,
+  pass: boolean,
+  summary: string,
+  report: GateReport | null,
+): Extract<BuildEvent, { type: 'done' }> {
+  const done: Extract<BuildEvent, { type: 'done' }> = {
+    type: 'done',
+    at: iso(deps.now()),
+    pass,
+    summary,
+    report,
+  };
+  io.emit(done);
+  if (!pass) io.log(`done: fail (${summary})`);
+  return done;
+}

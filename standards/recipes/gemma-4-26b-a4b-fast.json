@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/gemma-4.md speed table, row 26B-A4B shipped n-gram + MTP: prose 87.3, code edit 285.8, long prompt 57.1. README.md recipe table also lists prose 87.3 and code edit 285.8 tok/s.",
+  "expectedTokS": {
+    "prose": 87.3,
+    "codeEdit": 285.8,
+    "longPrompt": 57.1
+  }
+}

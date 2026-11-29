@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/muse-glimmer-30b.md speed table, row NVFP4 + DFlash, 15 tokens (chosen): plain 35.5, code edit 56.9, long 42.2. README.md recipe table also lists code edit 56.9 tok/s.",
+  "expectedTokS": {
+    "prose": 35.5,
+    "codeEdit": 56.9,
+    "longPrompt": 42.2
+  }
+}

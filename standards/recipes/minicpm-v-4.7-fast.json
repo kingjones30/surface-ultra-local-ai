@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/minicpm-v-4.7.md speed table, row DSpark, 3 drafted tokens (chosen): prose 84.0, code edit 126.4, long-prompt summary 67.1. README.md recipe table also lists code edit 126.4 tok/s.",
+  "expectedTokS": {
+    "prose": 84.0,
+    "codeEdit": 126.4,
+    "longPrompt": 67.1
+  }
+}

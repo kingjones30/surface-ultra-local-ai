@@ -1,23 +1,249 @@
-// Change journal (lane A replaces this stub). Every mutating tool appends an entry BEFORE changing anything, with
-// what to restore; rollback restores entries in reverse order. Model files are never deleted by rollback.
+// Append-only change journal at builder/state/journal.jsonl (or SURFACE_ULTRA_BUILDER_STATE).
+// Mutating tools append an entry before they change anything. rollback restores those files
+// newest first. Model files are never deleted. The only out-of-repo write is copying a
+// Copilot data.db.backup-* back over data.db, and only while that app is closed.
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadSettings } from './settings.js';
 import type { JournalEntry, ToolName } from './types.js';
+import { copilotAppOpenState } from './tools/copilot-app.js';
 
-export function readJournal(): JournalEntry[] {
-  return [];
+const MAX_UNDO_BYTES = 20_000_000;
+
+function journalPath(): string {
+  return path.join(loadSettings().stateDir, 'journal.jsonl');
 }
 
+function isInsideRepo(file: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(file));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function isModelFile(file: string): boolean {
+  return path.basename(file).toLowerCase().includes('.gguf');
+}
+
+function realInsideRepo(file: string, root: string): boolean {
+  const resolved = path.resolve(file);
+  if (!isInsideRepo(resolved, root)) return false;
+  try {
+    if (fs.existsSync(resolved)) return isInsideRepo(fs.realpathSync(resolved), root);
+    const parent = path.dirname(resolved);
+    if (fs.existsSync(parent)) return isInsideRepo(path.join(fs.realpathSync(parent), path.basename(resolved)), root);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** A Copilot undo stores the backup path, not the database bytes, in `previous`. */
+export function isCopilotBackupPath(dbFile: string, previous: string | null): boolean {
+  if (!previous || previous.length > 1024 || /[\r\n]/.test(previous)) return false;
+  if (path.basename(dbFile).toLowerCase() !== 'data.db') return false;
+  if (!/^data\.db\.backup-\d{8}-\d{6}$/i.test(path.basename(previous))) return false;
+  return path.resolve(path.dirname(previous)) === path.resolve(path.dirname(dbFile));
+}
+
+function normalizeUndo(value: unknown, lineNo: number): { file: string; previous: string | null } {
+  if (!value || typeof value !== 'object') throw new Error(`builder/state/journal.jsonl line ${lineNo} has a bad undo entry.`);
+  const file = (value as { file?: unknown }).file;
+  const previous = (value as { previous?: unknown }).previous;
+  if (typeof file !== 'string' || !file) throw new Error(`builder/state/journal.jsonl line ${lineNo} has a bad undo path.`);
+  if (previous !== null && typeof previous !== 'string') {
+    throw new Error(`builder/state/journal.jsonl line ${lineNo} has a bad undo body.`);
+  }
+  return { file, previous };
+}
+
+function parseEntry(line: string, lineNo: number): JournalEntry {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    throw new Error(`builder/state/journal.jsonl line ${lineNo} is not valid JSON.`);
+  }
+  if (!value || typeof value !== 'object') throw new Error(`builder/state/journal.jsonl line ${lineNo} is not a journal entry.`);
+  const raw = value as Partial<JournalEntry>;
+  if (typeof raw.n !== 'number' || !Number.isInteger(raw.n) || raw.n < 1) {
+    throw new Error(`builder/state/journal.jsonl line ${lineNo} has no entry number.`);
+  }
+  if (typeof raw.at !== 'string' || typeof raw.tool !== 'string') {
+    throw new Error(`builder/state/journal.jsonl line ${lineNo} is missing at or tool.`);
+  }
+  if (!Array.isArray(raw.undo)) throw new Error(`builder/state/journal.jsonl line ${lineNo} is missing undo.`);
+  if (raw.result !== 'ok' && raw.result !== 'error') {
+    throw new Error(`builder/state/journal.jsonl line ${lineNo} has no result.`);
+  }
+  const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args)
+    ? raw.args as Record<string, unknown>
+    : {};
+  return {
+    n: raw.n,
+    at: raw.at,
+    tool: raw.tool as ToolName,
+    args,
+    undo: raw.undo.map((item) => normalizeUndo(item, lineNo)),
+    result: raw.result,
+  };
+}
+
+export function readJournal(): JournalEntry[] {
+  const file = journalPath();
+  if (!fs.existsSync(file)) return [];
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  const entries: JournalEntry[] = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (!line.trim()) continue;
+    entries.push(parseEntry(line, i + 1));
+  }
+  return entries;
+}
+
+function writeEntries(entries: JournalEntry[]): void {
+  const file = journalPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const body = entries.map((entry) => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : '');
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, body, 'utf8');
+  fs.copyFileSync(tmp, file);
+  fs.rmSync(tmp, { force: true });
+}
+
+function appendLine(entry: JournalEntry): void {
+  const file = journalPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let prefix = '';
+  if (fs.existsSync(file) && fs.statSync(file).size > 0) {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(1);
+      fs.readSync(fd, buf, 0, 1, fs.fstatSync(fd).size - 1);
+      if (buf[0] !== 0x0a) prefix = '\n';
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  fs.appendFileSync(file, prefix + JSON.stringify(entry) + '\n', 'utf8');
+}
+
+/** Snapshot a text file before changing it. previous is null when the file does not exist yet. */
+export function fileSnapshot(file: string): { file: string; previous: string | null } {
+  const abs = path.resolve(file);
+  if (!fs.existsSync(abs)) return { file: abs, previous: null };
+  const info = fs.statSync(abs);
+  if (!info.isFile()) throw new Error(`Cannot journal ${path.basename(abs)} because it is not a file.`);
+  if (info.size > MAX_UNDO_BYTES) throw new Error(`Cannot journal ${path.basename(abs)} because it is larger than 20 MB.`);
+  return { file: abs, previous: fs.readFileSync(abs, 'utf8') };
+}
+
+/** Appends one entry with result "error" until markResult. Call this before changing files. */
 export function appendEntry(tool: ToolName, args: Record<string, unknown>, undo: JournalEntry['undo']): JournalEntry {
-  void tool; void args; void undo;
-  throw new Error('journal is not implemented yet');
+  const n = readJournal().reduce((max, entry) => Math.max(max, entry.n), 0) + 1;
+  const entry: JournalEntry = {
+    n,
+    at: new Date().toISOString(),
+    tool,
+    args: { ...args },
+    undo: undo.map((item) => ({ file: path.resolve(item.file), previous: item.previous })),
+    result: 'error',
+  };
+  appendLine(entry);
+  return entry;
+}
+
+function updateEntry(n: number, change: (entry: JournalEntry) => void): void {
+  const entries = readJournal();
+  const entry = entries.find((item) => item.n === n);
+  if (!entry) throw new Error(`Journal entry ${n} does not exist.`);
+  change(entry);
+  writeEntries(entries);
 }
 
 export function markResult(n: number, result: JournalEntry['result']): void {
-  void n; void result;
-  throw new Error('journal is not implemented yet');
+  updateEntry(n, (entry) => { entry.result = result; });
+}
+
+/** Records a Copilot backup path on an entry that was appended before the script ran. */
+export function noteUndo(n: number, undo: JournalEntry['undo']): void {
+  updateEntry(n, (entry) => {
+    entry.undo = undo.map((item) => ({ file: path.resolve(item.file), previous: item.previous }));
+  });
+}
+
+interface RestoreOutcome {
+  ok: boolean;
+  problem?: string;
+  copilot?: boolean;
+}
+
+function restoreItem(item: { file: string; previous: string | null }, root: string): RestoreOutcome {
+  const file = path.resolve(item.file);
+  if (!realInsideRepo(file, root)) {
+    if (path.basename(file).toLowerCase() !== 'data.db') {
+      return { ok: false, problem: 'Skipped a file outside the repo.' };
+    }
+    if (!item.previous || !isCopilotBackupPath(file, item.previous)) {
+      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
+    }
+    const open = copilotAppOpenState();
+    if (open === true) {
+      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app is open.' };
+    }
+    if (open === 'unknown') {
+      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app state could not be checked.' };
+    }
+    if (!fs.existsSync(item.previous) || !fs.statSync(item.previous).isFile()) {
+      return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
+    }
+    fs.copyFileSync(item.previous, file);
+    return { ok: true };
+  }
+
+  if (isModelFile(file)) return { ok: false, problem: 'Skipped a model file.' };
+  if (item.previous === null) {
+    if (fs.existsSync(file)) {
+      if (!fs.statSync(file).isFile()) return { ok: false, problem: 'Skipped a path that is not a file.' };
+      fs.rmSync(file);
+    }
+    return { ok: true };
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, item.previous, 'utf8');
+  return { ok: true };
 }
 
 /** Reverts entries after `toEntry` (default 0 = everything). Returns how many were reverted. */
 export function rollback(toEntry = 0): number {
-  void toEntry;
-  throw new Error('journal is not implemented yet');
+  if (!Number.isInteger(toEntry) || toEntry < 0) throw new Error('toEntry must be an integer of 0 or more.');
+  const root = loadSettings().repoRoot;
+  const targets = readJournal().filter((entry) => entry.n > toEntry).sort((a, b) => b.n - a.n);
+  let reverted = 0;
+  const problems: string[] = [];
+  let copilotBlocked = false;
+  for (const entry of targets) {
+    if (entry.undo.length === 0) continue;
+    let entryOk = true;
+    for (const item of [...entry.undo].reverse()) {
+      const outcome = restoreItem(item, root);
+      if (!outcome.ok) {
+        entryOk = false;
+        if (outcome.copilot) copilotBlocked = true;
+        if (outcome.problem && !problems.includes(outcome.problem)) problems.push(outcome.problem);
+      }
+    }
+    if (entryOk) reverted++;
+  }
+  const noun = reverted === 1 ? 'entry' : 'entries';
+  const note = [`Restored ${reverted} journal ${noun}.`, ...problems].join(' ');
+  const recorded = appendEntry('rollback', {
+    toEntry,
+    reverted,
+    ok: problems.length === 0,
+    couldNotRestoreCopilot: copilotBlocked,
+    note,
+  }, []);
+  markResult(recorded.n, problems.length === 0 ? 'ok' : 'error');
+  return reverted;
 }
