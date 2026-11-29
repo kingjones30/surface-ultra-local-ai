@@ -1,0 +1,17 @@
+{
+  "name": "super-ultra-builder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Copilot Build Mode: GitHub Copilot CLI sets up a recipe through typed, validated tools; measured gates decide what passed.",
+  "license": "MIT",
+  "author": "King Jones",
+  "type": "module",
+  "bin": { "super-ultra-build": "dist/cli.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "server": "node dist/server.js"
+  },
+  "engines": { "node": ">=22" }
+}
