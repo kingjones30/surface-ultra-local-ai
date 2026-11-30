@@ -31,12 +31,22 @@ _SERVICES_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SERVICES_DIR not in sys.path:
     sys.path.insert(0, _SERVICES_DIR)
 from audio_check import audio_problem, speech_problem
+from http_guard import (
+    MAX_AUDIO_BYTES,
+    MAX_INSTRUCTION_CHARS,
+    MAX_TEXT_CHARS,
+    MAX_TEXTS,
+    SecurityMiddleware,
+    safe_detail,
+    texts_problem,
+)
 
 import numpy as np
 import onnxruntime as ort
 import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 from tokenizers import Tokenizer
 
@@ -124,8 +134,10 @@ def _load_npu():
         from npu.services import NpuServices  # noqa: PLC0415
         return NpuServices()
     except Exception as e:  # noqa: BLE001
-        NPU_ERROR = f"{type(e).__name__}: {e}"
-        print(f"NPU unavailable, using the CPU: {NPU_ERROR}", flush=True)
+        # The HTTP API reports "unavailable" only. The exception text can contain a filesystem path,
+        # so it stays on this process's log and is not returned to the client.
+        NPU_ERROR = "unavailable"
+        print(f"NPU unavailable, using the CPU ({type(e).__name__})", flush=True)
         return None
 
 
@@ -161,7 +173,7 @@ def embed_texts(texts: list[str], model: str | None = None, input_type: str = "d
                 vecs[i] = v
         return np.stack(vecs), _backend(len(todo), len(texts)), model
     if model != CPU_EMBED_MODEL:  # includes the default: never hand back vectors from a different model
-        raise HTTPException(503, f"{model or DEFAULT_EMBED_MODEL} runs only on the NPU, which is unavailable ({NPU_ERROR}); "
+        raise HTTPException(503, f"{model or DEFAULT_EMBED_MODEL} runs only on the NPU, which is unavailable; "
                                  f"send \"model\": \"{CPU_EMBED_MODEL}\" for the CPU model")
     if input_type == "query":
         texts = [f"Instruct: {instruction}\nQuery:{t}" for t in texts]
@@ -220,7 +232,7 @@ def rerank_scores(query: str, docs: list[str], model: str | None = None) -> tupl
                 scores[i] = s
         return scores, _backend(len(todo), len(docs)), model
     if model not in (None, CPU_RERANK_MODEL):
-        raise HTTPException(503, f"{model} runs only on the NPU, which is unavailable ({NPU_ERROR})")
+        raise HTTPException(503, f"{model} runs only on the NPU, which is unavailable")
     return rerank_scores_cpu(query, docs), "cpu", CPU_RERANK_MODEL
 
 
@@ -323,6 +335,29 @@ TTS_ST = Lazy(_load_supertonic)
 
 # ---------- HTTP API ----------
 app = FastAPI(title="Local AI services (NPU + CPU)")
+app.add_middleware(SecurityMiddleware)
+
+
+@app.exception_handler(HTTPException)
+async def _http_error(_request, exc: HTTPException):
+    return JSONResponse(status_code=exc.status_code, content={"detail": safe_detail(exc.detail)})
+
+
+@app.exception_handler(Exception)
+async def _unhandled(_request, exc: Exception):
+    if isinstance(exc, RequestValidationError):
+        return JSONResponse(status_code=422, content={"detail": "request failed"})
+    # Type name only: the message can contain a filesystem path.
+    print(f"request failed ({type(exc).__name__})", flush=True)
+    return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+
+def _model_name_ok(model: str | None) -> bool:
+    if model is None or model == "":
+        return True
+    if len(model) > 80 or any(ch in model for ch in "/\\:\r\n\x00"):
+        return False
+    return True
 MODELS = {"qwen3-embedding-0.6b": EMBED, "bge-reranker-v2-m3": RERANK,
           "parakeet-tdt-0.6b-v3": ASR, "kokoro-82m": TTS}
 SPEECH_MODELS = {GRANITE_MODEL: ("speech-to-text", "npu", ASR_NPU), SUPERTONIC_MODEL: ("text-to-speech", "npu+cpu", TTS_ST)}
@@ -368,6 +403,15 @@ class EmbeddingRequest(BaseModel):
 @app.post("/v1/embeddings")
 def embeddings(req: EmbeddingRequest):
     texts = [req.input] if isinstance(req.input, str) else list(req.input)
+    if not _model_name_ok(req.model):
+        raise HTTPException(400, "unknown model")
+    problem = texts_problem(texts, "input")
+    if problem:
+        raise HTTPException(400, problem)
+    if req.instruction is not None and len(req.instruction) > MAX_INSTRUCTION_CHARS:
+        raise HTTPException(400, "instruction is too long")
+    if req.input_type not in (None, "document", "query"):
+        raise HTTPException(400, "input_type must be document or query")
     if not texts or any(not isinstance(t, str) or not t.strip() for t in texts):
         raise HTTPException(400, "input is empty")
     vecs, backend, model = embed_texts(texts, req.model, req.input_type or "document", req.instruction)
@@ -395,6 +439,15 @@ class RerankRequest(BaseModel):
 
 @app.post("/v1/rerank")
 def rerank(req: RerankRequest):
+    if not _model_name_ok(req.model):
+        raise HTTPException(400, "unknown model")
+    problem = texts_problem(req.documents, "documents")
+    if problem:
+        raise HTTPException(400, problem)
+    if len(req.query) > MAX_TEXT_CHARS:
+        raise HTTPException(400, "query is too long")
+    if req.top_n is not None and (req.top_n < 1 or req.top_n > MAX_TEXTS):
+        raise HTTPException(400, "top_n is out of range")
     if not req.documents or any(not isinstance(d, str) or not d.strip() for d in req.documents):
         raise HTTPException(400, "documents is empty")
     scores, backend, model = rerank_scores(req.query, req.documents, req.model)
@@ -417,21 +470,42 @@ def transcribe(audio: np.ndarray, model: str | None) -> tuple[str, str, str]:
             with NPU.get().lock, keep_awake():
                 return asr.transcribe(audio), GRANITE_MODEL, "npu"
         if model == GRANITE_MODEL:
-            raise HTTPException(503, f"{GRANITE_MODEL} runs only on the NPU, which is unavailable ({NPU_ERROR})")
+            raise HTTPException(503, f"{GRANITE_MODEL} runs only on the NPU, which is unavailable")
         model = CPU_ASR_MODEL
     if model != CPU_ASR_MODEL:
         raise HTTPException(400, f"unknown speech-to-text model {model!r}; use {GRANITE_MODEL} or {CPU_ASR_MODEL}")
     return ASR.get().recognize(audio, sample_rate=16000), CPU_ASR_MODEL, "cpu"
 
 
+async def _read_upload(file: UploadFile, limit: int) -> bytes:
+    """Read an upload into memory, capped, and close it so a spooled temp file is deleted."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            block = await file.read(1024 * 1024)
+            if not block:
+                break
+            total += len(block)
+            if total > limit:
+                raise HTTPException(413, "audio is too large")
+            chunks.append(block)
+        return b"".join(chunks)
+    finally:
+        await file.close()
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcriptions(file: UploadFile = File(...), model: str | None = Form(None),
                          response_format: str = Form("json")):
-    raw = await file.read()
+    if not _model_name_ok(model):
+        raise HTTPException(400, "unknown model")
+    # The filename is never used as a path. The bytes stay in memory and the spool is closed.
+    raw = await _read_upload(file, MAX_AUDIO_BYTES)
     try:
         data, sr = sf.read(io.BytesIO(raw), always_2d=False)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(400, f"could not read audio ({e}); send wav, flac, ogg or mp3")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "could not read audio; send wav, flac, ogg or mp3")
     arr = np.asarray(data)
     problem = audio_problem(int(arr.size), int(sr) if sr else 0)
     if problem:
@@ -461,6 +535,10 @@ class SpeechRequest(BaseModel):
 
 @app.post("/v1/audio/speech")
 def speech(req: SpeechRequest):
+    if not _model_name_ok(req.model):
+        raise HTTPException(400, "unknown model")
+    if len(req.input) > MAX_TEXT_CHARS:
+        raise HTTPException(400, "input is too long")
     if not req.input.strip():
         raise HTTPException(400, "input is empty")
     problem = speech_problem(req.speed, req.steps)
@@ -540,6 +618,9 @@ if __name__ == "__main__":
             lazy.get()
             print(f"loaded {name} in {lazy.load_seconds}s", flush=True)
     _port = os.environ.get("SURFACE_ULTRA_SERVICESPORT") or os.environ.get("AI_SERVICES_PORT", "9940")
-    uvicorn.run(app, host=os.environ.get("AI_SERVICES_HOST", "127.0.0.1"), port=int(_port))
+    _asked = os.environ.get("AI_SERVICES_HOST", "127.0.0.1")
+    if _asked not in ("127.0.0.1", "localhost"):
+        print(f"AI_SERVICES_HOST={_asked!r} is ignored. The services listen on 127.0.0.1 only.", flush=True)
+    uvicorn.run(app, host="127.0.0.1", port=int(_port))
 
 

@@ -94,3 +94,12 @@ jobs:
       - name: Release version tests
         shell: pwsh
         run: ./.github/scripts/Test-ReleaseVersion.ps1
+      - name: Script security tests (injection, quoting, downloads, zip-slip)
+        shell: powershell
+        run: ./scripts/tests/Test-Security.ps1
+      - name: Copilot database edit tests
+        shell: pwsh
+        working-directory: scripts/tests
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest -v test_copilot_security

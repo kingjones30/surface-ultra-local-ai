@@ -8,6 +8,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
 if ($ListenAddress) { $settings.ListenAddress = $ListenAddress }
+if ($settings.ListenAddress -ne '127.0.0.1') {
+    Write-Host "WARNING: the router listen address is $($settings.ListenAddress), not 127.0.0.1. 0.0.0.0 listens on every network interface, so other machines can reach the router and ask it to load models. The default and the safe value is 127.0.0.1." -ForegroundColor Yellow
+}
 $catalog = Get-RecipeCatalog $settings
 $base = Get-RouterBase $settings
 $log = Join-Path $settings.LogDir 'local-models.log'

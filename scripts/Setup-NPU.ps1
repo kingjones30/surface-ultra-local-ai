@@ -140,14 +140,22 @@ if ((Test-Path $compilerDll) -and $wheel) {
                 Write-Host "  This zip does not look like TensorRT for Windows on Arm64 (compiler DLLs or Python wheel not found inside)." -ForegroundColor Red
                 exit 1
             }
-            New-Item -ItemType Directory -Force $tensorRtDir | Out-Null
-            foreach ($e in @($dllEntries) + @($wheelEntry)) {
-                $dest = Join-Path $tensorRtDir $e.Name
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)
-                Write-Host "  bin\tensorrt\$($e.Name)"
+            $names = @($dllEntries | ForEach-Object { $_.Name }) + @($wheelEntry.Name)
+            foreach ($name in $names) {
+                if (-not (Test-ZipEntrySafeName $name)) {
+                    Write-Host "  Refusing TensorRT entry '$name'." -ForegroundColor Red
+                    exit 1
+                }
             }
-            $wheel = Get-Item (Join-Path $tensorRtDir $wheelEntry.Name)
+            if ($wheelEntry.Name -notmatch '\.whl$') {
+                Write-Host "  Refusing TensorRT wheel name '$($wheelEntry.Name)'." -ForegroundColor Red
+                exit 1
+            }
         } finally { $zip.Dispose() }
+        # The zip is closed before the second open. Only the file names above are written, under bin\tensorrt\.
+        Expand-NamedZipEntries $TensorRtZip $tensorRtDir $names | Out-Null
+        $wheel = Get-Item (Join-Path $tensorRtDir $wheelEntry.Name)
+        foreach ($name in $names) { Write-Host "  bin\tensorrt\$name" }
     }
 }
 
@@ -157,29 +165,64 @@ Write-Host "4. cuDLA runtime (from NVIDIA's public CUDA redistributables) ..."
 if (Test-Path $cudlaDll) {
     Write-Host "  bin\cudla\bin\arm64\cudla.dll already present; skipping."
 } elseif ($PSCmdlet.ShouldProcess("cuDLA $CudaVersion", 'download, SHA-256 check and unpack into bin\cudla\')) {
+    if ($CudaVersion -notmatch '^\d+\.\d+\.\d+$') {
+        Write-Host "  Refusing CUDA version '$CudaVersion'. Expected a version like 13.5.25." -ForegroundColor Red
+        exit 1
+    }
     $manifestUrl = "$redistBase/redistrib_$CudaVersion.json"
+    $manifestUri = $null
+    if (-not [Uri]::TryCreate($manifestUrl, [UriKind]::Absolute, [ref]$manifestUri) -or $manifestUri.Scheme -ne 'https' -or $manifestUri.IdnHost -ne 'developer.download.nvidia.com') {
+        Write-Host "  Refusing the cuDLA manifest URL." -ForegroundColor Red
+        exit 1
+    }
     Write-Host "  Reading $manifestUrl ..."
     $manifest = Invoke-RestMethod $manifestUrl -TimeoutSec 120
     $entry = $manifest.libcudla.'windows-arm64'
     if (-not $entry) { Write-Host "  libcudla for windows-arm64 not found in NVIDIA's manifest for CUDA $CudaVersion." -ForegroundColor Red; exit 1 }
-    $zipUrl = "$redistBase/$($entry.relative_path)"
-    $tmpZip = Join-Path $env:TEMP "libcudla-$CudaVersion.zip"
-    Write-Host "  Downloading $zipUrl (SHA-256 from the manifest: $($entry.sha256)) ..."
-    & curl.exe -L --fail -s -S -C - -o $tmpZip $zipUrl
-    $got = (Get-FileHash $tmpZip -Algorithm SHA256).Hash.ToLower()
-    if ($got -ne ([string]$entry.sha256).ToLower()) {
-        Write-Host "  SHA-256 mismatch for cuDLA (got $got). Nothing was unpacked; re-run to resume the download." -ForegroundColor Red
+    $relative = [string]$entry.relative_path
+    if ($relative -match '^[\\/]' -or $relative.Contains('..') -or $relative.Contains(':') -or $relative -notmatch '^[A-Za-z0-9][A-Za-z0-9._+/-]*$') {
+        Write-Host "  Refusing the cuDLA path from the manifest." -ForegroundColor Red
         exit 1
     }
-    $tmpDir = Join-Path $env:TEMP "libcudla-$CudaVersion"
-    Expand-Archive -Force $tmpZip $tmpDir
-    $found = Get-ChildItem $tmpDir -Recurse -Filter 'cudla.dll' | Select-Object -First 1
-    if (-not $found) { Write-Host "  cudla.dll not found inside the downloaded archive." -ForegroundColor Red; exit 1 }
-    $binDir = Split-Path (Split-Path $found.FullName -Parent) -Parent
-    $destBin = Join-Path $root 'bin\cudla\bin'
-    New-Item -ItemType Directory -Force (Split-Path $destBin -Parent) | Out-Null
-    Copy-Item -Recurse -Force $binDir $destBin
-    Write-Host "  cuDLA unpacked to bin\cudla\ (SHA-256 verified)."
+    if (-not (Test-Sha256String ([string]$entry.sha256))) {
+        Write-Host "  The cuDLA manifest has no SHA-256, so nothing was downloaded." -ForegroundColor Red
+        exit 1
+    }
+    $zipUrl = "$redistBase/$relative"
+    $zipUri = $null
+    if (-not [Uri]::TryCreate($zipUrl, [UriKind]::Absolute, [ref]$zipUri) -or $zipUri.Scheme -ne 'https' -or $zipUri.IdnHost -ne 'developer.download.nvidia.com' -or $zipUri.UserInfo) {
+        Write-Host "  Refusing the cuDLA download URL." -ForegroundColor Red
+        exit 1
+    }
+    $nvidiaPolicy = Get-DownloadPolicy 'https://developer.download.nvidia.com'
+    $tmpZip = Join-Path $env:TEMP "libcudla-$CudaVersion.zip"
+    Write-Host "  Downloading cuDLA (SHA-256 from the manifest) ..."
+    $download = Invoke-ResumableDownload $zipUri.AbsoluteUri $tmpZip $nvidiaPolicy 1
+    if ($download.ExitCode -ne 0 -or -not (Test-RedirectTarget $download.EffectiveUrl $nvidiaPolicy)) {
+        if (Test-Path -LiteralPath $tmpZip) { Remove-Item -LiteralPath $tmpZip -Force -ErrorAction SilentlyContinue }
+        Write-Host "  The cuDLA download failed or left https://developer.download.nvidia.com. Nothing was unpacked." -ForegroundColor Red
+        exit 1
+    }
+    $got = (Get-FileHash $tmpZip -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne ([string]$entry.sha256).ToLower()) {
+        Write-Host "  SHA-256 mismatch for cuDLA. Nothing was unpacked; re-run to resume the download." -ForegroundColor Red
+        exit 1
+    }
+    # A fresh, randomly named folder: nothing another process left in %TEMP% can be picked up as cudla.dll.
+    $tmpDir = Join-Path $env:TEMP ("libcudla-$CudaVersion-" + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Path $tmpDir -ErrorAction Stop | Out-Null
+        Expand-ZipSafe $tmpZip $tmpDir
+        $found = @(Get-ChildItem -LiteralPath $tmpDir -Recurse -Filter 'cudla.dll' -File)
+        if ($found.Count -ne 1) { Write-Host "  Expected exactly one cudla.dll inside the downloaded archive, found $($found.Count)." -ForegroundColor Red; exit 1 }
+        $binDir = Split-Path (Split-Path $found[0].FullName -Parent) -Parent
+        $destBin = Join-Path $root 'bin\cudla\bin'
+        New-Item -ItemType Directory -Force (Split-Path $destBin -Parent) | Out-Null
+        Copy-Item -Recurse -Force $binDir $destBin
+        Write-Host "  cuDLA unpacked to bin\cudla\ (SHA-256 verified)."
+    } finally {
+        if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 # --- 5. Python environment + requirements (TensorRT wheel from the zip, not PyPI) ---
@@ -203,10 +246,22 @@ if ($envReady) {
     $req = Join-Path $root 'services\requirements.txt'
     if ($uv) {
         & uv pip install --python $venvPython -r $req
-        if ($wheelNow) { & uv pip install --python $venvPython $wheelNow.FullName }
+        if ($wheelNow) {
+            if (-not (Test-ZipEntrySafeName $wheelNow.Name) -or $wheelNow.Name -notmatch '\.whl$') {
+                Write-Host "  Refusing to install '$($wheelNow.Name)'. Only the TensorRT wheel name is installed, and it is not run as a program." -ForegroundColor Red
+                exit 1
+            }
+            & uv pip install --python $venvPython $wheelNow.FullName
+        }
     } else {
         & $venvPython -m pip install -r $req
-        if ($wheelNow) { & $venvPython -m pip install $wheelNow.FullName }
+        if ($wheelNow) {
+            if (-not (Test-ZipEntrySafeName $wheelNow.Name) -or $wheelNow.Name -notmatch '\.whl$') {
+                Write-Host "  Refusing to install '$($wheelNow.Name)'. Only the TensorRT wheel name is installed, and it is not run as a program." -ForegroundColor Red
+                exit 1
+            }
+            & $venvPython -m pip install $wheelNow.FullName
+        }
     }
     Write-Host "  Installed services\requirements.txt plus the TensorRT wheel from bin\tensorrt\."
 }
@@ -231,6 +286,10 @@ if ($AllModels) {
 $weightsDir = Join-Path $servicesDir 'weights'
 foreach ($w in $weightRepos) {
     $dest = Join-Path $weightsDir $w.Slug
+    if ($w.Repo -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$') {
+        Write-Host "  Refusing weight repo '$($w.Repo)'." -ForegroundColor Red
+        exit 1
+    }
     if (Test-Path (Join-Path $dest $w.Marker)) {
         Write-Host "  $($w.Repo): already downloaded; skipping."
         continue
@@ -239,7 +298,8 @@ foreach ($w in $weightRepos) {
         if (-not (Test-Path $venvPython)) { Write-Host "  services\.venv is missing, so weights cannot be downloaded yet (see step 5)." -ForegroundColor Red; exit 1 }
         New-Item -ItemType Directory -Force $dest | Out-Null
         $env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
-        & $venvPython -c "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1], local_dir=sys.argv[2])" $w.Repo $dest
+        $env:HF_ENDPOINT = 'https://huggingface.co'
+        & $venvPython -c "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1], local_dir=sys.argv[2], endpoint='https://huggingface.co')" $w.Repo $dest
         if (-not $?) { Write-Host "  Download of $($w.Repo) did not finish. Run this command again to resume it." -ForegroundColor Red; exit 1 }
         Write-Host "  $($w.Repo): ok"
     }

@@ -69,6 +69,26 @@ class SafeTensorsTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
 
+class ConfineTests(unittest.TestCase):
+    def test_cache_names_cannot_leave_the_services_folder(self) -> None:
+        from npu.dla import confine
+        from npu.build import _CACHE_KEY
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "cache"
+            cache.mkdir()
+            kept = cache / "model.dla"
+            kept.write_bytes(b"dla")
+            self.assertEqual(confine(cache, "model.dla"), kept.resolve())
+            with self.assertRaises(ValueError):
+                confine(cache, "../secret.dla")
+            with self.assertRaises(ValueError):
+                confine(root, root.parent / "outside.bin")
+        self.assertIsNone(_CACHE_KEY.fullmatch("../secret"))
+        self.assertIsNotNone(_CACHE_KEY.fullmatch("bge-reranker-v2-m3_T256_L0-12"))
+
+
 class BucketTests(unittest.TestCase):
     def test_pinned_bucket_is_not_unloaded(self) -> None:
         buckets = _Buckets(_Dev(), {})

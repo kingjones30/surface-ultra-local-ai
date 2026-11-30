@@ -12,6 +12,10 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
 if (-not $Base) { $Base = "$(Get-RouterBase $settings)/v1" }
+if ($Base -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?(/|$)') {
+    Write-Host "Refusing base '$Base'. The benchmark only talks to 127.0.0.1 or localhost." -ForegroundColor Red
+    exit 1
+}
 $routerBase = $Base -replace '/v1$', ''
 
 $routerOk = $false

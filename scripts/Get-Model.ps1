@@ -1,6 +1,6 @@
 # Downloads one recipe's files (model, projector, draft) from Hugging Face into
-# the models folder, with resume and SHA-256 checks. Files already present with
-# the right size are skipped.
+# the models folder, with resume and SHA-256 checks. A file already on disk is
+# kept only when its size and SHA-256 both match the catalog.
 #   .\scripts\Get-Model.ps1 -List
 #   .\scripts\Get-Model.ps1 -Recipe minicpm-v-4.7-fast
 param(
@@ -22,9 +22,18 @@ if ($List -or -not $Recipe) {
     return
 }
 
+if (-not (Test-RecipeId $Recipe)) {
+    Write-Host "Recipe id '$Recipe' is not a valid id. Use letters, digits, '.', '_' or '-'." -ForegroundColor Red
+    exit 1
+}
 $entry = $catalog.recipes | Where-Object { $_.id -eq $Recipe }
 if (-not $entry) {
     Write-Host "No recipe named '$Recipe'. Run .\scripts\Get-Model.ps1 -List to see the recipes." -ForegroundColor Red
+    exit 1
+}
+$policy = Get-DownloadPolicy $DownloadBase
+if (-not $policy) {
+    Write-Host "Refusing download base '$DownloadBase'. Model files are downloaded over HTTPS from huggingface.co only." -ForegroundColor Red
     exit 1
 }
 if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
@@ -40,21 +49,45 @@ function Get-FileLengthLiteral([string]$Path) {
 }
 
 foreach ($file in $entry.files) {
-    $dst = Get-RecipeFilePath $settings $file
+    if (-not (Test-Sha256String ([string]$file.sha256))) {
+        Write-Host "$($file.saveAs): refusing to download a file that has no SHA-256." -ForegroundColor Red
+        exit 1
+    }
+    if (-not (Test-SaveAsName ([string]$file.saveAs))) {
+        Write-Host "Refusing saveAs '$($file.saveAs)'. It must be a file name in the models folder, not a path." -ForegroundColor Red
+        exit 1
+    }
+    $dst = Get-RecipeDownloadPath $settings $file
+    if (-not $dst) {
+        Write-Host "Refusing saveAs '$($file.saveAs)'. The file would not stay in the models folder." -ForegroundColor Red
+        exit 1
+    }
+    $url = Get-ModelFileUrl $DownloadBase ([string]$file.repo) ([string]$file.path)
+    if (-not $url) {
+        Write-Host "$($file.saveAs): refusing the download URL. Repo and path must stay on https://huggingface.co." -ForegroundColor Red
+        exit 1
+    }
     $part = "$dst.part"
     $expectedSize = [int64]$file.size
+    if ($expectedSize -lt 1) {
+        Write-Host "$($file.saveAs): refusing a file with no size in the catalog." -ForegroundColor Red
+        exit 1
+    }
+    $expectedHash = ([string]$file.sha256).ToLower()
     $dstLiteral = ConvertTo-ExtendedPath $dst
     $partLiteral = ConvertTo-ExtendedPath $part
     $parent = Split-Path -Parent $dst
     if ($parent) { New-Item -ItemType Directory -Force -Path (ConvertTo-ExtendedPath $parent) | Out-Null }
     $dstLen = Get-FileLengthLiteral $dst
     if ($null -ne $dstLen -and $dstLen -eq $expectedSize) {
-        Write-Host "$($file.saveAs): already present"
-        continue
+        $got = (Get-FileHash -LiteralPath $dstLiteral -Algorithm SHA256).Hash.ToLower()
+        if ($got -eq $expectedHash) {
+            Write-Host "$($file.saveAs): already present"
+            continue
+        }
+        Write-Host "$($file.saveAs): the file on disk does not match the catalog SHA-256, so it will be downloaded again."
+        Remove-Item -LiteralPath $dstLiteral -Force -ErrorAction SilentlyContinue
     }
-    $segments = $file.path -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }
-    $baseUrl = $DownloadBase.TrimEnd('/')
-    $url = "$baseUrl/$($file.repo)/resolve/main/$($segments -join '/')"
     for ($try = 1; $try -le 60; $try++) {
         $have = Get-FileLengthLiteral $part
         if ($null -eq $have) { $have = [int64]0 }
@@ -65,8 +98,13 @@ foreach ($file in $entry.files) {
         }
         if ($have -eq $expectedSize) { break }
         Write-Host ("{0:HH:mm:ss} {1}: attempt {2}, have {3:N0} of {4:N0} MB" -f (Get-Date), $file.saveAs, $try, ($have / 1MB), ($expectedSize / 1MB))
-        & curl.exe -L --fail -s -S -C - --speed-limit $MinBytesPerSec --speed-time 30 -o $partLiteral $url
-        $curlExit = $LASTEXITCODE
+        $download = Invoke-ResumableDownload $url $partLiteral $policy $MinBytesPerSec
+        $curlExit = $download.ExitCode
+        if ($curlExit -eq 0 -and -not (Test-RedirectTarget $download.EffectiveUrl $policy)) {
+            Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue
+            Write-Host "$($file.saveAs): refusing a redirect off https://huggingface.co (or onto another scheme)." -ForegroundColor Red
+            exit 1
+        }
         $after = Get-FileLengthLiteral $part
         if ($null -eq $after) { $after = [int64]0 }
         if ($curlExit -eq 0 -and $after -eq $expectedSize) { break }
@@ -89,14 +127,12 @@ foreach ($file in $entry.files) {
         Write-Host "$($file.saveAs): download incomplete (size does not match the catalog). Run this command again to resume." -ForegroundColor Red
         exit 1
     }
-    if ($file.sha256) {
-        $got = (Get-FileHash -LiteralPath $partLiteral -Algorithm SHA256).Hash.ToLower()
-        if ($got -ne ([string]$file.sha256).ToLower()) {
-            Write-Host "$($file.saveAs): SHA-256 mismatch. Got $got, expected $($file.sha256). The partial file is kept at $part" -ForegroundColor Red
-            exit 1
-        }
-        Write-Host "$($file.saveAs): SHA-256 verified"
+    $got = (Get-FileHash -LiteralPath $partLiteral -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $expectedHash) {
+        Write-Host "$($file.saveAs): SHA-256 mismatch. The partial file was kept and was not installed." -ForegroundColor Red
+        exit 1
     }
+    Write-Host "$($file.saveAs): SHA-256 verified"
     Move-Item -LiteralPath $partLiteral -Destination $dstLiteral -Force
     Write-Host "$($file.saveAs): ok"
 }

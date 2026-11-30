@@ -5,14 +5,129 @@
 #   python scripts\copilot_provider.py --list
 #   python scripts\copilot_provider.py --remove --name "MiniCPM-V 4.7 fast" --model minicpm-v-4.7-fast
 import argparse
+import ctypes
 import datetime as dt
 import json
+import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+import urllib.parse
 import uuid
 from pathlib import Path
+
+_RECIPE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_PROVIDER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
+
+
+def valid_label(text: str, limit: int) -> bool:
+    if not text or len(text) > limit:
+        return False
+    return all(" " <= ch != "\x7f" and ch not in "\r\n" for ch in text)
+
+
+def valid_base_url(url: str) -> bool:
+    """Only this PC's router. A provider must not point Copilot at another host."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme != "http" or parts.username or parts.password or parts.query or parts.fragment:
+        return False
+    host = (parts.hostname or "").lower()
+    if host not in ("127.0.0.1", "localhost") or parts.port is None:
+        return False
+    if not 1 <= parts.port <= 65535:
+        return False
+    return parts.path.rstrip("/") in ("", "/v1")
+
+
+def valid_db_path(text: str) -> bool:
+    return bool(text) and "\x00" not in text and "\r" not in text and "\n" not in text
+
+
+def _dacl_pointer(path: Path):
+    """Return (security descriptor, dacl pointer). The caller frees the descriptor."""
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.GetNamedSecurityInfoW.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    adv.GetNamedSecurityInfoW.restype = ctypes.c_uint32
+    dacl_info = 0x4
+    owner = ctypes.c_void_p()
+    group = ctypes.c_void_p()
+    dacl = ctypes.c_void_p()
+    sacl = ctypes.c_void_p()
+    descriptor = ctypes.c_void_p()
+    rc = adv.GetNamedSecurityInfoW(
+        str(path), 1, dacl_info,
+        ctypes.byref(owner), ctypes.byref(group), ctypes.byref(dacl), ctypes.byref(sacl),
+        ctypes.byref(descriptor),
+    )
+    if rc != 0:
+        raise OSError(rc, "could not read file permissions")
+    return descriptor, dacl
+
+
+def copy_with_same_permissions(src: Path, dst: Path) -> None:
+    """Copy the database and put the same DACL on the backup, so it is not more open than the original."""
+    shutil.copy2(src, dst)
+    if os.name != "nt":
+        os.chmod(dst, src.stat().st_mode & 0o777)
+        return
+    descriptor, _dacl = _dacl_pointer(src)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    try:
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        # Copy the DACL itself. A protected DACL would drop the inherited-ACE flags and no longer match.
+        adv.SetFileSecurityW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p]
+        adv.SetFileSecurityW.restype = ctypes.c_int
+        if not adv.SetFileSecurityW(str(dst), 0x4, descriptor):
+            err = ctypes.get_last_error()
+            dst.unlink(missing_ok=True)
+            raise OSError(err, "could not keep the backup permissions")
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+def dacl_sddl(path: Path) -> str:
+    """DACL as text, for tests. Empty when the platform cannot read it."""
+    if os.name != "nt":
+        return oct(path.stat().st_mode & 0o777)
+    descriptor, _dacl = _dacl_pointer(path)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_wchar_p), ctypes.POINTER(ctypes.c_uint32),
+    ]
+    adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = ctypes.c_int
+    text = ctypes.c_wchar_p()
+    try:
+        ok = adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor, 1, 0x4, ctypes.byref(text), None,
+        )
+        if not ok:
+            return ""
+        return text.value or ""
+    finally:
+        if text:
+            kernel.LocalFree(text)
+        kernel.LocalFree(descriptor)
+
+
+def open_readonly(db: Path) -> sqlite3.Connection:
+    uri = db.resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
 
 
 def copilot_running():
@@ -109,23 +224,22 @@ def main():
     a = ap.parse_args()
 
     db = Path(a.db)
+    if not valid_db_path(str(db)):
+        print("The database path is not valid.", file=sys.stderr)
+        return 1
     if a.list:
         if not db.exists():
             print("[]")
             return 0
         try:
-            con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+            con = open_readonly(db)
         except sqlite3.Error:
-            try:
-                con = sqlite3.connect(db)
-                con.execute("PRAGMA query_only = ON")
-            except sqlite3.Error as exc:
-                print(f"Could not read the Copilot database: {exc}", file=sys.stderr)
-                return 1
+            print("Could not read the Copilot database.", file=sys.stderr)
+            return 1
         try:
             print(json.dumps(list_providers(con), indent=2))
-        except sqlite3.Error as exc:
-            print(f"Could not read the Copilot provider list: {exc}", file=sys.stderr)
+        except sqlite3.Error:
+            print("Could not read the Copilot provider list.", file=sys.stderr)
             return 1
         finally:
             con.close()
@@ -144,6 +258,15 @@ def main():
         if not (a.id or a.name or a.model):
             print("Pass --id, --name, or --model to say which provider to remove.", file=sys.stderr)
             return 1
+        if a.id and not _PROVIDER_ID.fullmatch(a.id):
+            print("The provider id is not valid.", file=sys.stderr)
+            return 1
+        if a.name and not valid_label(a.name, 80):
+            print("The provider name is not valid.", file=sys.stderr)
+            return 1
+        if a.model and not _RECIPE_ID.fullmatch(a.model):
+            print("The model id is not valid.", file=sys.stderr)
+            return 1
         con = sqlite3.connect(db)
         try:
             ids = matching_provider_ids(con.cursor(), a.id, a.name or "", a.model or "")
@@ -153,7 +276,7 @@ def main():
             print("No matching provider to remove.")
             return 0
         backup = db.with_name(f"data.db.backup-{dt.datetime.now():%Y%m%d-%H%M%S}")
-        shutil.copy2(db, backup)
+        copy_with_same_permissions(db, backup)
         con = sqlite3.connect(db)
         try:
             removed = remove_providers(con, a.id, a.name or "", a.model or "")
@@ -167,11 +290,23 @@ def main():
     if not a.name or not a.model or not a.display:
         print("--name, --model, and --display are required to add a provider.", file=sys.stderr)
         return 1
+    if not valid_label(a.name, 80) or not valid_label(a.display, 120):
+        print("The provider name or display name is not valid.", file=sys.stderr)
+        return 1
+    if not _RECIPE_ID.fullmatch(a.model):
+        print("The model id is not valid.", file=sys.stderr)
+        return 1
+    if not valid_base_url(a.base_url):
+        print("The base URL must be http://127.0.0.1:<port>/v1 or http://localhost:<port>/v1.", file=sys.stderr)
+        return 1
+    if not 1 <= a.max_prompt <= 1_048_576 or not 1 <= a.max_output <= 131_072:
+        print("The token limits are out of range.", file=sys.stderr)
+        return 1
 
     now_dt = dt.datetime.now(dt.timezone.utc)
     now = now_dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now_dt.microsecond // 1000:03d}Z"
     backup = db.with_name(f"data.db.backup-{dt.datetime.now():%Y%m%d-%H%M%S}")
-    shutil.copy2(db, backup)
+    copy_with_same_permissions(db, backup)
 
     con = sqlite3.connect(db)
     cur = con.cursor()

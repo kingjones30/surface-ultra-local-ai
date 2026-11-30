@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .dla import LAB, DlaChain, DlaDevice, keep_awake
+from .dla import LAB, DlaChain, DlaDevice, confine, keep_awake
 
 MANIFEST = LAB / "cache" / "services.json"
 
@@ -52,7 +52,7 @@ class _Buckets:
     def chain(self, T: int) -> DlaChain:
         with self._mu:
             if T not in self.chains:
-                blobs = [(LAB / "cache" / f).read_bytes() for f in self.files[T]]
+                blobs = [confine(LAB / "cache", f).read_bytes() for f in self.files[T]]
                 self.chains[T] = DlaChain(self.dev, blobs, chain_input="x", shared=("mask",))
             self.last_used[T] = time.monotonic()
             return self.chains[T]
@@ -79,11 +79,12 @@ class _LlamaCore:
         from tokenizers import Tokenizer  # noqa: PLC0415
         from .llama_family import MASK_NEG, LlamaWeights, _rms  # noqa: PLC0415
         self.entry, self.lock, self._rms, self.neg = entry, lock, _rms, MASK_NEG
-        self.w = LlamaWeights(entry["weights"])
+        weights = confine(LAB, entry["weights"])
+        self.w = LlamaWeights(weights)
         self.res_scale = entry["res_scale"]
         self.pooling = entry.get("pooling") or ("last" if self.w.causal else "mean")
         self.b = _Buckets(dev, entry["buckets"])
-        self.tok = Tokenizer.from_file(str(Path(entry["weights"]) / "tokenizer.json"))
+        self.tok = Tokenizer.from_file(str(weights / "tokenizer.json"))
         self.tok.enable_truncation(max_length=entry.get("max_length", self.b.sizes[-1]))
         self.norm = self.w.t("norm.weight")
         self.max_tokens = self.b.sizes[-1]
@@ -161,10 +162,11 @@ class NpuXlmrReranker:
         from tokenizers import Tokenizer  # noqa: PLC0415
         from .xlmr import CpuParts, XlmrWeights, additive_mask  # noqa: PLC0415
         self.entry, self.lock = entry, lock
-        self.w = XlmrWeights(entry["weights"])
+        weights = confine(LAB, entry["weights"])
+        self.w = XlmrWeights(weights)
         self.cpu, self.additive_mask = CpuParts(self.w), additive_mask
         self.b = _Buckets(dev, entry["buckets"])
-        self.tok = Tokenizer.from_file(str(Path(entry["weights"]) / "tokenizer.json"))
+        self.tok = Tokenizer.from_file(str(weights / "tokenizer.json"))
         self.tok.enable_truncation(max_length=entry.get("max_length", 1024))
         self.max_tokens = self.b.sizes[-1]
 

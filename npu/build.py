@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Callable
 
-from .dla import LAB, DlaBuildError, compile_loadable, tensorrt
+_CACHE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,120}$")
+
+from .dla import LAB, DlaBuildError, compile_loadable, confine, tensorrt
 
 CACHE = LAB / "cache"
 
@@ -26,6 +29,8 @@ def _driver_version() -> str:
 
 def compile_cached(key: str, make_onnx: Callable[[], bytes], log=print) -> bytes:
     """`key` names the artefact (e.g. 'bge-reranker-v2-m3_T256_L0-12'); the ONNX bytes' hash guards against stale files."""
+    if not _CACHE_KEY.fullmatch(key):
+        raise ValueError("cache key is not a file name")
     CACHE.mkdir(parents=True, exist_ok=True)
     onnx_bytes = make_onnx()
     tag = hashlib.sha256(onnx_bytes).hexdigest()[:16] + "_trt" + tensorrt().__version__ + "_drv" + _driver_version()
@@ -47,7 +52,7 @@ def load_or_compile(key: str, make_onnx: Callable[[], bytes], log=print) -> byte
         import onnx  # noqa: F401, PLC0415
         tensorrt()
     except Exception:  # noqa: BLE001
-        blob = CACHE / f"{key}.dla"
+        blob = confine(CACHE, f"{key}.dla")
         if not blob.exists():
             raise DlaBuildError(f"{blob} is missing; build it with .\\scripts\\Setup-NPU.ps1 (npu\\build_service_models.py)") from None
         return blob.read_bytes()

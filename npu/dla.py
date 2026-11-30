@@ -32,6 +32,19 @@ SERVICES_DIR = Path(os.path.expandvars(
 LAB = SERVICES_DIR  # name kept for the modules that build paths from it (cache\ and weights\ below)
 
 
+def confine(root: Path, candidate: str | Path) -> Path:
+    """Resolve candidate under root. Absolute paths are allowed only when they stay inside root."""
+    root_r = root.resolve()
+    raw = Path(candidate)
+    if not str(candidate) or "\x00" in str(candidate) or any(part == ".." for part in raw.parts):
+        raise ValueError("path escapes the services folder")
+    full = raw if raw.is_absolute() else root_r / raw
+    full_r = full.resolve()
+    if full_r != root_r and root_r not in full_r.parents:
+        raise ValueError("path escapes the services folder")
+    return full_r
+
+
 def _first_existing(*candidates):
     for c in candidates:
         if c is not None and Path(c).exists():

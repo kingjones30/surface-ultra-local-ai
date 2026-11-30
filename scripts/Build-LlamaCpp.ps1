@@ -113,19 +113,21 @@ try {
         "-DLLAMA_BUILD_COMMIT=$pinnedCommit"
     )
     $buildScript = Join-Path $SourceDir 'build-run.cmd'
+    # cmd.exe reads this file. Every path is quoted, and % and ! are escaped, so a path cannot start another command.
+    $quotedConfigure = ($configureArgs | ForEach-Object { Format-CmdExeArg $_ }) -join ' '
     $lines = @(
         '@echo off',
-        "call `"$vcvars`" arm64",
-        "set `"CUDA_PATH=$CudaRoot`"",
-        "set `"PATH=$CudaRoot\bin;$CudaRoot\bin\arm64;%PATH%`"",
-        "cd /d `"$repoDir`"",
-        "cmake $($configureArgs -join ' ')",
+        "call $(Format-CmdExeArg $vcvars) arm64",
+        (Format-CmdSet 'CUDA_PATH' $CudaRoot),
+        (Format-CmdSet 'PATH' "$CudaRoot\bin;$CudaRoot\bin\arm64;" 'PATH'),
+        "cd /d $(Format-CmdExeArg $repoDir)",
+        "cmake $quotedConfigure",
         'if errorlevel 1 exit /b 1',
         "cmake --build build-cuda --config Release --target llama-server llama-bench llama-perplexity llama-quantize -j $Jobs",
         'exit /b %errorlevel%'
     )
     Set-Content -Path $buildScript -Value $lines -Encoding ascii
-    & cmd.exe /c $buildScript
+    & cmd.exe /c (Format-CmdExeArg $buildScript)
     if ($LASTEXITCODE -ne 0) { Write-Host "Build failed. See the output above." -ForegroundColor Red; exit 1 }
 
     # --- Copy the binaries next to where the scripts expect them ---

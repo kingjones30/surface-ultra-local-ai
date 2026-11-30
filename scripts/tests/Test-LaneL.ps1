@@ -271,13 +271,14 @@ try {
         recipes = @(@{
             id = 'tiny'
             title = 'Tiny'
-            files = @(@{ role = 'model'; repo = 'local'; path = 'tiny.bin'; saveAs = 'tiny.bin'; size = $body.Length })
+            files = @(@{ role = 'model'; repo = 'local/tiny'; path = 'tiny.bin'; saveAs = 'tiny.bin'; size = $body.Length; sha256 = '9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab' })
         })
     } | ConvertTo-Json -Depth 6
     Set-Content -LiteralPath (Join-Path $downloadWork 'recipes\catalog.json') -Value $catalog -Encoding utf8
     $getModel = Join-Path $downloadWork 'scripts\Get-Model.ps1'
     $dest = Join-Path $downloadWork 'models\tiny.bin'
     $part = "$dest.part"
+    $env:SURFACE_ULTRA_ALLOW_LOOPBACK_DOWNLOAD = '1'
 
     Set-Content -LiteralPath $part -Value 'TOO-BIG-PARTIAL-FILE' -Encoding ascii
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
@@ -310,6 +311,7 @@ try {
     Fail 'Get-Model' $_.Exception.Message
 } finally {
     if ($http) { try { $http.Stop() } catch {}; try { $http.Dispose() } catch {} }
+    Remove-Item Env:SURFACE_ULTRA_ALLOW_LOOPBACK_DOWNLOAD -ErrorAction SilentlyContinue
     Remove-Work $downloadWork
 }
 

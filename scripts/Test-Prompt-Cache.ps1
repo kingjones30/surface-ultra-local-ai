@@ -13,13 +13,24 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
 if (-not $Base) { $Base = "$(Get-RouterBase $settings)/v1" }
+if ($Base -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?(/|$)') {
+    Write-Host "Refusing base '$Base'. The prompt-cache check only talks to 127.0.0.1 or localhost." -ForegroundColor Red
+    exit 1
+}
 $headers = @{}; if ($Key) { $headers.Authorization = "Bearer $Key" }
 $rules = (1..60 | ForEach-Object { "Rule ${_}: when the user asks about topic $_, answer in plain English, cite the rule number, and keep the answer under 80 words." }) -join "`n"
 $system = "You are a careful assistant for a home lab.`n$rules"
 function Send-Chat($messages) {
     $body = @{ model = $Model; messages = $messages; max_tokens = $MaxTokens; temperature = 0 } | ConvertTo-Json -Depth 6
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $r = Invoke-RestMethod "$Base/chat/completions" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 900
+    try {
+        $r = Invoke-RestMethod "$Base/chat/completions" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 900
+    } catch {
+        $msg = [string]$_.Exception.Message
+        if ($Key) { $msg = $msg.Replace($Key, '<redacted>') }
+        Write-Host "The prompt-cache request failed: $msg" -ForegroundColor Red
+        exit 1
+    }
     $cached = $null
     if ($r.usage.prompt_tokens_details -and $null -ne $r.usage.prompt_tokens_details.cached_tokens) { $cached = [int]$r.usage.prompt_tokens_details.cached_tokens }
     elseif ($r.timings -and $null -ne $r.timings.cache_n) { $cached = [int]$r.timings.cache_n }

@@ -14,10 +14,14 @@ if ($Remove) {
     Write-Host "Removed $linkPath"
     return
 }
+if ($settings.ListenAddress -ne '127.0.0.1') {
+    Write-Host "WARNING: settings ListenAddress is $($settings.ListenAddress), not 127.0.0.1. The startup shortcut starts the router with that address. 0.0.0.0 listens on every network interface. Prefer 127.0.0.1." -ForegroundColor Yellow
+}
 $shell = New-Object -ComObject WScript.Shell
 $s = $shell.CreateShortcut($linkPath)
 $s.TargetPath = 'powershell.exe'
-$s.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\Start-Local-Models.ps1`""
+$startScript = Join-Path $PSScriptRoot 'Start-Local-Models.ps1'
+$s.Arguments = Format-ProcessArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $startScript)
 $s.WorkingDirectory = $settings.RepoRoot
 $s.WindowStyle = 7
 $s.Description = 'Start the local model router at sign-in'

@@ -124,20 +124,34 @@ function Get-RecipeFilePath($Settings, $File) {
     $abs = ''
     if ($File.PSObject.Properties.Name -contains 'absolutePath') { $abs = [string]$File.absolutePath }
     if (-not [string]::IsNullOrWhiteSpace($abs)) {
+        # An imported model may live outside the models folder. It may not be a relative path,
+        # and it may not contain '..', so a recipe cannot climb out of a folder it named.
+        if (-not (Test-AbsoluteModelPath $abs)) { return $null }
         return (ConvertTo-AbsolutePath $abs $Settings.RepoRoot)
     }
-    Join-Path $Settings.ModelsDir ([string]$File.saveAs)
+    $name = [string]$File.saveAs
+    if (-not (Test-SaveAsName $name)) { return $null }
+    $dest = Join-Path $Settings.ModelsDir $name
+    if (-not (Test-PathUnderRoot $dest $Settings.ModelsDir)) { return $null }
+    return $dest
 }
 
 function Test-RecipeFilesPresent($Settings, $Recipe) {
-    foreach ($f in $Recipe.files) {
-        if (-not (Test-Path -LiteralPath (Get-RecipeFilePath $Settings $f))) { return $false }
+    if (-not (Test-RecipeId ([string]$Recipe.id))) { return $false }
+    $files = @($Recipe.files)
+    if ($files.Count -eq 0) { return $false }
+    foreach ($f in $files) {
+        $path = Get-RecipeFilePath $Settings $f
+        if (-not $path) { return $false }
+        if (-not (Test-Path -LiteralPath $path)) { return $false }
     }
     return $true
 }
 
 function Format-PresetPath([string]$Path) {
-    if ($Path -match '[\s#;"]') { return '"' + ($Path.Replace('"', '\"')) + '"' }
+    # A new line in a path would start a new ini key, which is how a recipe would add a router flag.
+    if ([string]::IsNullOrEmpty($Path) -or $Path -match '[\r\n\x00]') { return $null }
+    if ($Path -match '[\s#;"&|`$]') { return '"' + ($Path.Replace('"', '\"')) + '"' }
     return $Path
 }
 
@@ -145,7 +159,14 @@ function Format-PresetPath([string]$Path) {
 # is what Start-Process and ProcessStartInfo must receive on Windows PowerShell 5.1.
 function Format-WindowsArg([string]$Arg) {
     if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
-    if ($Arg -notmatch "[\t\n\v\f `"]") { return $Arg }
+    $needsQuote = $false
+    foreach ($ch in $Arg.ToCharArray()) {
+        if ($ch -eq ' ' -or $ch -eq '"' -or $ch -eq "`t" -or $ch -eq "`n" -or $ch -eq "`v" -or $ch -eq "`f" -or $ch -eq '&' -or $ch -eq ';' -or $ch -eq '|' -or $ch -eq '`' -or $ch -eq '$') {
+            $needsQuote = $true
+            break
+        }
+    }
+    if (-not $needsQuote) { return $Arg }
     $out = '"'
     $slashes = 0
     foreach ($ch in $Arg.ToCharArray()) {
@@ -268,20 +289,37 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
         $recipeProp = $Overrides.PSObject.Properties[$Recipe.id]
         if ($recipeProp) { $recipeOv = $recipeProp.Value }
     }
-    foreach ($prop in $Recipe.preset.PSObject.Properties) {
-        $value = $prop.Value
-        if ($null -ne $recipeOv) {
-            $ov = $recipeOv.PSObject.Properties[$prop.Name]
-            if ($ov -and $null -ne $ov.Value) { $value = $ov.Value }
+    if ($null -ne $Recipe.preset) {
+        foreach ($prop in $Recipe.preset.PSObject.Properties) {
+            if (-not (Test-PresetKey $prop.Name)) {
+                Write-Warning "Skipping preset key '$($prop.Name)'. It is not one of the allowed router preset keys."
+                continue
+            }
+            $value = $prop.Value
+            if ($null -ne $recipeOv) {
+                $ov = $recipeOv.PSObject.Properties[$prop.Name]
+                if ($ov -and $null -ne $ov.Value) { $value = $ov.Value }
+            }
+            if (-not (Test-PresetScalar $value)) {
+                Write-Warning "Skipping preset key '$($prop.Name)' because the value is not a single safe setting."
+                continue
+            }
+            $entries += [pscustomobject]@{ Name = $prop.Name; Value = $value }
+            $written[$prop.Name] = $true
         }
-        $entries += [pscustomobject]@{ Name = $prop.Name; Value = $value }
-        $written[$prop.Name] = $true
     }
     if ($null -ne $recipeOv) {
         foreach ($prop in $recipeOv.PSObject.Properties) {
-            if (-not $written.ContainsKey($prop.Name) -and $null -ne $prop.Value) {
-                $entries += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value }
+            if ($written.ContainsKey($prop.Name) -or $null -eq $prop.Value) { continue }
+            if (-not (Test-PresetKey $prop.Name)) {
+                Write-Warning "Skipping preset key '$($prop.Name)'. It is not one of the allowed router preset keys."
+                continue
             }
+            if (-not (Test-PresetScalar $prop.Value)) {
+                Write-Warning "Skipping preset key '$($prop.Name)' because the value is not a single safe setting."
+                continue
+            }
+            $entries += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value }
         }
     }
     return $entries
@@ -292,8 +330,14 @@ function Write-LocalModelsIni($Settings, $Catalog) {
     $overrides = Get-PresetOverrides $Settings
     New-Item -ItemType Directory -Force $Settings.ConfigDir, $Settings.LogDir | Out-Null
     $lines = @('version = 1', '', '[*]')
-    foreach ($prop in $Catalog.defaults.PSObject.Properties) {
-        $lines += "$($prop.Name) = $(ConvertTo-IniValue $prop.Value)"
+    if ($null -ne $Catalog.defaults) {
+        foreach ($prop in $Catalog.defaults.PSObject.Properties) {
+            if (-not (Test-PresetKey $prop.Name) -or -not (Test-PresetScalar $prop.Value)) {
+                Write-Warning "Skipping preset key '$($prop.Name)'. It is not one of the allowed router preset keys."
+                continue
+            }
+            $lines += "$($prop.Name) = $(ConvertTo-IniValue $prop.Value)"
+        }
     }
     $ready = @()
     $roleKey = @{ model = 'model'; mmproj = 'mmproj'; draft = 'spec-draft-model' }
@@ -304,7 +348,9 @@ function Write-LocalModelsIni($Settings, $Catalog) {
         $lines += "[$($recipe.id)]"
         foreach ($file in $recipe.files) {
             $key = $roleKey[[string]$file.role]
-            if ($key) { $lines += "$key = $(Format-PresetPath (Get-RecipeFilePath $Settings $file))" }
+            if (-not $key) { continue }
+            $quoted = Format-PresetPath (Get-RecipeFilePath $Settings $file)
+            if ($quoted) { $lines += "$key = $quoted" }
         }
         foreach ($entry in @(Get-RecipePresetEntries $recipe $overrides)) {
             $lines += "$($entry.Name) = $(ConvertTo-IniValue $entry.Value)"
@@ -312,4 +358,259 @@ function Write-LocalModelsIni($Settings, $Catalog) {
     }
     Set-Content -Path $Settings.PresetPath -Value $lines -Encoding ascii
     foreach ($id in $ready) { Write-Output $id }
+}
+
+# --- Checks used when a recipe, an override, or a download is turned into a command ---
+
+function Test-RecipeId([string]$Id) {
+    if ([string]::IsNullOrWhiteSpace($Id) -or $Id.Length -gt 80) { return $false }
+    return $Id -match '^[a-z0-9][a-z0-9._-]*$'
+}
+
+function Test-SaveAsName([string]$Name) {
+    # A file name only. No folder, no '..', no Windows device name (CON, NUL, COM1, ...).
+    if ([string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 180) { return $false }
+    if ($Name.Contains('\') -or $Name.Contains('/') -or $Name.Contains('..')) { return $false }
+    if ($Name -match '[\x00-\x1f]' -or $Name.EndsWith('.') -or $Name.EndsWith(' ')) { return $false }
+    $devices = @('CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9')
+    $stem = ($Name -split '\.', 2)[0]
+    if ($devices -contains $stem.ToUpperInvariant()) { return $false }
+    return $Name -match '^[A-Za-z0-9][A-Za-z0-9 ._()\-]*\.[A-Za-z0-9]+$'
+}
+
+function Test-PathUnderRoot([string]$Path, [string]$Root) {
+    try {
+        $full = [System.IO.Path]::GetFullPath($Path)
+        $base = [System.IO.Path]::GetFullPath($Root)
+    } catch { return $false }
+    if (-not $base.EndsWith('\')) { $base += '\' }
+    return $full.StartsWith($base, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-AbsoluteModelPath([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '[\r\n\x00]') { return $false }
+    $expanded = [Environment]::ExpandEnvironmentVariables($Path)
+    if (-not [System.IO.Path]::IsPathRooted($expanded)) { return $false }
+    foreach ($part in $expanded.Split([char[]]@('\', '/'))) {
+        if ($part -eq '..') { return $false }
+    }
+    return $true
+}
+
+function Get-RecipeDownloadPath($Settings, $File) {
+    # Downloads always land in the models folder, under the saveAs name. absolutePath is ignored
+    # here so a custom recipe cannot aim a download at an arbitrary file.
+    $name = [string]$File.saveAs
+    if (-not (Test-SaveAsName $name)) { return $null }
+    $dest = Join-Path $Settings.ModelsDir $name
+    if (-not (Test-PathUnderRoot $dest $Settings.ModelsDir)) { return $null }
+    return [System.IO.Path]::GetFullPath($dest)
+}
+
+function Test-PresetKey([string]$Name) {
+    # Keys the shipped recipes already write, plus the keys the builder is allowed to override.
+    # Anything else (host, port, lora, api-key, ...) is not written into the router preset.
+    $allowed = @(
+        'ctx-size', 'ubatch-size', 'batch-size', 'spec-draft-n-max', 'spec-type',
+        'cache-type-k', 'cache-type-v', 'flash-attn', 'fit',
+        'spec-draft-ngl', 'temp', 'top-k', 'top-p', 'min-p', 'repeat-penalty', 'reasoning',
+        'n-gpu-layers', 'jinja', 'parallel'
+    )
+    return $allowed -contains $Name
+}
+
+function Test-PresetScalar($Value) {
+    # One number, one boolean, or one short token. A space or a shell character would let a
+    # custom recipe smuggle extra router flags through an otherwise allowed key.
+    if ($null -eq $Value) { return $false }
+    $ok = $Value -is [string] -or $Value -is [bool] -or $Value -is [byte] -or $Value -is [int16] -or $Value -is [int] -or $Value -is [long] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [double]
+    if (-not $ok) { return $false }
+    $text = [string]$Value
+    if ($text.Length -gt 80) { return $false }
+    if ($text -match '[\r\n\x00]') { return $false }
+    if ($Value -is [string] -and $text -notmatch '^[A-Za-z0-9][A-Za-z0-9._,+-]*$') { return $false }
+    return $true
+}
+
+function Test-Sha256String([string]$Value) {
+    return ($Value -match '^[0-9a-fA-F]{64}$')
+}
+
+function Test-HuggingFaceRepo([string]$Repo) {
+    if ([string]::IsNullOrWhiteSpace($Repo) -or $Repo.Length -gt 200) { return $false }
+    return $Repo -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$'
+}
+
+function Test-HuggingFaceRelPath([string]$RelativePath) {
+    if ([string]::IsNullOrWhiteSpace($RelativePath) -or $RelativePath.Length -gt 300) { return $false }
+    if ($RelativePath.Contains('\') -or $RelativePath.Contains('..')) { return $false }
+    foreach ($part in ($RelativePath -split '/')) {
+        if ($part -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') { return $false }
+    }
+    return $true
+}
+
+function Get-DownloadPolicy([string]$DownloadBase) {
+    $uri = $null
+    if (-not [Uri]::TryCreate(([string]$DownloadBase).Trim(), [UriKind]::Absolute, [ref]$uri)) { return $null }
+    if ($uri.UserInfo) { return $null }
+    $hostName = $uri.IdnHost.ToLowerInvariant()
+    if ($uri.Scheme -eq 'https' -and $hostName -eq 'huggingface.co') {
+        return [pscustomobject]@{ Kind = 'huggingface'; Scheme = 'https' }
+    }
+    if ($uri.Scheme -eq 'https' -and $hostName -eq 'developer.download.nvidia.com') {
+        return [pscustomobject]@{ Kind = 'nvidia'; Scheme = 'https' }
+    }
+    # Loopback HTTP is only for the script tests. A recipe cannot set this, and redirects cannot leave the machine.
+    $allowLoop = [Environment]::GetEnvironmentVariable('SURFACE_ULTRA_ALLOW_LOOPBACK_DOWNLOAD')
+    if ($allowLoop -eq '1' -and $uri.Scheme -eq 'http' -and ($hostName -eq '127.0.0.1' -or $hostName -eq 'localhost')) {
+        return [pscustomobject]@{ Kind = 'loopback'; Scheme = 'http' }
+    }
+    return $null
+}
+
+function Test-RedirectTarget([string]$EffectiveUrl, $Policy) {
+    if ($null -eq $Policy) { return $false }
+    $uri = $null
+    if (-not [Uri]::TryCreate($EffectiveUrl, [UriKind]::Absolute, [ref]$uri)) { return $false }
+    if ($uri.UserInfo) { return $false }
+    if ($uri.Scheme -ne $Policy.Scheme) { return $false }
+    $hostName = $uri.IdnHost.ToLowerInvariant()
+    if ($Policy.Kind -eq 'huggingface') {
+        return ($hostName -eq 'huggingface.co' -or $hostName.EndsWith('.huggingface.co') -or $hostName -eq 'hf.co' -or $hostName.EndsWith('.hf.co'))
+    }
+    if ($Policy.Kind -eq 'nvidia') {
+        return ($hostName -eq 'developer.download.nvidia.com' -or $hostName.EndsWith('.download.nvidia.com'))
+    }
+    if ($Policy.Kind -eq 'loopback') {
+        return ($hostName -eq '127.0.0.1' -or $hostName -eq 'localhost')
+    }
+    return $false
+}
+
+function Get-ModelFileUrl([string]$DownloadBase, [string]$Repo, [string]$RelativePath) {
+    $policy = Get-DownloadPolicy $DownloadBase
+    if (-not $policy) { return $null }
+    if (-not (Test-HuggingFaceRepo $Repo) -or -not (Test-HuggingFaceRelPath $RelativePath)) { return $null }
+    $segments = @()
+    foreach ($part in ($RelativePath -split '/')) { $segments += [Uri]::EscapeDataString($part) }
+    $base = ([string]$DownloadBase).TrimEnd('/')
+    $url = "$base/$Repo/resolve/main/$($segments -join '/')"
+    $uri = $null
+    if (-not [Uri]::TryCreate($url, [UriKind]::Absolute, [ref]$uri)) { return $null }
+    if ($uri.UserInfo -or $uri.Scheme -ne $policy.Scheme) { return $null }
+    $hostName = $uri.IdnHost.ToLowerInvariant()
+    if ($Policy.Kind -eq 'loopback') {
+        if ($hostName -ne '127.0.0.1' -and $hostName -ne 'localhost') { return $null }
+    } elseif ($hostName -ne 'huggingface.co' -and $Policy.Kind -eq 'huggingface') {
+        return $null
+    } elseif ($Policy.Kind -eq 'nvidia' -and $hostName -ne 'developer.download.nvidia.com') {
+        return $null
+    }
+    return $uri.AbsoluteUri
+}
+
+function Invoke-ResumableDownload([string]$Url, [string]$Destination, $Policy, [int]$MinBytesPerSec) {
+    $proto = $Policy.Scheme
+    $output = & curl.exe -L --fail -s -S -C - --proto "=$proto" --proto-redir "=$proto" --max-redirs 5 --speed-limit $MinBytesPerSec --speed-time 30 -o $Destination -w "%{url_effective}" $Url
+    $code = $LASTEXITCODE
+    $effective = ''
+    if ($output) {
+        $lines = @($output)
+        $effective = [string]$lines[-1]
+    }
+    return [pscustomobject]@{ ExitCode = $code; EffectiveUrl = $effective.Trim() }
+}
+
+function Format-CmdExeArg([string]$Value) {
+    # One argument inside a batch file. % and ! stay literal. A quote is refused:
+    # cmd.exe cannot keep a single quote inside this kind of argument.
+    # A trailing backslash would escape the closing quote (doubling it does too), so a
+    # directory's trailing slash is removed. C:\ becomes C:\. which is the same folder.
+    if ($null -eq $Value) { return '""' }
+    if ($Value -match '[\r\n"]') { throw 'A build path contains a new line or a quote, so it was refused.' }
+    $text = $Value
+    while ($text.Length -gt 3 -and $text.EndsWith('\')) { $text = $text.Substring(0, $text.Length - 1) }
+    if ($text.EndsWith('\')) { $text += '.' }
+    $escaped = $text.Replace('%', '%%').Replace('!', '^!')
+    return '"' + $escaped + '"'
+}
+
+function Format-CmdSet([string]$Name, [string]$Value, [string]$ExpandName) {
+    # A set "NAME=value" line. User text is literal. ExpandName, when passed, is one variable
+    # this script chooses to expand (the PATH prepend). It is not taken from a recipe.
+    # set "NAME=value\" keeps one trailing backslash, unlike other cmd commands.
+    if ($Name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw 'A build variable name is not valid.' }
+    if ($null -eq $Value) { $Value = '' }
+    if ($Value -match '[\r\n"]') { throw 'A build path contains a new line or a quote, so it was refused.' }
+    if ($ExpandName -and $ExpandName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw 'A build variable name is not valid.' }
+    $escaped = $Value.Replace('%', '%%').Replace('!', '^!')
+    $tail = ''
+    if ($ExpandName) { $tail = '%' + $ExpandName + '%' }
+    return "set `"$Name=$escaped$tail`""
+}
+
+function Test-ZipEntrySafeName([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 180) { return $false }
+    if ($Name.Contains('\') -or $Name.Contains('/') -or $Name.Contains('..') -or $Name.Contains(':')) { return $false }
+    if ($Name -match '[\x00-\x1f]') { return $false }
+    return $Name -match '^[A-Za-z0-9][A-Za-z0-9._+-]*$'
+}
+
+function Test-ZipRelativePath([string]$FullName) {
+    if ([string]::IsNullOrWhiteSpace($FullName)) { return $false }
+    $rel = $FullName.Replace('\', '/')
+    if ($rel.StartsWith('/') -or $rel.Contains(':')) { return $false }
+    foreach ($part in $rel.Split('/')) {
+        if ($part -eq '..') { return $false }
+    }
+    return $true
+}
+
+function Expand-ZipSafe([string]$ZipPath, [string]$Destination) {
+    # Every entry stays under Destination. A '..' entry is refused and nothing is executed.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $root = [System.IO.Path]::GetFullPath($Destination)
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ZipPath).Path)
+    try {
+        foreach ($entry in $zip.Entries) {
+            if (-not (Test-ZipRelativePath $entry.FullName)) {
+                throw "Refusing zip entry '$($entry.FullName)'."
+            }
+            $rel = $entry.FullName.Replace('/', '\')
+            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+            $dest = [System.IO.Path]::GetFullPath((Join-Path $root $rel))
+            if (-not (Test-PathUnderRoot $dest $root)) { throw "Refusing zip entry '$($entry.FullName)'." }
+            if ($rel.EndsWith('\')) {
+                New-Item -ItemType Directory -Force -Path $dest | Out-Null
+                continue
+            }
+            $parent = Split-Path -Parent $dest
+            if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+        }
+    } finally { $zip.Dispose() }
+}
+
+function Expand-NamedZipEntries([string]$ZipPath, [string]$Destination, [string[]]$Names) {
+    # Extract by the entry's file name into Destination, never by its path inside the zip.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $root = [System.IO.Path]::GetFullPath($Destination)
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ZipPath).Path)
+    $written = @()
+    try {
+        foreach ($entry in $zip.Entries) {
+            if ($Names -notcontains $entry.Name) { continue }
+            if (-not (Test-ZipRelativePath $entry.FullName) -or -not (Test-ZipEntrySafeName $entry.Name)) {
+                throw "Refusing zip entry '$($entry.FullName)'."
+            }
+            $dest = [System.IO.Path]::GetFullPath((Join-Path $root $entry.Name))
+            if (-not (Test-PathUnderRoot $dest $root)) { throw "Refusing zip entry '$($entry.FullName)'." }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+            $written += $entry.Name
+        }
+    } finally { $zip.Dispose() }
+    return $written
 }
