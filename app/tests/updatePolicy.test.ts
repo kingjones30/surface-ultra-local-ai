@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { acceptUpdate, compareVersions, isDowngrade, publisherIsKingJones } from '../electron/updatePolicy';
+import { acceptUpdate, compareVersions, isDowngrade, publisherIsKingJones, updateErrorText } from '../electron/updatePolicy';
 
 describe('update policy', () => {
   it('orders versions the way semver and electron-updater do, including nightlies', () => {
@@ -40,6 +40,22 @@ describe('update policy', () => {
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=King Jones, C=US' }).ok).toBe(true);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.1.0', signingOn: false, publisherSubject: null }).ok).toBe(false);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: false, publisherSubject: null }).ok).toBe(true);
+  });
+
+  it('reduces an update failure to one line, never the HTTP headers or cookies', () => {
+    // The shape builder-util-runtime's createHttpError produces: status line, description, then every header.
+    const headers = 'Headers: {\n  "set-cookie": [\n    "_gh_sess=SESSIONVALUE; path=/; HttpOnly"\n  ]\n}';
+    const notFound = Object.assign(new Error(`404 Not Found\n"method: GET url: https://github.com/o/r/releases.atom"\n${headers}`), { statusCode: 404 });
+    expect(updateErrorText(notFound, 'github.com/o/r')).toBe('No public release feed at github.com/o/r yet.');
+    const serverError = Object.assign(new Error(`500 Internal Server Error\n${headers}`), { statusCode: 500 });
+    expect(updateErrorText(serverError, 'github.com/o/r')).toBe('500 Internal Server Error');
+    // electron-updater's logger is handed a string (`Error: ${e.stack}`), not the error object.
+    expect(updateErrorText(`Error: HttpError: 404 Not Found\n${headers}`, 'x')).toBe('Error: HttpError: 404 Not Found');
+    for (const text of [updateErrorText(notFound, 'x'), updateErrorText(serverError, 'x')]) expect(text).not.toContain('SESSIONVALUE');
+    expect(updateErrorText(new Error('x'.repeat(500)), 's').length).toBeLessThanOrEqual(203);
+    const host = fs.readFileSync(path.resolve(__dirname, '../electron/host.ts'), 'utf8');
+    expect(host).not.toMatch(/status: 'error', error: (redactSecrets\()?String\(e\)/);
+    expect(host).toContain('autoUpdater.logger = {');
   });
 
   it('records the publisher for update checks only when the build is really signed', () => {

@@ -10,7 +10,12 @@ const builderDir = path.resolve(appDir, '..', 'builder');
 const stageDir = path.join(appDir, '.builder-stage');
 
 function run(args, cwd) {
-  const result = spawnSync('npm', args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+  // Under `npm run dist`, npm names its own CLI script: run it with this Node, no shell. A shell is only the
+  // fallback for running this file directly (npm on Windows is npm.cmd, which Node will not start without one).
+  const npmCli = process.env.npm_execpath;
+  const result = npmCli && /\.c?js$/i.test(npmCli) && fs.existsSync(npmCli)
+    ? spawnSync(process.execPath, [npmCli, ...args], { cwd, stdio: 'inherit' })
+    : spawnSync('npm', args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
   if (result.status !== 0) {
     process.stderr.write(`npm ${args.join(' ')} failed (${path.basename(cwd)})\n`);
     process.exit(result.status ?? 1);
@@ -59,7 +64,16 @@ if (fs.existsSync(conpty)) {
     }
   }
 }
-if (pruned.length) process.stdout.write(`Pruned non-Arm64 binaries: ${pruned.join(', ')}\n`);
+// Debug symbols (.pdb) are never loaded at run time, add about 26 MB, and record the paths of the PC that built them.
+function pruneDebugSymbols(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) pruneDebugSymbols(full);
+    else if (entry.isFile() && /\.pdb$/i.test(entry.name)) { fs.rmSync(full, { force: true }); pruned.push(path.relative(nm, full)); }
+  }
+}
+if (fs.existsSync(nm)) pruneDebugSymbols(nm);
+if (pruned.length) process.stdout.write(`Pruned non-Arm64 binaries and debug symbols: ${pruned.join(', ')}\n`);
 
 const cli = path.join(stageDir, 'dist', 'cli.js');
 const zod = path.join(stageDir, 'node_modules', 'zod', 'package.json');

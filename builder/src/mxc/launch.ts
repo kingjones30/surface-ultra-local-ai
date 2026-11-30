@@ -14,6 +14,8 @@ export const COPILOT_LAUNCHER = [
   'let s;',
   "try{s=JSON.parse(b)}catch(e){process.stderr.write('launcher');process.exit(2);return}",
   'const env=Object.assign({},process.env);',
+  // This launcher may itself be the app's Electron binary in Node mode; Copilot and what it runs must not be.
+  'delete env.ELECTRON_RUN_AS_NODE;',
   'if(s.githubToken)env.COPILOT_GITHUB_TOKEN=String(s.githubToken);',
   "const child=spawn(s.exe,s.args,{env:env,windowsHide:true,stdio:['ignore','pipe','pipe']});",
   'let code=1; let streams=0; let exited=false;',

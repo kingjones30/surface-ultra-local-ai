@@ -16,7 +16,7 @@ import { forgetPid, rememberPid, stopAllTracked, trackedPid } from './tracked';
 import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
-import { acceptUpdate, isDowngrade, publisherIsKingJones, PUBLISHER_NAME } from './updatePolicy';
+import { acceptUpdate, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
 import { extractZipFile } from './zipSafe';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
@@ -323,6 +323,18 @@ async function ownSignatureSigned(): Promise<boolean | null> {
   return publisherIsKingJones(sig.subject);
 }
 function sendUpdateState() { win?.webContents.send('update-status', updateState); }
+function updateSource(): string {
+  const repo = parseGitHubRepo(brand.repoUrl);
+  return repo ? `github.com/${repo.owner}/${repo.repo}` : 'the update server';
+}
+function updateFailure(e: unknown): string { return redactSecrets(updateErrorText(e, updateSource())); }
+// electron-updater logs to the console by default, whole HTTP error responses included (headers, cookies).
+// Failures already reach Settings as one line through updateState; the console gets that same line only.
+autoUpdater.logger = {
+  info: () => undefined,
+  warn: (message?: unknown) => console.warn(`[update] ${updateFailure(message)}`),
+  error: (message?: unknown) => console.warn(`[update] ${updateFailure(message)}`),
+};
 function configureUpdater() {
   const settings = loadSettings();
   updateState = { ...updateState, currentVersion: app.getVersion(), channel: settings.updateChannel, lastCheckedAt: settings.lastUpdateCheckAt };
@@ -351,7 +363,7 @@ async function checkForUpdates(): Promise<UpdateState> {
   const checkedAt = new Date().toISOString();
   const settings = loadSettings(); settings.lastUpdateCheckAt = checkedAt; saveSettings(settings);
   updateState = { ...updateState, lastCheckedAt: checkedAt };
-  try { await autoUpdater.checkForUpdates(); } catch (e) { updateState = { ...updateState, status: 'error', error: String(e) }; }
+  try { await autoUpdater.checkForUpdates(); } catch (e) { updateState = { ...updateState, status: 'error', error: updateFailure(e) }; }
   sendUpdateState();
   return updateState;
 }
@@ -364,7 +376,7 @@ autoUpdater.on('update-available', (info) => {
   }
   updateState = { ...updateState, status: 'available', availableVersion: info.version, error: null };
   sendUpdateState();
-  void autoUpdater.downloadUpdate().catch((e) => { updateState = { ...updateState, status: 'error', error: redactSecrets(String(e)) }; sendUpdateState(); });
+  void autoUpdater.downloadUpdate().catch((e) => { updateState = { ...updateState, status: 'error', error: updateFailure(e) }; sendUpdateState(); });
 });
 autoUpdater.on('update-not-available', () => { updateState = { ...updateState, status: 'none' }; sendUpdateState(); });
 autoUpdater.on('download-progress', () => { updateState = { ...updateState, status: 'downloading' }; sendUpdateState(); });
@@ -399,7 +411,7 @@ autoUpdater.on('update-downloaded', (info) => {
     sendUpdateState();
   })();
 });
-autoUpdater.on('error', (e) => { updateState = { ...updateState, status: 'error', error: redactSecrets(String(e)) }; sendUpdateState(); });
+autoUpdater.on('error', (e) => { updateState = { ...updateState, status: 'error', error: updateFailure(e) }; sendUpdateState(); });
 
 function httpsGet(url: string, have: number, part: string, resolve: () => void, reject: (e: Error) => void, redirects = 0): void {
   if (!downloadUrlAllowed(url)) { reject(new Error('That engine address is not allowed.')); return; }

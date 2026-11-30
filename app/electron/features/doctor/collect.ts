@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { Host } from '../../host';
 import { validRecipeId } from '../../buildLaunch';
+import { childEnv } from '../../childProcess';
 import { parseNvidiaSmiCsv } from '../monitor/parse';
 import { runCaptured } from '../monitor/proc';
 import {
@@ -266,7 +267,8 @@ async function hashLocal(ctx: Host, recipe: Recipe, modelsDir: string): Promise<
 async function hashViaCli(ctx: Host, recipeId: string): Promise<{ ran: boolean; ok: boolean; detail: string } | null> {
   const cli = path.join(ctx.repoRoot(), 'builder', 'dist', 'cli.js');
   if (!fs.existsSync(cli)) return null;
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' } as NodeJS.ProcessEnv;
+  // Hashing needs no secrets: the app's environment without tokens or keys, plus Node mode for this binary.
+  const env = { ...childEnv(), ELECTRON_RUN_AS_NODE: '1' } as NodeJS.ProcessEnv;
   const help = await runCaptured(process.execPath, [cli, '--help'], 20000, { cwd: ctx.repoRoot(), env });
   const args = filesGateArgs(`${help.stdout}\n${help.stderr}`, recipeId);
   if (!args) return { ran: false, ok: false, detail: '' };

@@ -94,3 +94,18 @@ export function acceptUpdate(input: {
   }
   return { ok: true };
 }
+
+/**
+ * One short line for an update failure. electron-updater's HttpError message carries the whole HTTP response
+ * after the first line ("Headers: {...}", set-cookie included); none of that reaches Settings or the log.
+ */
+export function updateErrorText(error: unknown, source: string): string {
+  const status = typeof error === 'object' && error !== null && 'statusCode' in error
+    ? Number((error as { statusCode: unknown }).statusCode)
+    : NaN;
+  if (status === 404) return `No public release feed at ${source} yet.`;
+  const raw = error instanceof Error ? error.message : String(error);
+  const first = raw.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? 'Update check failed.';
+  const line = Number.isFinite(status) && status > 0 && !first.startsWith(String(status)) ? `${status} ${first}` : first;
+  return line.length > 200 ? `${line.slice(0, 200)}...` : line;
+}

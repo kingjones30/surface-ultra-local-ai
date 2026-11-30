@@ -63,6 +63,16 @@ describe('starting other programs', () => {
     expect(withoutSecrets({ A: '1', SOME_TOKEN: 's' })).toEqual({ A: '1' });
   });
 
+  it('never hands a child a raw copy of the app environment', () => {
+    // A spread of process.env passes every token and key along; children start from childEnv() / withoutSecrets().
+    const raw = /\.\.\.process\.env\b|Object\.assign\(\s*\{\s*\}\s*,\s*process\.env\b|env:\s*process\.env\b/;
+    for (const file of sources(electronDir)) {
+      const text = fs.readFileSync(file, 'utf8');
+      expect(raw.test(text), path.relative(electronDir, file)).toBe(false);
+    }
+    expect(fs.readFileSync(path.join(electronDir, 'features', 'doctor', 'collect.ts'), 'utf8')).toContain("{ ...childEnv(), ELECTRON_RUN_AS_NODE: '1' }");
+  });
+
   it('parses PDFs without eval, font faces or XFA', () => {
     const extract = fs.readFileSync(path.join(electronDir, 'features', 'docs', 'extract.ts'), 'utf8');
     expect(extract).toMatch(/getDocument\(\{[^}]*isEvalSupported: false/);

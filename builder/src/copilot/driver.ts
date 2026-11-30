@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { toolPath } from '../tools/system-tools.js';
+import { AGENT_TOKEN_VARIABLE, githubTokenFromHost } from '../mxc/home.js';
+import { scriptEnv, toolPath } from '../tools/system-tools.js';
 import {
   buildCopilotArgs,
   buildMcpConfig,
@@ -44,7 +45,11 @@ export function prepareCopilotRun(request: CopilotRunRequest): { args: string[];
   fs.mkdirSync(request.cwd, { recursive: true });
   const mcpPath = path.join(request.cwd, MCP_CONFIG_FILENAME);
   fs.writeFileSync(mcpPath, `${JSON.stringify(buildMcpConfig(request.serverJs, request.repoRoot), null, 2)}\n`, 'utf8');
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  // Same rule as the contained run: Copilot gets COPILOT_GITHUB_TOKEN and no other token or key, and never
+  // ELECTRON_RUN_AS_NODE (scriptEnv drops both).
+  const env = scriptEnv();
+  const githubToken = githubTokenFromHost();
+  if (githubToken) env[AGENT_TOKEN_VARIABLE] = githubToken;
   let envPrefix: string | undefined;
   if (request.localProvider) {
     const providersPath = path.join(request.cwd, PROVIDERS_CONFIG_FILENAME);

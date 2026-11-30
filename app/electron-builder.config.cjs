@@ -33,6 +33,22 @@ function thirdPartyExecutables() {
   return [...names].sort().flatMap((name) => [`!\\${name}`, `!/${name}`]);
 }
 
+// The repo folders ship only files git would track, so a local build ships what a clean CI checkout ships.
+// Never Python caches (each .pyc records the full path of the PC that compiled it, user name included),
+// virtual environments, logs, process ids, model weights or secrets. Mirrors .gitignore.
+const repoFiles = [
+  '**/*',
+  '!**/__pycache__{,/**}',
+  '!**/*.{pyc,pyo}',
+  '!**/.venv{,/**}',
+  '!**/{logs,cache,weights,.source}{,/**}',
+  '!**/*.{log,pid,part,gguf,dla}',
+  '!**/.env',
+  '!**/*.env',
+  '!**/.env.*',
+  '!**/*.{pfx,p12,pem,key,snk}',
+];
+
 const repoMatch =/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+?)(?:\.git)?\/?$/.exec(String(brand.repoUrl || '').trim());
 const updateChannel = process.env.UPDATE_CHANNEL === 'nightly' ? 'nightly' : 'latest';
 
@@ -45,6 +61,19 @@ const config = {
   // runs with the signing credentials in the environment, so it must not run dependency install scripts.
   npmRebuild: false,
   asarUnpack: ['**/node_modules/pdfjs-dist/**'],
+  // Electron fuses, flipped in the executable before it is signed. runAsNode stays on because Build Mode and
+  // Doctor run the builder CLI as this binary with ELECTRON_RUN_AS_NODE=1. Everything else that lets another
+  // program run code as the signed app is off: no NODE_OPTIONS, no --inspect, the app loads only from app.asar,
+  // and app.asar must match the hash electron-builder embeds in the executable (Authenticode does not cover
+  // app.asar, and a per-user install folder is writable by any program the user runs).
+  electronFuses: {
+    runAsNode: true,
+    enableCookieEncryption: true,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: false,
+    enableEmbeddedAsarIntegrityValidation: true,
+    onlyLoadAppFromAsar: true,
+  },
   directories: { output: 'dist', buildResources: 'build' },
   // dist/ holds the renderer build and is also electron-builder's output folder: never pack a previous
   // build (the unpacked app, installers, update files) into the next one.
@@ -60,16 +89,16 @@ const config = {
     'build/icon.ico',
   ],
   extraResources: [
-    { from: '../scripts', to: 'repo/scripts', filter: ['**/*'] },
-    { from: '../recipes', to: 'repo/recipes', filter: ['**/*'] },
-    { from: '../services', to: 'repo/services', filter: ['**/*', '!**/__pycache__/**', '!.venv/**'] },
-    { from: '../npu', to: 'repo/npu', filter: ['**/*', '!**/__pycache__/**'] },
+    { from: '../scripts', to: 'repo/scripts', filter: repoFiles },
+    { from: '../recipes', to: 'repo/recipes', filter: repoFiles },
+    { from: '../services', to: 'repo/services', filter: repoFiles },
+    { from: '../npu', to: 'repo/npu', filter: repoFiles },
     { from: '../config/settings.example.json', to: 'repo/config/settings.example.json' },
     { from: '.builder-stage/dist', to: 'repo/builder/dist', filter: ['**/*'] },
     { from: '.builder-stage/package.json', to: 'repo/builder/package.json' },
     { from: '.builder-stage/node_modules', to: 'repo/builder/node_modules', filter: ['**/*'] },
-    { from: '../standards', to: 'repo/standards', filter: ['**/*'] },
-    { from: '../docs/examples', to: 'repo/docs/examples', filter: ['**/*'] },
+    { from: '../standards', to: 'repo/standards', filter: repoFiles },
+    { from: '../docs/examples', to: 'repo/docs/examples', filter: repoFiles },
   ],
   win: {
     target: [{ target: 'nsis', arch: ['arm64'] }],

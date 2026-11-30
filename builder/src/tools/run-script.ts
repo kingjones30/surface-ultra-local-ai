@@ -1,10 +1,11 @@
-// Runs a repo PowerShell script and captures its output. The child inherits this process
-// environment, including every SURFACE_ULTRA_* variable. Timeouts kill that process tree by PID.
+// Runs a repo PowerShell script and captures its output. The child gets this process environment
+// without tokens or keys (scriptEnv), so every SURFACE_ULTRA_* variable still reaches it, and the router
+// or services a script leaves running never hold COPILOT_GITHUB_TOKEN. Timeouts kill that process tree by PID.
 import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { powershellCommand, windowsCommand } from '../mxc/command-line.js';
-import { toolPath } from './system-tools.js';
+import { scriptEnv, toolPath } from './system-tools.js';
 import { loadSettings } from '../settings.js';
 
 export interface ScriptResult {
@@ -72,6 +73,7 @@ export function runProcess(command: string, args: string[], timeoutMs: number, q
     const child = spawn(toolPath(command), argv, {
       windowsHide: true,
       cwd,
+      env: scriptEnv(),
       windowsVerbatimArguments: verbatim,
     });
     const out: Buffer[] = [];
@@ -173,6 +175,7 @@ export function runRepoScriptSync(name: string, args: string[] = []): ScriptResu
     windowsHide: true,
     encoding: 'buffer',
     cwd,
+    env: scriptEnv(),
     windowsVerbatimArguments: verbatim,
   });
   return scriptResultFromSync(result);
@@ -204,6 +207,7 @@ export function countCopilotProcesses(): number | null {
     timeout: 20_000,
     windowsHide: true,
     encoding: 'buffer',
+    env: scriptEnv(),
   });
   if (result.error || result.status !== 0 || !result.stdout) return null;
   const text = decodePowershell(result.stdout).trim();

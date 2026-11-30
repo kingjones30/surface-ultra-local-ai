@@ -65,6 +65,16 @@ export function githubTokenFromHost(): string | undefined {
   return value ? value : undefined;
 }
 
+/**
+ * What a child needs to run process.execPath as Node. The packaged app runs this CLI as its own Electron binary
+ * with ELECTRON_RUN_AS_NODE=1, so process.execPath is `Super Ultra.exe`; without the variable, the contained
+ * Copilot launcher (`<execPath> -e ...`) starts the desktop app instead and crashes in the container. node.exe
+ * needs nothing.
+ */
+export function nodeModeEnvironment(versions: NodeJS.ProcessVersions = process.versions): Record<string, string> {
+  return versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {};
+}
+
 export function containerEnvironment(dirs: CopilotDirs, pathEntries: string[], extra: Record<string, string> = {}): Record<string, string> {
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot) throw new Error('SystemRoot is not set. MXC on Windows rejects a request without it.');
@@ -86,6 +96,7 @@ export function containerEnvironment(dirs: CopilotDirs, pathEntries: string[], e
     COPILOT_HOME: dirs.home,
     COPILOT_CACHE_HOME: dirs.cache,
     COPILOT_AUTO_UPDATE: 'false',
+    ...nodeModeEnvironment(),
   };
   for (const [key, value] of Object.entries(extra)) env[key] = value;
   return env;
