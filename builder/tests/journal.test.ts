@@ -123,9 +123,14 @@ describe('journal', () => {
     expect(String(blocked?.args.note)).toMatch(/Could not restore the Copilot database because the GitHub Copilot app is open/);
 
     vi.mocked(copilotAppOpenState).mockReturnValue(false);
+    // The replaced database's WAL and shared-memory files must not survive: SQLite would replay them.
+    fs.writeFileSync(`${db}-wal`, 'stale wal', 'utf8');
+    fs.writeFileSync(`${db}-shm`, 'stale shm', 'utf8');
     expect(rollback(0)).toBe(1);
     expect(fs.readFileSync(db, 'utf8')).toBe('original');
     expect(fs.existsSync(backup)).toBe(true);
+    expect(fs.existsSync(`${db}-wal`)).toBe(false);
+    expect(fs.existsSync(`${db}-shm`)).toBe(false);
     spy.mockRestore();
   });
 

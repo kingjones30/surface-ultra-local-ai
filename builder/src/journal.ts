@@ -285,6 +285,11 @@ function restoreItem(item: { file: string; previous: string | null }, root: stri
         return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
       }
       fs.copyFileSync(fsPath(item.previous), fsPath(file));
+      // data.db-wal and data.db-shm belong to the database that was just replaced. SQLite would replay that WAL
+      // onto the restored file the next time it opens, so they go too (the app is closed, checked above).
+      for (const side of [`${file}-wal`, `${file}-shm`]) {
+        if (fs.existsSync(fsPath(side)) && isRegularFile(side)) fs.rmSync(fsPath(side), { force: true });
+      }
       return { ok: true };
     }
 

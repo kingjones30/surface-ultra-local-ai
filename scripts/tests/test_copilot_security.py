@@ -40,6 +40,43 @@ def make_db(path: Path) -> None:
 
 
 class CopilotSecurityTests(unittest.TestCase):
+    def test_backup_includes_changes_still_in_the_wal_and_prunes_only_its_own(self) -> None:
+        mod = load()
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "data.db"
+            make_db(db)
+            writer = sqlite3.connect(db)
+            try:
+                writer.execute("pragma journal_mode=wal")
+                writer.execute("pragma wal_autocheckpoint=0")
+                writer.execute(
+                    "insert into model_providers (id, name) values ('p1', 'only in the wal')"
+                )
+                writer.commit()
+                # The committed row is in data.db-wal, not yet in data.db: a plain file copy would miss it.
+                self.assertTrue((Path(tmp) / "data.db-wal").stat().st_size > 0)
+                backup = mod.backup_database(db)
+            finally:
+                writer.close()
+            con = sqlite3.connect(f"{backup.resolve().as_uri()}?mode=ro", uri=True)
+            try:
+                self.assertEqual(con.execute("select name from model_providers").fetchone()[0], "only in the wal")
+            finally:
+                con.close()
+            self.assertFalse(Path(f"{backup}-wal").exists())
+            self.assertEqual(mod.dacl_sddl(db), mod.dacl_sddl(backup))
+            # Pruning: only data.db.backup-YYYYMMDD-HHMMSS files beyond the newest KEEP_BACKUPS are removed.
+            for i in range(mod.KEEP_BACKUPS + 3):
+                (Path(tmp) / f"data.db.backup-20200101-{i:06d}").write_bytes(b"old")
+            kept_by_name = Path(tmp) / "data.db.backup-before-router"
+            kept_by_name.write_bytes(b"mine")
+            mod.backup_database(db)
+            own = sorted(p.name for p in Path(tmp).glob("data.db.backup-*") if mod._OWN_BACKUP.match(p.name))
+            self.assertEqual(len(own), mod.KEEP_BACKUPS)
+            self.assertTrue(kept_by_name.exists())
+            self.assertNotIn("data.db.backup-20200101-000000", own)
+
     def test_quote_in_the_name_does_not_drop_the_table(self) -> None:
         mod = load()
         import tempfile

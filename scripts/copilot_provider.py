@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.parse
 import uuid
 from pathlib import Path
@@ -93,6 +94,62 @@ def copy_with_same_permissions(src: Path, dst: Path) -> None:
             err = ctypes.get_last_error()
             dst.unlink(missing_ok=True)
             raise OSError(err, "could not keep the backup permissions")
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+_OWN_BACKUP = re.compile(r"^data\.db\.backup-\d{8}-\d{6}$")
+KEEP_BACKUPS = 20
+
+
+def backup_database(db: Path) -> Path:
+    """A consistent copy of the database, including changes still in data.db-wal, with the same permissions.
+
+    The Copilot app keeps data.db in WAL mode: committed changes can sit in data.db-wal until a checkpoint, so a plain
+    file copy of data.db can miss them. SQLite's backup API reads through the WAL and writes one self-contained file.
+    Only this tool's own timestamped backups are pruned (the newest KEEP_BACKUPS stay); any other file is left alone.
+    """
+    while True:
+        backup = db.with_name(f"data.db.backup-{dt.datetime.now():%Y%m%d-%H%M%S}")
+        if not backup.exists():
+            break
+        time.sleep(0.25)
+    src = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        dst = sqlite3.connect(backup)
+        try:
+            src.backup(dst)
+            # One self-contained file: the copy inherits WAL mode from the source, which would leave a -wal beside it.
+            dst.execute("pragma journal_mode=delete")
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    try:
+        _copy_permissions(db, backup)
+    except OSError:
+        backup.unlink(missing_ok=True)
+        raise
+    own = sorted((p for p in db.parent.iterdir() if p.is_file() and not p.is_symlink() and _OWN_BACKUP.match(p.name)), key=lambda p: p.name)
+    for old in own[:-KEEP_BACKUPS]:
+        old.unlink(missing_ok=True)
+    return backup
+
+
+def _copy_permissions(src: Path, dst: Path) -> None:
+    if os.name != "nt":
+        os.chmod(dst, src.stat().st_mode & 0o777)
+        return
+    descriptor, _dacl = _dacl_pointer(src)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    try:
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        adv.SetFileSecurityW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p]
+        adv.SetFileSecurityW.restype = ctypes.c_int
+        if not adv.SetFileSecurityW(str(dst), 0x4, descriptor):
+            raise OSError(ctypes.get_last_error(), "could not keep the backup permissions")
     finally:
         kernel.LocalFree(descriptor)
 
@@ -275,8 +332,7 @@ def main():
         if not ids:
             print("No matching provider to remove.")
             return 0
-        backup = db.with_name(f"data.db.backup-{dt.datetime.now():%Y%m%d-%H%M%S}")
-        copy_with_same_permissions(db, backup)
+        backup = backup_database(db)
         con = sqlite3.connect(db)
         try:
             removed = remove_providers(con, a.id, a.name or "", a.model or "")
@@ -305,8 +361,7 @@ def main():
 
     now_dt = dt.datetime.now(dt.timezone.utc)
     now = now_dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now_dt.microsecond // 1000:03d}Z"
-    backup = db.with_name(f"data.db.backup-{dt.datetime.now():%Y%m%d-%H%M%S}")
-    copy_with_same_permissions(db, backup)
+    backup = backup_database(db)
 
     con = sqlite3.connect(db)
     cur = con.cursor()
