@@ -51,6 +51,13 @@ describe('update policy', () => {
     expect(config).toMatch(/npmRebuild:\s*false/);
   });
 
+  it('names the installer without spaces, so the uploaded asset is the file latest.yml names', async () => {
+    const { createRequire } = await import('module');
+    const config = createRequire(__filename)('../electron-builder.config.cjs') as { nsis: { artifactName: string } };
+    expect(config.nsis.artifactName).toBe('Super-Ultra-Setup-${version}.${ext}');
+    expect(config.nsis.artifactName).not.toMatch(/\s/);
+  });
+
   it('never packs a previous build into the next one', async () => {
     const { createRequire } = await import('module');
     const config = createRequire(__filename)('../electron-builder.config.cjs') as { files: string[]; directories: { output: string } };

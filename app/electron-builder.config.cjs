@@ -87,6 +87,9 @@ const config = {
       : {}),
   },
   nsis: {
+    // No spaces: GitHub turns spaces in release asset names into dots, and latest.yml / nightly.yml name the
+    // installer (and its .blockmap) with dashes. The uploaded file must have exactly the name the update file gives.
+    artifactName: 'Super-Ultra-Setup-${version}.${ext}',
     oneClick: false,
     perMachine: false,
     allowToChangeInstallationDirectory: true,
