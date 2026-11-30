@@ -6,6 +6,7 @@ import * as path from 'path';
 import { feedJsonl, finishJsonl, parseGateReport, sortReports, summarizeReport, type BuildEvent, type GateReport, type ReportSummary } from './buildEvents';
 import { buildCliArgs, builderChildEnv, safeReportName, taskkillArgs, validModelId, validRecipeId, wholeNumber, type LaunchRequest } from './buildLaunch';
 import { forgetPid, rememberPid } from './tracked';
+import { safeCwd, toolPath } from './childProcess';
 
 const LOG_CAP = 400;
 
@@ -77,7 +78,7 @@ function stopChild() {
   const pid = child?.pid;
   if (!pid) return;
   if (process.platform === 'win32') {
-    const killer = spawn('taskkill.exe', taskkillArgs(pid), { windowsHide: true, stdio: 'ignore' });
+    const killer = spawn(toolPath('taskkill.exe'), taskkillArgs(pid), { windowsHide: true, stdio: 'ignore', cwd: safeCwd() });
     killer.on('error', () => { try { process.kill(pid); } catch { /* already gone */ } });
     return;
   }

@@ -1,8 +1,19 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { APP_CSP, devCsp } from './electron/csp';
+
+function devCspPlugin(): Plugin {
+  return {
+    name: 'dev-csp',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      return html.replace(APP_CSP, devCsp());
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), devCspPlugin()],
   base: './',
   build: { outDir: 'dist' },
   server: { port: 5173, host: '127.0.0.1' },

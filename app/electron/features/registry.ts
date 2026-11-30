@@ -1,6 +1,7 @@
 import type { IpcMain } from 'electron';
 import type { Host } from '../host';
 import { guardedResult } from '../ipcGuard';
+import { SENDER_REFUSED, senderAllowed, type SenderUrlCheck } from '../ipcSender';
 import { FEATURE_IDS } from './ids';
 import * as welcome from './welcome';
 import * as check from './check';
@@ -30,9 +31,17 @@ const modules = [
   settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor, local,
 ];
 
-export function registerAll(ipc: IpcMain, ctx: Host) {
+export function registerAll(ipc: IpcMain, ctx: Host, senderUrlAllowed: SenderUrlCheck) {
   const original = ipc.handle.bind(ipc);
-  ipc.handle = ((channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) => original(channel, (event, ...args) => guardedResult(() => listener(event, ...args)))) as IpcMain['handle'];
+  ipc.handle = ((channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) => original(channel, (event, ...args) => guardedResult(() => {
+    if (!senderAllowed(event, senderUrlAllowed)) throw new Error(SENDER_REFUSED);
+    return listener(event, ...args);
+  }))) as IpcMain['handle'];
+  const originalOn = ipc.on.bind(ipc);
+  ipc.on = ((channel: string, listener: (event: unknown, ...args: unknown[]) => void) => originalOn(channel, (event, ...args) => {
+    if (!senderAllowed(event, senderUrlAllowed)) return;
+    listener(event, ...args);
+  })) as IpcMain['on'];
   const covered = new Set<string>();
   for (const mod of modules) {
     for (const id of mod.prefixes) {

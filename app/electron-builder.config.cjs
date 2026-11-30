@@ -14,7 +14,26 @@ const signingAccount = process.env.AZURE_SIGNING_ACCOUNT;
 const signingProfile = process.env.AZURE_SIGNING_PROFILE;
 const signingConfigured = Boolean(signingEndpoint && signingAccount && signingProfile);
 
-const repoMatch = /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+?)(?:\.git)?\/?$/.exec(String(brand.repoUrl || '').trim());
+// Executables that ship inside the staged builder's packages belong to their authors (Microsoft's MXC and
+// ConPTY binaries are already signed by Microsoft). They are never signed as King Jones: signExts excludes
+// each one by its path ending.
+function thirdPartyExecutables() {
+  const root = path.join(__dirname, '.builder-stage', 'node_modules');
+  const names = new Set();
+  const walk = (dir) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.exe$/i.test(entry.name)) names.add(entry.name);
+    }
+  };
+  walk(root);
+  return [...names].sort().flatMap((name) => [`!\\${name}`, `!/${name}`]);
+}
+
+const repoMatch =/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+?)(?:\.git)?\/?$/.exec(String(brand.repoUrl || '').trim());
 const updateChannel = process.env.UPDATE_CHANNEL === 'nightly' ? 'nightly' : 'latest';
 
 /** @type {import('electron-builder').Configuration} */
@@ -27,7 +46,19 @@ const config = {
   npmRebuild: false,
   asarUnpack: ['**/node_modules/pdfjs-dist/**'],
   directories: { output: 'dist', buildResources: 'build' },
-  files: ['dist/**', 'dist-electron/**', 'brand.json', 'package.json', 'build/icon.ico'],
+  // dist/ holds the renderer build and is also electron-builder's output folder: never pack a previous
+  // build (the unpacked app, installers, update files) into the next one.
+  files: [
+    'dist/**',
+    '!dist/win-*-unpacked{,/**}',
+    '!dist/*.{exe,blockmap,yml,yaml,7z,zip,msi,appx}',
+    '!dist/builder-*',
+    '!dist/.icon-*{,/**}',
+    'dist-electron/**',
+    'brand.json',
+    'package.json',
+    'build/icon.ico',
+  ],
   extraResources: [
     { from: '../scripts', to: 'repo/scripts', filter: ['**/*'] },
     { from: '../recipes', to: 'repo/recipes', filter: ['**/*'] },
@@ -43,6 +74,7 @@ const config = {
   win: {
     target: [{ target: 'nsis', arch: ['arm64'] }],
     icon: 'build/icon.ico',
+    signExts: thirdPartyExecutables(),
     ...(signingConfigured
       ? {
           azureSignOptions: {

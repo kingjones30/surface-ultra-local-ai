@@ -8,6 +8,7 @@ import { addDocument, copyOriginal, retrievePassages, type DocProgress } from '.
 import { MAX_DOCUMENT_BYTES } from './logic/limits';
 import type { StoredFile } from './logic/types';
 import { createCollection, listCollections, loadCollection, removeCollection, renameCollection } from './store';
+import { readableUserFile } from '../../pathGuard';
 
 export const prefixes = ['docs'] as const;
 
@@ -53,6 +54,9 @@ export function register(ipc: IpcMain, ctx: Host) {
   const progress = (payload: DocProgress) => ctx.send('docs:progress', payload);
 
   async function indexFile(collectionId: string, filePath: string, fileId?: string): Promise<{ file?: StoredFile; error?: string }> {
+    const opened = readableUserFile(filePath);
+    if (!opened.ok) return { error: opened.error };
+    filePath = opened.path;
     const name = path.basename(filePath);
     if (!docKind(name)) return { error: `${name}: use a PDF, Word, Markdown, text, or HTML file.` };
     let size = 0;

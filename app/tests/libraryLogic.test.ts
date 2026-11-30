@@ -73,6 +73,18 @@ describe('custom recipe validation', () => {
     expect(validateCustomRecipe(input({
       files: [{ role: 'model', absolutePath: 'D:\\models\\mine.bin' }],
     }), []).ok).toBe(false);
+    expect(validateCustomRecipe(input({
+      files: [{ role: 'model', absolutePath: '\\\\server\\share\\mine.gguf' }],
+    }), []).ok).toBe(false);
+    expect(validateCustomRecipe(input({
+      files: [{ role: 'model', absolutePath: 'C:\\Windows\\System32\\mine.gguf' }],
+    }), []).ok).toBe(false);
+    expect(validateCustomRecipe(input({
+      files: [{ role: 'model', absolutePath: 'C:\\models\\..\\Windows\\mine.gguf' }],
+    }), []).ok).toBe(false);
+    expect(validateCustomRecipe(input({
+      files: [{ role: 'model', absolutePath: 'C:\\Windows\\..\\models\\mine.gguf' }],
+    }), []).ok).toBe(true);
     const wide = defaultPreset();
     wide['ctx-size'] = 100;
     expect(validateCustomRecipe(input({ preset: wide }), []).ok).toBe(false);

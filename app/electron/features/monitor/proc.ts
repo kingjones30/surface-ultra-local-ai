@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { taskkillArgs } from '../../buildLaunch';
+import { childEnv, safeCwd, toolPath } from '../../childProcess';
 
 export interface Captured {
   code: number | null;
@@ -20,7 +21,7 @@ export interface SpawnOpts {
 /** Run one process and, on timeout, stop that pid's tree. Never by image name. */
 export function runCaptured(command: string, args: string[], timeoutMs: number, opts: SpawnOpts = {}): Promise<Captured> {
   return new Promise((resolve) => {
-    const child: ChildProcess = spawn(command, args, { windowsHide: true, cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child: ChildProcess = spawn(toolPath(command), args, { windowsHide: true, cwd: opts.cwd ?? safeCwd(), env: (opts.env ?? childEnv()) as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -46,6 +47,6 @@ export function runCaptured(command: string, args: string[], timeoutMs: number, 
 
 export function stopPid(pid: number): void {
   if (!Number.isInteger(pid) || pid <= 0) return;
-  const killer = spawn('taskkill.exe', taskkillArgs(pid), { windowsHide: true, stdio: 'ignore' });
+  const killer = spawn(toolPath('taskkill.exe'), taskkillArgs(pid), { windowsHide: true, stdio: 'ignore', cwd: safeCwd() });
   killer.on('error', () => { try { process.kill(pid); } catch { /* already gone */ } });
 }

@@ -1,5 +1,6 @@
 // Custom recipes and the model library. Keys and ranges match builder/src/types.ts ALLOWED_PRESET_KEYS.
 // This file stays free of Node and Electron imports so the window and the tests can both use it.
+import { pathRejected } from '../../pathSyntax';
 
 export const ALLOWED_PRESET_KEYS = {
   'ctx-size': { kind: 'int' as const, min: 8192, max: 262144 },
@@ -117,6 +118,33 @@ export function checkPresetValue(key: string, value: unknown): { ok: true; value
   return { ok: true, value };
 }
 
+/** Collapse `.` and `..` on a drive path. Returns null when the path is not a drive path or climbs above it. */
+function collapseDrivePath(value: string): string | null {
+  const trimmed = value.trim().replace(/\//g, '\\');
+  const match = /^([A-Za-z]:)(.*)$/.exec(trimmed);
+  if (!match) return null;
+  const stack: string[] = [];
+  for (const part of match[2].split('\\')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!stack.length) return null;
+      stack.pop();
+      continue;
+    }
+    stack.push(part);
+  }
+  return `${match[1]}\\${stack.join('\\')}`;
+}
+
+/** String-level refusal for a custom model file. The import handler still resolves the real file. */
+export function recipePathForbidden(absolutePath: string): boolean {
+  if (pathRejected(absolutePath)) return true;
+  const collapsed = collapseDrivePath(absolutePath);
+  if (!collapsed) return true;
+  const lower = collapsed.toLowerCase();
+  return lower === 'c:\\windows' || lower.startsWith('c:\\windows\\');
+}
+
 export function validateCustomRecipe(input: CustomRecipeInput, catalogIds: readonly string[]): { ok: true; preset: Record<string, string | number>; id: string; title: string; files: CustomFileInput[] } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   const id = input.id.trim();
@@ -138,6 +166,7 @@ export function validateCustomRecipe(input: CustomRecipeInput, catalogIds: reado
     const absolutePath = String(file.absolutePath ?? '').trim();
     if (!absolutePath || !isAbsolutePath(absolutePath)) errors.push(`Choose a full path for the ${file.role} file.`);
     else if (!absolutePath.toLowerCase().endsWith('.gguf')) errors.push(`The ${file.role} file must be a .gguf file.`);
+    else if (recipePathForbidden(absolutePath)) errors.push(`The ${file.role} file path is not allowed.`);
     cleaned.push({ role: file.role, absolutePath });
   }
   if (counts.model !== 1) errors.push('Choose one model file.');

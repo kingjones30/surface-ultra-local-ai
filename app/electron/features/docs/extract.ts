@@ -64,14 +64,15 @@ function itemsToText(items: unknown[]): string {
 
 async function extractPdf(bytes: Buffer): Promise<{ pages: number; parts: TextPart[] }> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs') as {
-    getDocument: (src: { data: Uint8Array; verbosity?: number }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<{ getTextContent: () => Promise<{ items: unknown[] }> }> }>; destroy: () => Promise<void> };
+    getDocument: (src: { data: Uint8Array; verbosity?: number; isEvalSupported?: boolean; disableFontFace?: boolean; useSystemFonts?: boolean; stopAtErrors?: boolean; enableXfa?: boolean }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<{ getTextContent: () => Promise<{ items: unknown[] }> }> }>; destroy: () => Promise<void> };
     GlobalWorkerOptions: { workerSrc: string };
   };
   const root = pdfjsRoot();
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl(path.join(root, 'legacy', 'build', 'pdf.worker.mjs'));
   const data = new Uint8Array(bytes.byteLength);
   data.set(bytes);
-  const task = pdfjs.getDocument({ data, verbosity: 0 });
+  // Untrusted PDFs: no eval-compiled font code, no fetching of external resources, no scripting.
+  const task = pdfjs.getDocument({ data, verbosity: 0, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, stopAtErrors: false, enableXfa: false });
   try {
     const doc = await task.promise;
     const parts: TextPart[] = [];

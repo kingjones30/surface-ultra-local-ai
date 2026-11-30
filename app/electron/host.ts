@@ -9,10 +9,17 @@ import { isCatalogNewer, parseGitHubRepo, rawCatalogUrl, validateCatalogShape } 
 import { autoUpdater } from 'electron-updater';
 import type { BrowserWindow } from 'electron';
 import { scriptChildEnv } from './buildLaunch';
+import { childEnv, safeCwd, toolPath } from './childProcess';
 import { scriptInvocation } from './scriptArgs';
 import { sanitizeSettings } from './settingsSanitize';
 import { forgetPid, rememberPid, stopAllTracked, trackedPid } from './tracked';
 import { wingetIdAllowed } from './wingetIds';
+import { redactSecrets } from './redact';
+import { allowedRedirect, downloadUrlAllowed } from './netAllow';
+import { acceptUpdate, isDowngrade, publisherIsKingJones, PUBLISHER_NAME } from './updatePolicy';
+import { extractZipFile } from './zipSafe';
+import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
+import { externalOpenAllowed } from './linkPolicy';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
 interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
@@ -24,8 +31,21 @@ const expand = (p: string) => p.replace(/%([^%]+)%/g, (_m, k) => process.env[k] 
 function defaultSettings(): Settings {
   return { modelsDir: expand('%USERPROFILE%\\models\\surface-ultra'), routerPort: 9930, engineDir: path.join(expand('%LOCALAPPDATA%'), brand.productName, 'engine'), theme: 'dark', updateChannel: 'stable', lastUpdateCheckAt: null, copilotConnected: false };
 }
+function installLimits(): FolderLimits {
+  const installDirs = [path.dirname(process.execPath)];
+  try { installDirs.push(app.getAppPath()); } catch { /* the path is not available */ }
+  if (process.resourcesPath) installDirs.push(process.resourcesPath);
+  return { installDirs };
+}
 function loadSettings(): Settings {
-  try { return { ...defaultSettings(), ...JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')) }; } catch { return defaultSettings(); }
+  const defaults = defaultSettings();
+  try {
+    const merged = { ...defaults, ...JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')) };
+    const parsed = sanitizeSettings(merged, installLimits());
+    if (parsed.ok) return parsed.settings;
+    const fallback = sanitizeSettings({ ...merged, modelsDir: defaults.modelsDir, engineDir: defaults.engineDir }, installLimits());
+    return fallback.ok ? fallback.settings : defaults;
+  } catch { return defaults; }
 }
 function saveSettings(s: Settings) { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(s, null, 2)); }
 
@@ -78,11 +98,18 @@ function catalog() {
   return bundledCatalog();
 }
 function fetchJson(url: string, redirects = 0): Promise<unknown> {
+  if (!downloadUrlAllowed(url)) return Promise.reject(new Error('That catalog address is not allowed.'));
   return new Promise((resolve, reject) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const https = require('https') as typeof import('https');
     https.get(url, { headers: { 'User-Agent': 'Super-Ultra' } }, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); if (redirects > 5) return reject(new Error('Too many redirects')); return resolve(fetchJson(res.headers.location, redirects + 1)); }
+      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirects > 5) return reject(new Error('Too many redirects'));
+        const next = allowedRedirect(url, String(res.headers.location));
+        if (!next) return reject(new Error('That catalog address is not allowed.'));
+        return resolve(fetchJson(next, redirects + 1));
+      }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(`Catalog fetch failed (HTTP ${res.statusCode})`)); }
       let data = ''; res.on('data', (c) => data += c); res.on('end', () => { try { resolve(JSON.parse(data)); } catch { reject(new Error('Catalog response was not valid JSON')); } });
     }).on('error', reject);
@@ -106,9 +133,9 @@ async function refreshLiveCatalog(): Promise<{ updated: boolean; source: 'live' 
 }
 
 function exec(cmd: string, args: string[], timeout = 30000): Promise<string> {
-  return new Promise((resolve) => { execFile(cmd, args, { timeout, windowsHide: true }, (e, out, err) => resolve(`${out ?? ''}${err ?? ''}${e && !(out) ? '' : ''}`)); });
+  return new Promise((resolve) => { execFile(toolPath(cmd), args, { timeout, windowsHide: true, cwd: safeCwd(), env: childEnv() as NodeJS.ProcessEnv }, (e, out, err) => resolve(`${out ?? ''}${err ?? ''}${e && !(out) ? '' : ''}`)); });
 }
-function log(line: string) { win?.webContents.send('log', line); }
+function log(line: string) { win?.webContents.send('log', redactSecrets(String(line)).slice(0, 4000)); }
 function send(channel: string, payload: unknown) { win?.webContents.send(channel, payload); }
 function recipeIds(): string[] {
   const recipes = catalog().recipes;
@@ -135,7 +162,7 @@ function runScript(name: string, args: string[] = []): Promise<number> {
   }) as NodeJS.ProcessEnv;
   log(`> ${name} ${args.join(' ')}`);
   return new Promise((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env, cwd: repoRoot(), windowsHide: true });
+    const child = spawn(toolPath('powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env, cwd: repoRoot(), windowsHide: true });
     rememberPid(key, child.pid);
     child.stdout.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     child.stderr.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
@@ -245,7 +272,7 @@ function serviceError(status: number, body: Buffer): string {
     if (j?.detail) return JSON.stringify(j.detail);
   } catch { /* plain text below */ }
   const text = body.toString('utf8').trim();
-  return text ? `The services answered ${status}: ${text.slice(0, 300)}` : `The services answered ${status}.`;
+  return text ? redactSecrets(`The services answered ${status}: ${text.slice(0, 300)}`) : `The services answered ${status}.`;
 }
 async function servicesHealth() {
   try {
@@ -276,17 +303,24 @@ const WINGET = [
   { id: 'Python.Python.3.13', label: 'Python 3.13' },
 ];
 
-const PUBLISHER_NAME = 'King Jones';
 let updateState: UpdateState = { currentVersion: app.getVersion(), channel: 'stable', lastCheckedAt: null, status: 'idle', availableVersion: null, signed: null, publisherName: PUBLISHER_NAME, error: null };
 let ownSignatureChecked = false;
+let pendingPublisher: string | null = null;
+async function signatureSubject(file: string): Promise<{ valid: boolean; subject: string | null }> {
+  if (!file || /[\0\r\n']/.test(file)) return { valid: false, subject: null };
+  try {
+    const out = await exec('powershell.exe', ['-NoProfile', '-Command', `$s = Get-AuthenticodeSignature -FilePath '${file.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`], 15000);
+    const line = out.trim().split(/\r?\n/).pop() ?? '';
+    const [status, subject] = line.split('|');
+    return { valid: status === 'Valid', subject: subject || null };
+  } catch { return { valid: false, subject: null }; }
+}
 async function ownSignatureSigned(): Promise<boolean | null> {
   if (ownSignatureChecked) return updateState.signed;
   ownSignatureChecked = true;
-  try {
-    const out = await exec('powershell.exe', ['-NoProfile', '-Command', `$s = Get-AuthenticodeSignature -FilePath '${process.execPath.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`], 15000);
-    const [status, subject] = out.trim().split('|');
-    return status === 'Valid' && (subject ?? '').includes(PUBLISHER_NAME);
-  } catch { return null; }
+  const sig = await signatureSubject(process.execPath);
+  if (!sig.valid) return false;
+  return publisherIsKingJones(sig.subject);
 }
 function sendUpdateState() { win?.webContents.send('update-status', updateState); }
 function configureUpdater() {
@@ -296,7 +330,8 @@ function configureUpdater() {
   if (!repo || !app.isPackaged) return;
   autoUpdater.channel = settings.updateChannel === 'nightly' ? 'nightly' : 'latest';
   autoUpdater.allowPrerelease = settings.updateChannel === 'nightly';
-  autoUpdater.autoDownload = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.allowDowngrade = false;
   autoUpdater.autoInstallOnAppQuit = false;
   // The default Windows verifier enforces the publisher recorded at build
   // time (King Jones once Azure signing is on, none while unsigned).
@@ -321,17 +356,63 @@ async function checkForUpdates(): Promise<UpdateState> {
   return updateState;
 }
 autoUpdater.on('checking-for-update', () => { updateState = { ...updateState, status: 'checking' }; sendUpdateState(); });
-autoUpdater.on('update-available', (info) => { updateState = { ...updateState, status: 'available', availableVersion: info.version }; sendUpdateState(); });
+autoUpdater.on('update-available', (info) => {
+  if (isDowngrade(app.getVersion(), info.version)) {
+    updateState = { ...updateState, status: 'error', availableVersion: info.version, error: 'Refusing to install an older version.' };
+    sendUpdateState();
+    return;
+  }
+  updateState = { ...updateState, status: 'available', availableVersion: info.version, error: null };
+  sendUpdateState();
+  void autoUpdater.downloadUpdate().catch((e) => { updateState = { ...updateState, status: 'error', error: redactSecrets(String(e)) }; sendUpdateState(); });
+});
 autoUpdater.on('update-not-available', () => { updateState = { ...updateState, status: 'none' }; sendUpdateState(); });
 autoUpdater.on('download-progress', () => { updateState = { ...updateState, status: 'downloading' }; sendUpdateState(); });
-autoUpdater.on('update-downloaded', (info) => { updateState = { ...updateState, status: 'downloaded', availableVersion: info.version }; sendUpdateState(); });
-autoUpdater.on('error', (e) => { updateState = { ...updateState, status: 'error', error: String(e) }; sendUpdateState(); });
+autoUpdater.on('update-downloaded', (info) => {
+  void (async () => {
+    const version = info.version;
+    if (isDowngrade(app.getVersion(), version)) {
+      updateState = { ...updateState, status: 'error', availableVersion: version, error: 'Refusing to install an older version.' };
+      sendUpdateState();
+      return;
+    }
+    const signingOn = updateState.signed === true;
+    let publisher: string | null = null;
+    if (signingOn) {
+      const file = info.downloadedFile;
+      if (!file) {
+        updateState = { ...updateState, status: 'error', availableVersion: version, error: 'Refusing an update that is not signed by King Jones.' };
+        sendUpdateState();
+        return;
+      }
+      const sig = await signatureSubject(file);
+      publisher = sig.valid ? sig.subject : null;
+      const decision = acceptUpdate({ currentVersion: app.getVersion(), nextVersion: version, signingOn: true, publisherSubject: publisher });
+      if (!decision.ok) {
+        updateState = { ...updateState, status: 'error', availableVersion: version, error: decision.error };
+        sendUpdateState();
+        return;
+      }
+    }
+    pendingPublisher = publisher;
+    updateState = { ...updateState, status: 'downloaded', availableVersion: version, error: null };
+    sendUpdateState();
+  })();
+});
+autoUpdater.on('error', (e) => { updateState = { ...updateState, status: 'error', error: redactSecrets(String(e)) }; sendUpdateState(); });
 
 function httpsGet(url: string, have: number, part: string, resolve: () => void, reject: (e: Error) => void, redirects = 0): void {
+  if (!downloadUrlAllowed(url)) { reject(new Error('That engine address is not allowed.')); return; }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const https = require('https') as typeof import('https');
   https.get(url, { headers: have ? { Range: `bytes=${have}-` } : {} }, (res) => {
-    if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); if (redirects > 5) return reject(new Error('Too many redirects')); return httpsGet(res.headers.location, have, part, resolve, reject, redirects + 1); }
+    if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+      res.resume();
+      if (redirects > 5) return reject(new Error('Too many redirects'));
+      const next = allowedRedirect(url, String(res.headers.location));
+      if (!next) return reject(new Error('That engine address is not allowed.'));
+      return httpsGet(next, have, part, resolve, reject, redirects + 1);
+    }
     if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error(`Engine download failed (HTTP ${res.statusCode})`)); }
     const out = fs.createWriteStream(part, { flags: have && res.statusCode === 206 ? 'a' : 'w' });
     res.pipe(out); out.on('finish', () => out.close(() => resolve())); res.on('error', reject);
@@ -340,7 +421,7 @@ function httpsGet(url: string, have: number, part: string, resolve: () => void, 
 
 function settingsGet() { return loadSettings(); }
 function settingsSave(input: unknown) {
-  const parsed = sanitizeSettings(input);
+  const parsed = sanitizeSettings(input, installLimits());
   if (!parsed.ok) return parsed;
   saveSettings(parsed.settings);
   return parsed.settings;
@@ -350,7 +431,22 @@ async function catalogRefresh() { await refreshLiveCatalog(); return { recipes: 
 async function updatesGet() { configureUpdater(); const signed = await ownSignatureSigned(); return { ...updateState, signed }; }
 async function updatesCheck() { const recipes = await refreshLiveCatalog(); const state = await checkForUpdates(); return { state, recipesUpdated: recipes.updated, catalogMeta: catalogMeta() }; }
 async function updatesSetChannel(channel: 'stable' | 'nightly') { const s = loadSettings(); s.updateChannel = channel === 'nightly' ? 'nightly' : 'stable'; saveSettings(s); configureUpdater(); return checkForUpdates(); }
-function updatesInstall() { autoUpdater.quitAndInstall(false, true); return { ok: true }; }
+function updatesInstall() {
+  if (updateState.status !== 'downloaded' || !updateState.availableVersion) return { ok: false, error: 'No update is ready.' };
+  const decision = acceptUpdate({
+    currentVersion: app.getVersion(),
+    nextVersion: updateState.availableVersion,
+    signingOn: updateState.signed === true,
+    publisherSubject: pendingPublisher,
+  });
+  if (!decision.ok) {
+    updateState = { ...updateState, status: 'error', error: decision.error };
+    sendUpdateState();
+    return decision;
+  }
+  autoUpdater.quitAndInstall(false, true);
+  return { ok: true };
+}
 async function systemInfo() {
   const s = loadSettings();
   const smi = await exec('nvidia-smi', ['--query-gpu=name,driver_version,memory.total', '--format=csv,noheader'], 15000);
@@ -370,7 +466,7 @@ function wingetInstall(id: unknown) {
   if (trackedPid(key)) return Promise.resolve(1);
   log(`> winget install --id ${id} -e --silent --accept-package-agreements --accept-source-agreements`);
   return new Promise<number>((resolve) => {
-    const c = spawn('winget', ['install', '--id', id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements'], { windowsHide: false });
+    const c = spawn(toolPath('winget'), ['install', '--id', id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements'], { windowsHide: false, cwd: safeCwd(), env: childEnv() as NodeJS.ProcessEnv });
     rememberPid(key, c.pid);
     const finish = (code: number) => { forgetPid(key, c.pid); resolve(code); };
     c.stdout?.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
@@ -384,31 +480,44 @@ async function enginePick() {
   const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { ok: false };
   const dir = r.filePaths[0];
-  if (!fs.existsSync(path.join(dir, 'llama-server.exe'))) return { ok: false, error: 'That folder does not contain llama-server.exe.' };
+  const problem = settingsFolderProblem(dir, installLimits());
+  if (problem) return { ok: false, error: problem };
+  const exe = path.join(dir, 'llama-server.exe');
+  let st: fs.Stats;
+  try { st = fs.lstatSync(exe); } catch { return { ok: false, error: 'That folder does not contain llama-server.exe.' }; }
+  if (st.isSymbolicLink() || !st.isFile()) return { ok: false, error: 'That folder does not contain llama-server.exe.' };
   const s = loadSettings(); s.engineDir = dir; saveSettings(s); return { ok: true, engineDir: dir };
 }
 function engineBuild() { return runScript('Build-LlamaCpp.ps1'); }
 async function engineDownload() {
   if (!brand.engineUrl) return { ok: false, error: 'not-published' };
-  const s = loadSettings(); fs.mkdirSync(s.engineDir, { recursive: true });
+  if (!downloadUrlAllowed(brand.engineUrl)) return { ok: false, error: 'That engine address is not allowed.' };
+  if (!/^[0-9a-f]{64}$/i.test(brand.engineSha256 || '')) return { ok: false, error: 'The engine download has no SHA-256, so it was not used.' };
+  const s = loadSettings();
+  const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
+  if (folderProblem) return { ok: false, error: folderProblem };
+  fs.mkdirSync(s.engineDir, { recursive: true });
   const zip = path.join(s.engineDir, 'engine.zip');
-  await new Promise<void>((resolve, reject) => {
-    const part = zip + '.part'; const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
-    const req = httpsGet(brand.engineUrl, have, part, resolve, reject);
-    void req;
-  });
-  if (brand.engineSha256) {
-    const got = await sha256File(zip + '.part');
+  const part = zip + '.part';
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
+      httpsGet(brand.engineUrl, have, part, resolve, reject);
+    });
+    const got = await sha256File(part);
     if (got.toLowerCase() !== brand.engineSha256.toLowerCase()) return { ok: false, error: 'Engine SHA-256 mismatch.' };
+    fs.renameSync(part, zip);
+    extractZipFile(zip, s.engineDir);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-  fs.renameSync(zip + '.part', zip);
-  await exec('powershell.exe', ['-NoProfile', '-Command', `Expand-Archive -Force -Path '${zip.replace(/'/g, "''")}' -DestinationPath '${s.engineDir.replace(/'/g, "''")}'`], 300000);
   return { ok: fs.existsSync(path.join(s.engineDir, 'llama-server.exe')), engineDir: s.engineDir };
 }
 function modelsState() {
   const s = loadSettings(); const cat = catalog();
   const files: Record<string, { present: boolean; partBytes: number; size: number }> = {};
   for (const r of cat.recipes) for (const f of r.files) {
+    if (!safeSaveAs(f.saveAs)) continue;
     const dst = path.join(s.modelsDir, f.saveAs);
     files[f.saveAs] = { present: fs.existsSync(dst) && fs.statSync(dst).size === f.size, partBytes: fs.existsSync(dst + '.part') ? fs.statSync(dst + '.part').size : 0, size: f.size };
   }
@@ -420,6 +529,7 @@ async function modelsDownload(recipeId: string) {
   if (activeRecipes.has(recipeId)) return { ok: false, error: 'already' };
   const s = loadSettings(); const recipe = catalog().recipes.find((r: any) => r.id === recipeId);
   if (!recipe) return { ok: false, error: 'unknown recipe' };
+  if ((recipe.files as CatalogFile[]).some((f) => !safeSaveAs(f.saveAs))) return { ok: false, error: 'That file name is not allowed.' };
   const needed = recipe.files.filter((f: CatalogFile) => { const d = path.join(s.modelsDir, f.saveAs); return !(fs.existsSync(d) && fs.statSync(d).size === f.size); });
   const bytes = needed.reduce((a: number, f: CatalogFile) => a + Math.max(0, f.size - (fs.existsSync(path.join(s.modelsDir, f.saveAs + '.part')) ? fs.statSync(path.join(s.modelsDir, f.saveAs + '.part')).size : 0)), 0);
   try { const st = await fs.promises.statfs(path.parse(s.modelsDir).root); if (st.bavail * st.bsize < bytes) return { ok: false, error: 'Not enough free space for this download. Free some space, then try again.' }; } catch { /* unknown free space: continue */ }
@@ -428,15 +538,20 @@ async function modelsDownload(recipeId: string) {
   catch (e) { log(String(e)); return { ok: false, error: String(e) }; }
   finally { activeRecipes.delete(recipeId); }
 }
-function modelsPause(recipeId: string, saveAs: string) { return downloader.pause(recipeId, saveAs); }
-function modelsCancel(recipeId: string, saveAs: string) { return downloader.cancel(recipeId, saveAs); }
+function modelsPause(recipeId: string, saveAs: string) { if (!safeSaveAs(saveAs)) return { ok: false }; return downloader.pause(recipeId, saveAs); }
+function modelsCancel(recipeId: string, saveAs: string) { if (!safeSaveAs(saveAs)) return { ok: false }; return downloader.cancel(recipeId, saveAs); }
 function modelsDelete(recipeId: string) {
   const s = loadSettings(); const recipe = catalog().recipes.find((r: any) => r.id === recipeId); if (!recipe) return { ok: false };
   const others = catalog().recipes.filter((r: any) => r.id !== recipeId);
   for (const f of recipe.files as CatalogFile[]) {
     const shared = others.some((r: any) => (r.files as CatalogFile[]).some((x) => x.saveAs === f.saveAs));
     if (shared) continue;
-    for (const suffix of ['', '.part']) { try { fs.unlinkSync(path.join(s.modelsDir, f.saveAs + suffix)); } catch { /* already gone */ } }
+    if (!safeSaveAs(f.saveAs)) continue;
+    for (const suffix of ['', '.part']) {
+      const gate = realFileInside(s.modelsDir, path.join(s.modelsDir, f.saveAs + suffix));
+      if (!gate.ok) continue;
+      try { fs.unlinkSync(gate.path); } catch { /* already gone */ }
+    }
   }
   return { ok: true };
 }
@@ -449,7 +564,12 @@ async function npuPickZip() {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'TensorRT zip', extensions: ['zip'] }] });
   return r.canceled || !r.filePaths[0] ? { ok: false } : { ok: true, path: r.filePaths[0] };
 }
-async function npuOpenTensorRt() { await shell.openExternal('https://developer.nvidia.com/tensorrt/download'); return { ok: true }; }
+async function npuOpenTensorRt() {
+  const url = 'https://developer.nvidia.com/tensorrt/download';
+  if (!externalOpenAllowed(url)) return { ok: false, error: 'That address is not allowed.' };
+  await shell.openExternal(url);
+  return { ok: true };
+}
 async function servicesSpeech(input: string, voice?: string, model?: string) {
   try {
     const payload = Buffer.from(JSON.stringify({ input, ...(voice ? { voice } : {}), ...(model ? { model } : {}) }), 'utf8');
@@ -505,7 +625,7 @@ async function npuSetStartup(on: boolean) {
   const root = repoRoot().replace(/'/g, "''");
   const linkPs = link.replace(/'/g, "''");
   const scriptPs = script.replace(/'/g, "''");
-  const cmd = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${linkPs}'); $s.TargetPath = 'powershell.exe'; $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPs}"'; $s.WorkingDirectory = '${root}'; $s.WindowStyle = 7; $s.Description = 'Start the local AI services at sign-in'; $s.Save()`;
+  const cmd = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${linkPs}'); $s.TargetPath = '${toolPath('powershell.exe').replace(/'/g, "''")}'; $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPs}"'; $s.WorkingDirectory = '${root}'; $s.WindowStyle = 7; $s.Description = 'Start the local AI services at sign-in'; $s.Save()`;
   await exec('powershell.exe', ['-NoProfile', '-Command', cmd], 30000);
   return { ok: fs.existsSync(link), on: fs.existsSync(link) };
 }
@@ -525,12 +645,23 @@ async function copilotClose() {
 }
 async function copilotOpen() {
   const candidates = [path.join(expand('%LOCALAPPDATA%'), 'Programs', 'GitHub Copilot', 'GitHub Copilot.exe'), path.join(expand('%LOCALAPPDATA%'), 'Programs', 'GitHub Copilot', 'github.exe')];
-  const exe = candidates.find((c) => fs.existsSync(c));
-  if (exe) { await shell.openPath(exe); return { ok: true }; }
+  for (const exe of candidates) {
+    let st: fs.Stats;
+    try { st = fs.lstatSync(exe); } catch { continue; }
+    if (st.isSymbolicLink() || !st.isFile()) continue;
+    const child = spawn(exe, [], { detached: true, windowsHide: false, stdio: 'ignore' });
+    child.unref();
+    return { ok: true };
+  }
   await exec('powershell.exe', ['-NoProfile', '-Command', "Start-Process 'shell:AppsFolder' -ErrorAction SilentlyContinue"], 15000);
   return { ok: false, error: 'Could not find the GitHub Copilot app. Open it from the Start menu.' };
 }
-async function dialogModelsDir() { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; }
+async function dialogModelsDir() {
+  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  if (settingsFolderProblem(r.filePaths[0], installLimits())) return null;
+  return r.filePaths[0];
+}
 function windowAction(action: string) { if (!win) return; if (action === 'min') win.minimize(); else if (action === 'max') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } else if (action === 'close') win.close(); }
 function servicePaths() {
   const services = servicesSettings();

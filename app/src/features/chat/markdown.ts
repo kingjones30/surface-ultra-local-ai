@@ -1,3 +1,5 @@
+import { safeHttpUrl } from '../../../electron/linkPolicy';
+
 export type MdInline =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string }
@@ -156,10 +158,13 @@ function parseInlines(src: string): MdInline[] {
     if (src[i] === '[') {
       const match = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/.exec(src.slice(i));
       if (match) {
-        flush();
-        out.push({ type: 'link', text: match[1], href: match[2] });
-        i += match[0].length;
-        continue;
+        const href = safeHttpUrl(match[2]);
+        if (href) {
+          flush();
+          out.push({ type: 'link', text: match[1], href });
+          i += match[0].length;
+          continue;
+        }
       }
     }
     text += src[i];

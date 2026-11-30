@@ -1,4 +1,5 @@
 import type { Recipe } from '../bridge';
+import { externalOpenAllowed } from '../../electron/linkPolicy';
 import { familyGradients, palette } from '../theme/tokens';
 
 /** Colour per model family — derived from the recipe family only, no new data. */
@@ -13,5 +14,6 @@ export function recipePagePath(recipe: Recipe): string {
 export function recipePageUrl(recipe: Recipe, repoUrl: string): string | null {
   const base = (repoUrl || '').replace(/\/+$/, '');
   if (!base || base === 'https://github.com') return null;
-  return `${base}/blob/main/${recipePagePath(recipe)}`;
+  const url = `${base}/blob/main/${recipePagePath(recipe)}`;
+  return externalOpenAllowed(url) ? url : null;
 }

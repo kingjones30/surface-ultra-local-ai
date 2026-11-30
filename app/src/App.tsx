@@ -184,7 +184,7 @@ export default function App() {
         <AnimatePresence>{guideOpen && <Drawer key="guide" title={shellCopy.guide} close={() => setGuideOpen(false)}><Guide /></Drawer>}</AnimatePresence>
         <AnimatePresence>{detail && <Drawer key="detail" title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} /></Drawer>}</AnimatePresence>
         <AnimatePresence>{showUpdateToast && (
-          <Toast key="update-toast" title={shellCopy.updateTitle} body={`${shellCopy.updateDownloaded(updateState?.availableVersion ?? null)}${updateState?.signed === false ? shellCopy.unsigned : ''}`}>
+          <Toast key="update-toast" title={shellCopy.updateTitle} body={`${shellCopy.updateDownloaded(updateState?.availableVersion ?? null)}${updateState && updateState.signed !== true ? shellCopy.unsigned : ''}`}>
             <div className="row">
               <Button variant="primary" onClick={() => { if (!preview) invoke('updates:install').catch(() => undefined); }}>{shellCopy.restart}</Button>
               <Button variant="ghost" onClick={() => setToastDismissed(true)}>{shellCopy.later}</Button>

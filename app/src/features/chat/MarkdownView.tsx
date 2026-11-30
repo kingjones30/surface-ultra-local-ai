@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react';
+import { invoke } from '../../bridge';
+import { safeHttpUrl } from '../../../electron/linkPolicy';
 import { chatCopy } from './copy';
 import { highlight, parseMarkdown, type MdBlock, type MdInline } from './markdown';
 
@@ -12,7 +14,14 @@ function Inline({ inline }: { inline: MdInline }): ReactNode {
   if (inline.type === 'code') return <code className="studio-inline-code">{inline.text}</code>;
   if (inline.type === 'strong') return <strong>{inline.inlines.map((child, index) => <Inline key={index} inline={child} />)}</strong>;
   if (inline.type === 'em') return <em>{inline.inlines.map((child, index) => <Inline key={index} inline={child} />)}</em>;
-  return <a href={inline.href} target="_blank" rel="noreferrer">{inline.text}</a>;
+  return (
+    <button type="button" className="ext-link" onClick={() => {
+      const href = safeHttpUrl(inline.href);
+      if (!href) return;
+      if (!window.confirm(`Open this link in your browser?\n${href}`)) return;
+      void invoke('shell:openExternal', href).catch(() => undefined);
+    }}>{inline.text}</button>
+  );
 }
 
 function Inlines({ inlines }: { inlines: MdInline[] }) {

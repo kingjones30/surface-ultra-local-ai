@@ -5,6 +5,7 @@ import { Card, EmptyState, SectionHeader } from '../../components/Card';
 import { Field, TextInput, Textarea } from '../../components/Controls';
 import { Modal, ProgressBar } from '../../components/Feedback';
 import { Icon } from '../../components/Icon';
+import { SafeText } from '../../components/SafeText';
 import { MAX_DOCUMENT_BYTES } from '../../../electron/features/docs/logic/limits';
 import { parseCitations } from '../../../electron/features/docs/logic/citations';
 import { buildDocsMessages, passageWhere } from '../../../electron/features/docs/logic/prompt';
@@ -336,10 +337,10 @@ export function Docs({ run, settings, downloaded, go }: {
         const speeds = timingPhrases(turn.timings);
         return (
           <Card key={turn.id} wide>
-            <p><b>{docsCopy.question}</b> {turn.question}</p>
-            {turn.note && <p className="fine muted">{docsCopy.where}: {turn.note}</p>}
-            {turn.answer && <p className="docs-answer">{turn.answer}</p>}
-            {turn.error && <p className="warn">{turn.error}</p>}
+            <p><b>{docsCopy.question}</b> <SafeText text={turn.question} /></p>
+            {turn.note && <p className="fine muted">{docsCopy.where}: <SafeText text={turn.note} /></p>}
+            {turn.answer && <p className="docs-answer"><SafeText text={turn.answer} /></p>}
+            {turn.error && <p className="warn"><SafeText text={turn.error} /></p>}
             {turn.done && turn.answer && !speeds.length && <p className="fine muted">{docsCopy.noSpeed}</p>}
             {speeds.length > 0 && <p className="fine muted">{speeds.join(' · ')}</p>}
             {cards.length > 0 && (
@@ -348,7 +349,7 @@ export function Docs({ run, settings, downloaded, go }: {
                 {cards.map((passage) => (
                   <details key={passage.chunkId} className="docs-passage" open>
                     <summary>{passage.n}. {passageWhere(passage.fileName, passage.page, passage.pageEnd)}</summary>
-                    <p>{passage.text}</p>
+                    <p><SafeText text={passage.text} /></p>
                     {passage.score !== null && <p className="fine muted">{docsCopy.score(passage.score)}</p>}
                   </details>
                 ))}

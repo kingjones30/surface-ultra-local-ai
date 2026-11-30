@@ -13,9 +13,11 @@ function send(sender: WebContents, channel: string, payload: unknown) {
   sender.send(channel, payload);
 }
 
-export function register(ipc: IpcMain, _ctx: Host) {
+export function register(ipc: IpcMain, ctx: Host) {
   ipc.handle('local:open', (event, payload: unknown) => {
-    const parsed = parseLoopbackCall(payload);
+    const settings = ctx.loadSettings();
+    const services = ctx.servicePaths();
+    const parsed = parseLoopbackCall(payload, { routerPort: settings.routerPort, servicesPort: services.servicesPort });
     if (!parsed.ok) return parsed;
     const { call } = parsed;
     const channel = loopbackChannel(call.id);

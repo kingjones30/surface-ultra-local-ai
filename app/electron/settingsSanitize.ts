@@ -1,3 +1,5 @@
+import { settingsFolderProblem, type FolderLimits } from './pathGuard';
+
 export interface SavedSettings {
   modelsDir: string;
   routerPort: number;
@@ -13,12 +15,16 @@ function folder(value: unknown): string | null {
   return value;
 }
 
-export function sanitizeSettings(input: unknown): { ok: true; settings: SavedSettings } | { ok: false; error: string } {
+export function sanitizeSettings(input: unknown, limits?: FolderLimits): { ok: true; settings: SavedSettings } | { ok: false; error: string } {
   if (!input || typeof input !== 'object') return { ok: false, error: 'Settings were not valid.' };
   const raw = input as Record<string, unknown>;
   const modelsDir = folder(raw.modelsDir);
   const engineDir = folder(raw.engineDir);
   if (modelsDir === null || engineDir === null) return { ok: false, error: 'A folder path was not valid.' };
+  const modelsProblem = settingsFolderProblem(modelsDir, limits);
+  if (modelsProblem) return { ok: false, error: modelsProblem };
+  const engineProblem = settingsFolderProblem(engineDir, limits);
+  if (engineProblem) return { ok: false, error: engineProblem };
   const port = raw.routerPort;
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
     return { ok: false, error: 'The router port must be a whole number from 1 to 65535.' };

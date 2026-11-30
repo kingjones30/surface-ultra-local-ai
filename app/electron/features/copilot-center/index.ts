@@ -6,6 +6,8 @@ import * as path from 'path';
 import type { Host } from '../../host';
 import { stopPid } from '../monitor/proc';
 import { forgetPid, rememberPid } from '../../tracked';
+import { redactSecrets } from '../../redact';
+import { childEnv, safeCwd, toolPath } from '../../childProcess';
 import { customRecipesPath, downloadedRecipeIds, readCustomRecipes, type CatalogRecipeLike } from '../library/files';
 import { applyMcpMerge, readMcpText, serverNames } from './mcpFile';
 import { INSTALL_TOOLS, decorateProviders, parseProviderListJson, type InstallTool } from './logic';
@@ -17,7 +19,7 @@ let pythonCmd: { cmd: string; prefix: string[] } | null | undefined;
 
 function execText(cmd: string, args: string[]): Promise<{ ok: boolean; text: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 20000, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(toolPath(cmd), args, { timeout: 20000, windowsHide: true, cwd: safeCwd(), env: childEnv() as NodeJS.ProcessEnv }, (err, stdout, stderr) => {
       resolve({ ok: !err, text: `${stdout ?? ''}${stderr ?? ''}` });
     });
   });
@@ -55,7 +57,7 @@ async function findPython(probeFile: string): Promise<{ cmd: string; prefix: str
 
 function runPython(py: { cmd: string; prefix: string[] }, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(py.cmd, [...py.prefix, ...args], { windowsHide: true });
+    const child = spawn(py.cmd, [...py.prefix, ...args], { windowsHide: true, cwd: safeCwd(), env: childEnv() as NodeJS.ProcessEnv });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => { stdout += String(chunk); });
@@ -104,7 +106,7 @@ export function register(ipc: IpcMain, ctx: Host) {
     if (!py) return { ok: false, missing: false, providers: [], error: 'Python was not found, so the Copilot provider list could not be read.' };
     const script = path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py');
     const run = await runPython(py, [script, '--list', '--db', db]);
-    if (run.code !== 0) return { ok: false, missing: false, providers: [], error: run.stderr.trim() || 'Could not read the Copilot provider list.' };
+    if (run.code !== 0) return { ok: false, missing: false, providers: [], error: redactSecrets(run.stderr.trim()) || 'Could not read the Copilot provider list.' };
     const parsed = parseProviderListJson(run.stdout);
     if (!parsed.ok) return { ok: false, missing: false, providers: [], error: parsed.error };
     const port = ctx.loadSettings().routerPort;
@@ -113,13 +115,13 @@ export function register(ipc: IpcMain, ctx: Host) {
   });
 
   ipc.handle('copilot-center:remove', async (_event, id: string) => {
-    if (!id || typeof id !== 'string') return { ok: false, error: 'Choose a provider to remove.' };
+    if (typeof id !== 'string' || !/^[\w.-]{1,80}$/.test(id) || id.startsWith('-')) return { ok: false, error: 'Choose a provider to remove.' };
     const py = await findPython(path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py'));
     if (!py) return { ok: false, error: 'Python was not found, so the provider was not removed.' };
     const script = path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py');
     const run = await runPython(py, [script, '--remove', '--id', id, '--db', copilotDb()]);
-    if (run.code !== 0) return { ok: false, error: run.stderr.trim() || 'Could not remove that provider.' };
-    return { ok: true, detail: run.stdout.trim() };
+    if (run.code !== 0) return { ok: false, error: redactSecrets(run.stderr.trim()) || 'Could not remove that provider.' };
+    return { ok: true, detail: redactSecrets(run.stdout.trim()) };
   });
 
   ipc.handle('copilot-center:repair-all', async () => {
@@ -161,11 +163,11 @@ export function register(ipc: IpcMain, ctx: Host) {
     if (installChild) return { ok: false, error: 'An install is already running.' };
     const args = INSTALL_TOOLS[tool as InstallTool];
     return await new Promise<{ ok: boolean; code?: number; error?: string }>((resolve) => {
-      const child = spawn('uv', [...args], { windowsHide: true });
+      const child = spawn('uv', [...args], { windowsHide: true, cwd: safeCwd(), env: childEnv() as NodeJS.ProcessEnv });
       installChild = child;
       rememberPid('copilot:install', child.pid);
       const clear = () => { forgetPid('copilot:install', child.pid); installChild = null; };
-      const emit = (line: string, done = false, code: number | null = null) => ctx.send('copilot-center:install-log', { tool, line, done, code });
+      const emit = (line: string, done = false, code: number | null = null) => ctx.send('copilot-center:install-log', { tool, line: redactSecrets(line), done, code });
       child.stdout.on('data', (chunk) => String(chunk).split(/\r?\n/).forEach((line) => line && emit(line)));
       child.stderr.on('data', (chunk) => String(chunk).split(/\r?\n/).forEach((line) => line && emit(line)));
       child.on('error', (err) => { clear(); emit(String(err), true, 1); resolve({ ok: false, error: String(err) }); });

@@ -39,6 +39,28 @@ for (const name of ['package.json', 'package-lock.json']) {
 run(['ci', '--omit=dev'], stageDir);
 fs.cpSync(path.join(builderDir, 'dist'), path.join(stageDir, 'dist'), { recursive: true });
 
+// The app is Windows on Arm64 only: drop native binaries for other systems and CPUs.
+const nm = path.join(stageDir, 'node_modules');
+const pruned = [];
+function prune(rel) {
+  const full = path.join(nm, rel);
+  if (fs.existsSync(full)) { fs.rmSync(full, { recursive: true, force: true }); pruned.push(rel); }
+}
+prune(path.join('@microsoft', 'mxc-sdk', 'bin', 'x64'));
+const prebuilds = path.join(nm, 'node-pty', 'prebuilds');
+if (fs.existsSync(prebuilds)) {
+  for (const name of fs.readdirSync(prebuilds)) if (name !== 'win32-arm64') prune(path.join('node-pty', 'prebuilds', name));
+}
+const conpty = path.join(nm, 'node-pty', 'third_party', 'conpty');
+if (fs.existsSync(conpty)) {
+  for (const version of fs.readdirSync(conpty)) {
+    for (const name of fs.readdirSync(path.join(conpty, version))) {
+      if (name !== 'win10-arm64') prune(path.join('node-pty', 'third_party', 'conpty', version, name));
+    }
+  }
+}
+if (pruned.length) process.stdout.write(`Pruned non-Arm64 binaries: ${pruned.join(', ')}\n`);
+
 const cli = path.join(stageDir, 'dist', 'cli.js');
 const zod = path.join(stageDir, 'node_modules', 'zod', 'package.json');
 if (!fs.existsSync(cli) || !fs.existsSync(zod)) {

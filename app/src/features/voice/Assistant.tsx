@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke, preview, type Recipe, type Settings } from '../../bridge';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { SafeText } from '../../components/SafeText';
 import { Field, Select } from '../../components/Controls';
 import { SUPERTONIC_MODEL } from '../../../electron/features/voice/speechModel';
 import { pickChatModel } from './chatModel';
@@ -387,9 +388,9 @@ export function Assistant({ run, settings, downloaded, go }: {
             return (
               <Card key={turn.id} wide>
                 <div className="voice-turn">
-                  <div className="voice-bubble you"><b>{voiceCopy.you}</b><p>{turn.you || voiceCopy.noSpeech}</p>{heard.length > 0 && <p className="fine muted voice-meta">{heard.join(' · ')}</p>}</div>
+                  <div className="voice-bubble you"><b>{voiceCopy.you}</b><p>{turn.you ? <SafeText text={turn.you} /> : voiceCopy.noSpeech}</p>{heard.length > 0 && <p className="fine muted voice-meta">{heard.join(' · ')}</p>}</div>
                   {(turn.reply || turn.error) && (
-                    <div className="voice-bubble"><b>{voiceCopy.reply}</b>{turn.reply && <p>{turn.reply}</p>}{turn.error && <p className="warn">{turn.error}</p>}
+                    <div className="voice-bubble"><b>{voiceCopy.reply}</b>{turn.reply && <p><SafeText text={turn.reply} /></p>}{turn.error && <p className="warn"><SafeText text={turn.error} /></p>}
                       {bits.length > 0 && <p className="fine muted voice-meta">{bits.join(' · ')}</p>}
                     </div>
                   )}

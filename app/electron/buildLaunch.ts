@@ -1,4 +1,5 @@
 // Pure launch rules for the builder CLI. The main process is the only caller that spawns.
+import { withoutSecrets } from './childProcess';
 
 export interface LaunchRequest {
   recipe: string;
@@ -52,8 +53,9 @@ export function builderChildEnv(
   base: Record<string, string | undefined>,
   input: { repoRoot: string; modelsDir: string; llamaServer: string; routerPort: number; servicesDir?: string; servicesPort?: number },
 ): Record<string, string | undefined> {
+  // Copilot Build Mode needs the Copilot sign-in token and nothing else secret.
   const env: Record<string, string | undefined> = {
-    ...base,
+    ...withoutSecrets(base, ['COPILOT_GITHUB_TOKEN']),
     ELECTRON_RUN_AS_NODE: '1',
     SURFACE_ULTRA_REPO: input.repoRoot,
     SURFACE_ULTRA_MODELSDIR: input.modelsDir,
@@ -70,8 +72,9 @@ export function scriptChildEnv(
   base: Record<string, string | undefined>,
   input: { modelsDir: string; llamaServer: string; routerPort: number; servicesDir: string; servicesPort: number },
 ): Record<string, string | undefined> {
+  // Scripts start the router (llama-server parses model files) and the AI services: no token reaches them.
   return {
-    ...base,
+    ...withoutSecrets(base),
     SURFACE_ULTRA_MODELSDIR: input.modelsDir,
     SURFACE_ULTRA_LLAMASERVER: input.llamaServer,
     SURFACE_ULTRA_ROUTERPORT: String(input.routerPort),

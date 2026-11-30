@@ -3,6 +3,8 @@ import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
 import { createHash } from 'crypto';
+import { allowedRedirect, downloadUrlAllowed } from './netAllow';
+import { safeSaveAs } from './pathGuard';
 
 export interface CatalogFile { role: string; repo: string; path: string; saveAs: string; size: number; sha256: string }
 export interface Progress { recipeId: string; saveAs: string; received: number; total: number; pct: number; bytesPerSec: number; etaSec: number | null; state: string }
@@ -30,6 +32,8 @@ export class Downloader {
   constructor(private listener: (p: Progress) => void) {}
 
   async downloadFile(recipeId: string, f: CatalogFile, modelsDir: string, urlOverride?: string): Promise<void> {
+    if (!safeSaveAs(f.saveAs)) throw new Error('That file name is not allowed.');
+    if (!/^[0-9a-f]{64}$/i.test(f.sha256 || '')) throw new Error(`${f.saveAs}: the catalog has no SHA-256, so the file was not used.`);
     fs.mkdirSync(modelsDir, { recursive: true });
     const dst = path.join(modelsDir, f.saveAs); const part = dst + '.part';
     const key = `${recipeId}:${f.saveAs}`;
@@ -52,10 +56,8 @@ export class Downloader {
       }
       if (fs.statSync(part).size !== f.size) throw new Error(`${f.saveAs}: download incomplete (size does not match the catalog). Download again to resume.`);
       this.listener({ recipeId, saveAs: f.saveAs, received: f.size, total: f.size, pct: 100, bytesPerSec: 0, etaSec: null, state: 'verifying' });
-      if (f.sha256) {
-        const got = await sha256File(part);
-        if (got.toLowerCase() !== f.sha256.toLowerCase()) throw new Error(`${f.saveAs}: SHA-256 mismatch. The partial file is kept at ${part}`);
-      }
+      const got = await sha256File(part);
+      if (got.toLowerCase() !== f.sha256.toLowerCase()) throw new Error(`${f.saveAs}: SHA-256 mismatch. The partial file is kept at ${part}`);
       fs.renameSync(part, dst);
       this.listener({ recipeId, saveAs: f.saveAs, received: f.size, total: f.size, pct: 100, bytesPerSec: 0, etaSec: 0, state: 'done' });
     } finally { this.jobs.delete(key); }
@@ -66,13 +68,17 @@ export class Downloader {
 
   private streamOnce(recipeId: string, f: CatalogFile, part: string, job: Job, url: string, redirects = 0): Promise<'ended' | 'paused' | 'cancelled'> {
     return new Promise((resolve, reject) => {
+      if (!downloadUrlAllowed(url)) { reject(new Error('That download address is not allowed.')); return; }
       const have = this.size(part);
       const lib = url.startsWith('https') ? https : http;
       const req = lib.get(url, { headers: have ? { Range: `bytes=${have}-` } : {} }, (res) => {
         job.res = res;
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume(); if (redirects > 5) return reject(new Error('Too many redirects'));
-          resolve(this.streamOnce(recipeId, f, part, job, res.headers.location, redirects + 1)); return;
+          res.resume();
+          if (redirects > 5) { reject(new Error('Too many redirects')); return; }
+          const next = allowedRedirect(url, String(res.headers.location));
+          if (!next) { reject(new Error('That download address is not allowed.')); return; }
+          resolve(this.streamOnce(recipeId, f, part, job, next, redirects + 1)); return;
         }
         if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error(`Download failed (HTTP ${res.statusCode}) for ${f.saveAs}`)); }
         const append = have > 0 && res.statusCode === 206;

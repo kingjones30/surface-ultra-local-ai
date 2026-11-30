@@ -10,15 +10,23 @@ const pages: Page[] = [
 
 describe('feature channels', () => {
   it('allows the channels the app already uses', () => {
-    for (const channel of ['brand', 'models:download', 'download-progress', 'build-stream', 'build:start', 'catalog-updated', 'update-status', 'log', 'window', 'script:run', 'settings:get', 'chat:list', 'chat:complete', 'chat:stream', 'chat:abort']) {
+    for (const channel of ['brand', 'models:download', 'download-progress', 'build-stream', 'build:start', 'catalog-updated', 'update-status', 'log', 'window', 'script:run', 'settings:get', 'chat:list', 'shell:openExternal', 'local:open']) {
       expect(channelAllowed(channel)).toBe(true);
     }
+    expect(channelAllowed('local:event:11111111-1111-4111-8111-111111111111')).toBe(true);
   });
 
   it('rejects empty, unknown, and parent-path channels', () => {
     expect(channelAllowed('')).toBe(false);
     expect(channelAllowed('not-a-feature')).toBe(false);
     expect(channelAllowed('brand/../secret')).toBe(false);
+    expect(channelAllowed('chat:complete')).toBe(false);
+    expect(channelAllowed('chat:stream')).toBe(false);
+    expect(channelAllowed('chat:abort')).toBe(false);
+    expect(channelAllowed('catalog:refresh')).toBe(false);
+    expect(channelAllowed('engine:build')).toBe(false);
+    expect(channelAllowed('script:run:extra')).toBe(false);
+    expect(channelAllowed('local:event:not-a-uuid')).toBe(false);
     expect(FEATURE_IDS.length).toBe(new Set(FEATURE_IDS).size);
   });
 

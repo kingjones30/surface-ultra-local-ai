@@ -1,3 +1,5 @@
+import { redactSecrets } from '../../redact';
+
 export const CHAT_VERSION = 1;
 export const NEW_CHAT_TITLE = 'New chat';
 
@@ -344,7 +346,7 @@ export function exportChatMarkdown(chat: ChatRecord): string {
     if (message.stopped) lines.push('Stopped.', '');
     if (message.error) lines.push(`Error: ${message.error}`, '');
   }
-  return `${lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
+  return redactSecrets(`${lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`);
 }
 
 export function exportFileName(title: string): string {

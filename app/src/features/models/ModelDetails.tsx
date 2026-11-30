@@ -1,6 +1,8 @@
 import type { Brand, Recipe } from '../../bridge';
+import { invoke } from '../../bridge';
 import { fmtGB } from '../../lib/format';
 import { recipePagePath, recipePageUrl } from '../../lib/models';
+import { externalOpenAllowed } from '../../../electron/linkPolicy';
 import { modelsCopy } from '../../copy/models';
 import { Chip } from '../../components/Card';
 import { Icon } from '../../components/Icon';
@@ -27,7 +29,11 @@ export function ModelDetails({ recipe, fileState, brand }: {
       </ul>
       <h4>{modelsCopy.recipe}</h4>
       {url
-        ? <a className="ext-link" href={url} target="_blank" rel="noreferrer">{recipePagePath(recipe)}<Icon name="external" size={14} /></a>
+        ? <button type="button" className="ext-link" onClick={() => {
+            if (!externalOpenAllowed(url)) return;
+            if (!window.confirm('Open this page in your browser?')) return;
+            void invoke('shell:openExternal', url).catch(() => undefined);
+          }}>{recipePagePath(recipe)}<Icon name="external" size={14} /></button>
         : <p className="muted">{modelsCopy.recipeLocal(recipePagePath(recipe))}</p>}
     </div>
   );

@@ -1,5 +1,6 @@
 // Main-process mirror of src/lib/catalog.ts: both sides must agree on the
 // catalog shape before a live copy is trusted over the bundled one.
+import { safeSaveAs } from './pathGuard';
 
 export interface CatalogValidation { ok: boolean; errors: string[] }
 
@@ -38,6 +39,7 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
       for (const key of ['role', 'repo', 'path', 'saveAs'] as const) {
         if (!isNonEmptyString(file[key])) errors.push(`${fat}.${key} must be a non-empty string`);
       }
+      if (isNonEmptyString(file.saveAs) && !safeSaveAs(file.saveAs)) errors.push(`${fat}.saveAs must be a single file name`);
       if (typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size <= 0) errors.push(`${fat}.size must be a positive number`);
       if (!isNonEmptyString(file.sha256) || !SHA256_RE.test(file.sha256 as string)) errors.push(`${fat}.sha256 must be a 64-character hex string`);
     });

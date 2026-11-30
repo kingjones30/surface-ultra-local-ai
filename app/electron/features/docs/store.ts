@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { CollectionData } from './logic/types';
+import { chainIsReal } from '../../pathGuard';
 
 export function collectionDir(root: string, id: string): string {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error('That collection id is not valid.');
@@ -30,14 +31,14 @@ export function saveCollection(root: string, data: CollectionData, vectors: Floa
   const dim = data.dim ?? 0;
   const expected = dim * data.chunks.length;
   if (dim > 0 && vectors.length !== expected) throw new Error('The index vectors do not match the passages.');
-  const dir = collectionDir(root, data.id);
+  const dir = assertCollectionFolder(root, data.id);
   fs.mkdirSync(dir, { recursive: true });
   atomicWrite(path.join(dir, 'chunks.json'), Buffer.from(JSON.stringify(data, null, 2), 'utf8'));
   if (dim > 0) atomicWrite(path.join(dir, 'vectors.f32'), vectorsToBuffer(vectors));
 }
 
 export function loadCollection(root: string, id: string): { data: CollectionData; vectors: Float32Array } {
-  const dir = collectionDir(root, id);
+  const dir = assertCollectionFolder(root, id);
   const jsonPath = path.join(dir, 'chunks.json');
   if (!fs.existsSync(jsonPath)) throw new Error('That collection is not on this PC.');
   const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8')) as CollectionData;
@@ -55,7 +56,9 @@ export function listCollections(root: string): CollectionData[] {
   if (!fs.existsSync(root)) return [];
   const out: CollectionData[] = [];
   for (const name of fs.readdirSync(root)) {
-    const jsonPath = path.join(root, name, 'chunks.json');
+    const folder = path.join(root, name);
+    try { if (fs.lstatSync(folder).isSymbolicLink()) continue; } catch { continue; }
+    const jsonPath = path.join(folder, 'chunks.json');
     if (!fs.existsSync(jsonPath)) continue;
     try {
       const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8')) as CollectionData;
@@ -86,8 +89,30 @@ export function renameCollection(root: string, id: string, name: string): Collec
   return data;
 }
 
-export function removeCollection(root: string, id: string): void {
+function containsLink(dir: string): boolean {
+  let st: fs.Stats;
+  try { st = fs.lstatSync(dir); } catch { return false; }
+  if (st.isSymbolicLink()) return true;
+  if (!st.isDirectory()) return false;
+  for (const name of fs.readdirSync(dir)) {
+    if (containsLink(path.join(dir, name))) return true;
+  }
+  return false;
+}
+
+function assertCollectionFolder(root: string, id: string): string {
   const dir = collectionDir(root, id);
+  const base = chainIsReal(root, root);
+  if (!base.ok && base.error !== 'missing') throw new Error('The documents folder is a link, so nothing was changed.');
+  let st: fs.Stats | null = null;
+  try { st = fs.lstatSync(dir); } catch { st = null; }
+  if (st?.isSymbolicLink()) throw new Error('That collection folder is a link, so nothing was changed.');
+  return dir;
+}
+
+export function removeCollection(root: string, id: string): void {
+  const dir = assertCollectionFolder(root, id);
   if (!fs.existsSync(dir)) throw new Error('That collection is not on this PC.');
+  if (containsLink(dir)) throw new Error('That collection contains a link, so it was not removed.');
   fs.rmSync(dir, { recursive: true, force: true });
 }

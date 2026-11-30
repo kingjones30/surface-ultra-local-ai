@@ -6,9 +6,11 @@ import { spawn } from 'child_process';
 import type { IpcMain } from 'electron';
 import type { Host } from '../../host';
 import { builderChildEnv, validRecipeId } from '../../buildLaunch';
+import { toolPath } from '../../childProcess';
 import { parseBenchOutput, parseExpectedTokS, runId, type BenchKind, type BenchRun } from './parse';
 import { listRuns, runsToCsv, runsToMarkdown, saveRun } from './store';
 import { runCaptured, stopPid } from '../monitor/proc';
+import { redactSecrets } from '../../redact';
 
 export const prefixes = ['bench'] as const;
 
@@ -86,7 +88,7 @@ function startBench(ctx: Host, recipe: string): { ok: boolean; error?: string } 
   const startedAt = new Date().toISOString();
   const meta = Promise.all([engineLine(ctx), driverLine()]);
 
-  const proc = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Model', id], {
+  const proc = spawn(toolPath('powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Model', id], {
     cwd: ctx.repoRoot(),
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -179,7 +181,7 @@ export function register(ipc: IpcMain, ctx: Host) {
       filters: [{ name: format === 'csv' ? 'CSV' : 'Markdown', extensions: [format === 'csv' ? 'csv' : 'md'] }],
     });
     if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(result.filePath, text, 'utf8');
+    fs.writeFileSync(result.filePath, redactSecrets(text), 'utf8');
     return { ok: true };
   });
 }

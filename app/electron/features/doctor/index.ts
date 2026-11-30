@@ -5,6 +5,7 @@ import type { IpcMain } from 'electron';
 import type { Host } from '../../host';
 import { applyFix, hashRecipe, runChecks } from './collect';
 import { reportMarkdown, type DoctorReport, type FixId } from './reduce';
+import { redactSecrets } from '../../redact';
 
 export const prefixes = ['doctor'] as const;
 
@@ -31,7 +32,7 @@ function writeReport(ctx: Host, report: DoctorReport) {
   if (!dest) return;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(report, null, 2));
+  fs.writeFileSync(tmp, redactSecrets(JSON.stringify(report, null, 2)));
   fs.renameSync(tmp, dest);
 }
 
@@ -57,7 +58,7 @@ export function register(ipc: IpcMain, ctx: Host) {
   ipc.handle('doctor:copy', () => {
     const report = readReport(ctx);
     if (!report) return { ok: false, error: 'Run checks first.' };
-    clipboard.writeText(reportMarkdown(report));
+    clipboard.writeText(redactSecrets(reportMarkdown(report)));
     return { ok: true };
   });
 }

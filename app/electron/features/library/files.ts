@@ -10,6 +10,7 @@ import {
   type ShellRecipe, type StoredCustomRecipe, type VerifyRecord,
 } from './logic';
 import { backupStamp } from '../copilot-center/logic';
+import { deletableTarget, safeSaveAs } from '../../pathGuard';
 
 export interface CatalogRecipeLike {
   id: string;
@@ -53,7 +54,7 @@ export function knownFiles(catalog: CatalogRecipeLike[], custom: StoredCustomRec
   const out: KnownRecipeFile[] = [];
   for (const recipe of catalog) {
     for (const file of recipe.files ?? []) {
-      if (!file.saveAs) continue;
+      if (!file.saveAs || !safeSaveAs(file.saveAs)) continue;
       out.push({
         recipeId: String(recipe.id),
         recipeTitle: String(recipe.title ?? recipe.id),
@@ -245,24 +246,17 @@ export function prepareImport(input: CustomRecipeInput, catalogIds: readonly str
   return { ok: true, recipe: assembleCustomRecipe({ id: checked.id, title: checked.title, preset: checked.preset, files: files as NonNullable<(typeof files)[number]>[] }) };
 }
 
-function allowedTarget(target: string, modelsDir: string, known: KnownRecipeFile[]): boolean {
-  const norm = normalizePath(target);
-  const root = normalizePath(modelsDir);
-  if (norm.startsWith(`${root}\\`)) return true;
-  return known.some((file) => samePath(file.absolutePath, target) || samePath(`${file.absolutePath}.part`, target));
-}
-
 export function applyDelete(modelsDir: string, known: KnownRecipeFile[], plan: DeletePlan): { removed: string[] } | { error: string } {
+  const planned: string[] = [];
   for (const item of plan.remove) {
-    if (!allowedTarget(item.absolutePath, modelsDir, known)) return { error: 'That path is outside the library, so nothing was removed.' };
+    const gate = deletableTarget(item.absolutePath, modelsDir, known);
+    if (!gate.ok) return { error: gate.error };
+    if (!('skip' in gate)) planned.push(gate.path);
   }
   const removed: string[] = [];
-  for (const item of plan.remove) {
-    if (!fs.existsSync(item.absolutePath)) continue;
-    const st = fs.statSync(item.absolutePath);
-    if (!st.isFile()) return { error: `${item.absolutePath} is not a file, so nothing further was removed.` };
-    fs.unlinkSync(item.absolutePath);
-    removed.push(item.absolutePath);
+  for (const file of planned) {
+    fs.unlinkSync(file);
+    removed.push(file);
   }
   return { removed };
 }

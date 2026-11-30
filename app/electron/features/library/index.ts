@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Host } from '../../host';
 import { scriptChildEnv } from '../../buildLaunch';
+import { toolPath } from '../../childProcess';
 import { stopPid } from '../monitor/proc';
 import { forgetPid, rememberPid } from '../../tracked';
 import {
@@ -14,6 +15,7 @@ import {
   type CatalogRecipeLike,
 } from './files';
 import { filesOnlyGateArgs, normalizePath, samePath, validateCustomRecipe, type CustomRecipeInput, type VerifyRecord } from './logic';
+import { deletableTarget, readableUserFile } from '../../pathGuard';
 
 export const prefixes = ['library'] as const;
 
@@ -98,12 +100,13 @@ export function register(ipc: IpcMain, ctx: Host) {
     if (!checked.ok) return checked;
     const measured = [];
     for (const file of checked.files) {
-      if (!fs.existsSync(file.absolutePath)) return { ok: false as const, errors: [`Could not find ${file.absolutePath}.`] };
+      const opened = readableUserFile(file.absolutePath);
+      if (!opened.ok) return { ok: false as const, errors: [opened.error] };
       try {
-        const sha256 = await hashFile(file.absolutePath, (received, total) => {
+        const sha256 = await hashFile(opened.path, (received, total) => {
           ctx.send('library:verify-progress', { phase: 'import', absolutePath: file.absolutePath, received, total, state: 'hashing', message: 'Reading the file…' });
         });
-        measured.push({ role: file.role, absolutePath: file.absolutePath, size: fs.statSync(file.absolutePath).size, sha256 });
+        measured.push({ role: file.role, absolutePath: opened.path, size: fs.statSync(opened.path).size, sha256 });
         ctx.send('library:verify-progress', { phase: 'import', absolutePath: file.absolutePath, received: measured.at(-1)!.size, total: measured.at(-1)!.size, state: 'done', message: 'Fingerprint saved.' });
       } catch (e) {
         return { ok: false as const, errors: [e instanceof Error ? e.message : String(e)] };
@@ -211,12 +214,10 @@ export function register(ipc: IpcMain, ctx: Host) {
     const owner = bundle.known.find((file) => file.recipeId === row.repairRecipeId && !file.custom && (samePath(file.absolutePath, row.absolutePath) || row.name.toLowerCase() === `${file.saveAs.toLowerCase()}.part`));
     const dest = owner?.absolutePath ?? row.absolutePath;
     for (const target of [dest, `${dest}.part`]) {
-      if (!fs.existsSync(target)) continue;
-      const st = fs.statSync(target);
-      if (!st.isFile()) return { ok: false, error: `${target} is not a file, so nothing was removed.` };
-      const root = normalizePath(bundle.settings.modelsDir);
-      if (!normalizePath(target).startsWith(`${root}\\`)) return { ok: false, error: 'That path is outside the models folder, so nothing was removed.' };
-      fs.unlinkSync(target);
+      const gate = deletableTarget(target, bundle.settings.modelsDir, bundle.known);
+      if (!gate.ok) return { ok: false, error: gate.error };
+      if ('skip' in gate) continue;
+      fs.unlinkSync(gate.path);
     }
     const script = path.join(ctx.repoRoot(), 'scripts', 'Get-Model.ps1');
     const services = ctx.servicePaths();
@@ -228,7 +229,7 @@ export function register(ipc: IpcMain, ctx: Host) {
       servicesPort: services.servicesPort,
     }) as NodeJS.ProcessEnv;
     return await new Promise((resolve) => {
-      const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Recipe', row.repairRecipeId!], { cwd: ctx.repoRoot(), env, windowsHide: true });
+      const child = spawn(toolPath('powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Recipe', row.repairRecipeId!], { cwd: ctx.repoRoot(), env, windowsHide: true });
       repairChild = child;
       rememberPid('library:repair', child.pid);
       const clear = () => { forgetPid('library:repair', child.pid); repairChild = null; };

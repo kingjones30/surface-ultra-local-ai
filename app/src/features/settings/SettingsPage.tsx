@@ -70,7 +70,7 @@ export function SettingsPage({ settings, setSettings, brand }: { settings: Setti
             </Select>
           </Field>
           <p className="muted">{settingsCopy.lastChecked}: {lastChecked ? new Date(lastChecked).toLocaleString() : settingsCopy.never}</p>
-          {updates?.signed === false && <p className="warn">{settingsCopy.unsigned}</p>}
+          {updates && updates.signed !== true && <p className="warn">{settingsCopy.unsigned}</p>}
           {updates?.signed === true && <p className="muted">{settingsCopy.signed(updates.publisherName)}</p>}
           {updates?.status === 'downloaded' && <p>{settingsCopy.ready(updates.availableVersion)}</p>}
           {updates?.error && <p className="warn">{updates.error}</p>}

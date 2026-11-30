@@ -9,7 +9,48 @@ export const FEATURE_IDS = [
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
+/** Channels the renderer actually calls. Handlers that are not in this set stay unreachable. */
+export const UI_CHANNELS = [
+  'bench:done', 'bench:export', 'bench:list', 'bench:log', 'bench:standards', 'bench:start', 'bench:status', 'bench:stop',
+  'brand',
+  'build-stream', 'build:report', 'build:reports', 'build:reset', 'build:snapshot', 'build:start', 'build:stop',
+  'catalog', 'catalog-updated', 'catalog:meta',
+  'chat:delete', 'chat:list', 'chat:read', 'chat:rename', 'chat:write',
+  'copilot-center:install', 'copilot-center:install-log', 'copilot-center:install-stop', 'copilot-center:mcp-add',
+  'copilot-center:providers', 'copilot-center:remove', 'copilot-center:repair-all', 'copilot-center:tools',
+  'copilot:close', 'copilot:open', 'copilot:status',
+  'dialog:modelsDir',
+  'doctor:copy', 'doctor:fix', 'doctor:hash', 'doctor:hash-progress', 'doctor:last', 'doctor:progress', 'doctor:run',
+  'docs:add', 'docs:ask', 'docs:create', 'docs:delete', 'docs:info', 'docs:list', 'docs:pick', 'docs:progress', 'docs:reindex', 'docs:rename',
+  'download-progress',
+  'engine:download', 'engine:pick', 'engine:status',
+  'library:delete', 'library:delete-recipe', 'library:import', 'library:list', 'library:pick',
+  'library:plan-delete', 'library:plan-delete-recipe', 'library:plan-repair', 'library:repair', 'library:repair-stop',
+  'library:sources', 'library:verify', 'library:verify-progress',
+  'local:abort', 'local:open',
+  'log',
+  'models:cancel', 'models:delete', 'models:download', 'models:pause', 'models:state',
+  'monitor:sample',
+  'npu:openTensorRt', 'npu:pickZip', 'npu:setStartup', 'npu:startupStatus', 'npu:state',
+  'router:status',
+  'script:run',
+  'services:health', 'services:speech', 'services:transcribe', 'services:voices',
+  'settings:get', 'settings:save',
+  'shell:openExternal',
+  'startup:status',
+  'system',
+  'tour:get', 'tour:set',
+  'update-status',
+  'updates:check', 'updates:get', 'updates:install', 'updates:setChannel',
+  'window',
+  'winget:install', 'winget:status',
+] as const;
+
+const ALLOWED = new Set<string>(UI_CHANNELS);
+const LOCAL_EVENT = /^local:event:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export function channelAllowed(channel: string): boolean {
   if (!channel || channel.includes('..')) return false;
-  return FEATURE_IDS.some((id) => channel === id || channel.startsWith(`${id}:`) || channel.startsWith(`${id}-`));
+  if (ALLOWED.has(channel)) return true;
+  return LOCAL_EVENT.test(channel);
 }
