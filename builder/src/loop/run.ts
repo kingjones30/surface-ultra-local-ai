@@ -110,7 +110,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     'Copilot command:',
     commandLine,
     '',
-    `MCP config that would be written to ${MCP_CONFIG_FILENAME} inside the agent directory:`,
+    `MCP config passed to Copilot on stdin (not written to ${MCP_CONFIG_FILENAME}):`,
     JSON.stringify(mcp, null, 2),
   ];
   if (providers) {
@@ -147,6 +147,7 @@ function dryRunDeps(): LoopDeps {
 export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO = defaultIo): Promise<Extract<BuildEvent, { type: 'done' }>> {
   if (options.dryRun) return emitDryRun(options, deps ?? dryRunDeps(), io);
   const resolved = deps ?? await createLoopDeps();
+  resolved.beginRun?.();
 
   const startedMs = resolved.now();
   const budgetMs = options.timeBudgetMin * 60_000;

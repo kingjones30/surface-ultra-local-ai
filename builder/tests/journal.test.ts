@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copilotAppOpenState } from '../src/tools/copilot-app.js';
-import { appendEntry, markResult, readJournal, rollback } from '../src/journal.js';
+import { appendEntry, journalHead, markResult, readJournal, rollback, rollbackFloor, setRollbackFloor } from '../src/journal.js';
+import { rollbackTool } from '../src/tools/rollback.js';
+import { loadSettings } from '../src/settings.js';
 import { makeTempRepo, pushEnv, removeTemp, worktreeRoot } from './helpers.js';
 
 vi.mock('../src/tools/copilot-app.js', () => ({
@@ -65,7 +67,8 @@ describe('journal', () => {
     expect(midway.at(-1)?.tool).toBe('rollback');
     expect(midway.at(-1)?.args.note).toMatch(/Restored 1 journal entry/);
 
-    expect(rollback(0)).toBe(2);
+    // Entry 2 was already restored by the first rollback: only entry 1 is reverted now.
+    expect(rollback(0)).toBe(1);
     expect(fs.readFileSync(first, 'utf8')).toBe('A0');
     expect(fs.readFileSync(second, 'utf8')).toBe('B0');
   });
@@ -100,8 +103,11 @@ describe('journal', () => {
   });
 
   it('restores a Copilot database from its backup only when the app is closed', () => {
-    const db = path.join(outside, 'data.db');
-    const backup = path.join(outside, 'data.db.backup-20261129-120000');
+    const home = path.join(outside, 'home');
+    const spy = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const db = path.join(home, '.copilot', 'data.db');
+    const backup = path.join(home, '.copilot', 'data.db.backup-20261129-120000');
+    fs.mkdirSync(path.dirname(db), { recursive: true });
     fs.writeFileSync(db, 'changed', 'utf8');
     fs.writeFileSync(backup, 'original', 'utf8');
     appendEntry('register_copilot', { recipe: 'qwen3.8-27b-fast' }, [{ file: db, previous: backup }]);
@@ -120,6 +126,59 @@ describe('journal', () => {
     expect(rollback(0)).toBe(1);
     expect(fs.readFileSync(db, 'utf8')).toBe('original');
     expect(fs.existsSync(backup)).toBe(true);
+    spy.mockRestore();
+  });
+
+  it('does not restore a data.db that is not the Copilot database', () => {
+    const db = path.join(outside, 'data.db');
+    const backup = path.join(outside, 'data.db.backup-20261129-120000');
+    fs.writeFileSync(db, 'changed', 'utf8');
+    fs.writeFileSync(backup, 'original', 'utf8');
+    appendEntry('register_copilot', { recipe: 'qwen3.8-27b-fast' }, [{ file: db, previous: backup }]);
+    markResult(1, 'ok');
+    expect(rollback(0)).toBe(0);
+    expect(fs.readFileSync(db, 'utf8')).toBe('changed');
+    expect(fs.readFileSync(backup, 'utf8')).toBe('original');
+  });
+
+  it('refuses rollback paths that leave the repo', () => {
+    const escaped = path.join(outside, 'escaped.txt');
+    fs.writeFileSync(escaped, 'keep', 'utf8');
+    const note = path.join(root, 'config', 'note.txt');
+    fs.writeFileSync(note, 'safe', 'utf8');
+    const journal = path.join(loadSettings().stateDir, 'journal.jsonl');
+    fs.mkdirSync(path.dirname(journal), { recursive: true });
+    const crafted = [
+      { file: `${root}\\config\\..\\..\\${path.basename(outside)}\\escaped.txt`, previous: 'pwned' },
+      { file: `${note}:secret`, previous: 'pwned' },
+      { file: path.join(root, 'config', 'CON'), previous: 'pwned' },
+      { file: path.join(root, 'config', 'NUL'), previous: 'pwned' },
+      { file: '\\\\.\\NUL', previous: 'pwned' },
+    ];
+    const entry = {
+      n: 1,
+      at: '2026-11-29T00:00:00.000Z',
+      tool: 'set_preset_value',
+      args: {},
+      undo: crafted,
+      result: 'ok',
+    };
+    fs.writeFileSync(journal, `${JSON.stringify(entry)}\n`, 'utf8');
+    expect(rollback(0)).toBe(0);
+    expect(fs.readFileSync(escaped, 'utf8')).toBe('keep');
+    expect(fs.readFileSync(note, 'utf8')).toBe('safe');
+    expect(() => fs.readFileSync(`${note}:secret`)).toThrow();
+    const link = path.join(root, 'config', 'alias');
+    fs.symlinkSync(outside, link, 'junction');
+    const linked = path.join(outside, 'notes.txt');
+    fs.writeFileSync(linked, 'keep', 'utf8');
+    const junctionEntry = {
+      ...entry,
+      undo: [{ file: path.join(link, 'notes.txt'), previous: 'pwned' }],
+    };
+    fs.writeFileSync(journal, `${JSON.stringify(junctionEntry)}\n`, 'utf8');
+    expect(rollback(0)).toBe(0);
+    expect(fs.readFileSync(linked, 'utf8')).toBe('keep');
   });
 
   it('continues rollback when one file in an entry cannot be restored', () => {
@@ -235,6 +294,70 @@ describe('journal', () => {
       }
     }
   }, 60_000);
+
+  describe('rollback scope', () => {
+    afterEach(() => setRollbackFloor(0));
+
+    it("a failed build undoes only its own entries, never an earlier build's", () => {
+      const preset = path.join(root, 'config', 'preset.txt');
+      fs.writeFileSync(preset, 'P0', 'utf8');
+      // An earlier, successful build.
+      appendEntry('set_preset_value', { recipe: 'a' }, [{ file: preset, previous: 'P0' }]);
+      fs.writeFileSync(preset, 'P1', 'utf8');
+      markResult(1, 'ok');
+      // This build starts: the floor is the journal head.
+      setRollbackFloor(journalHead());
+      expect(rollbackFloor()).toBe(1);
+      appendEntry('set_preset_value', { recipe: 'a' }, [{ file: preset, previous: 'P1' }]);
+      fs.writeFileSync(preset, 'P2', 'utf8');
+      markResult(2, 'ok');
+
+      expect(rollback()).toBe(1);
+      expect(fs.readFileSync(preset, 'utf8')).toBe('P1');
+      const note = readJournal().at(-1)?.args;
+      expect(note?.toEntry).toBe(1);
+      expect(note?.requested).toBe(0);
+      expect(note?.revertedEntries).toEqual([2]);
+      expect(String(note?.note)).toMatch(/Earlier builds' changes \(entries 1 to 1\) were kept/);
+    });
+
+    it("clamps the agent's rollback tool to the build's floor", () => {
+      const preset = path.join(root, 'config', 'preset.txt');
+      fs.writeFileSync(preset, 'P0', 'utf8');
+      appendEntry('set_preset_value', { recipe: 'a' }, [{ file: preset, previous: 'P0' }]);
+      fs.writeFileSync(preset, 'P1', 'utf8');
+      markResult(1, 'ok');
+      setRollbackFloor(journalHead());
+
+      const result = rollbackTool(0);
+      expect(result.reverted).toBe(0);
+      expect(fs.readFileSync(preset, 'utf8')).toBe('P1');
+    });
+
+    it('never restores the same entry twice', () => {
+      const preset = path.join(root, 'config', 'preset.txt');
+      fs.writeFileSync(preset, 'P0', 'utf8');
+      appendEntry('set_preset_value', { recipe: 'a' }, [{ file: preset, previous: 'P0' }]);
+      fs.writeFileSync(preset, 'P1', 'utf8');
+      markResult(1, 'ok');
+      expect(rollback()).toBe(1);
+      expect(fs.readFileSync(preset, 'utf8')).toBe('P0');
+      // A later change, then another full rollback: entry 1 must not replay "P0" over newer work it never saw.
+      appendEntry('set_preset_value', { recipe: 'a' }, [{ file: preset, previous: 'P0' }]);
+      fs.writeFileSync(preset, 'P3', 'utf8');
+      markResult(3, 'ok');
+      expect(rollback()).toBe(1);
+      expect(fs.readFileSync(preset, 'utf8')).toBe('P0');
+      expect(readJournal().at(-1)?.args.revertedEntries).toEqual([3]);
+    });
+
+    it('the build loop sets the floor before it starts', () => {
+      const deps = fs.readFileSync(path.join(worktreeRoot(), 'builder', 'src', 'loop', 'deps.ts'), 'utf8');
+      const run = fs.readFileSync(path.join(worktreeRoot(), 'builder', 'src', 'loop', 'run.ts'), 'utf8');
+      expect(deps).toContain('beginRun: () => setRollbackFloor(journalHead())');
+      expect(run).toMatch(/const resolved = deps \?\? await createLoopDeps\(\);\s*resolved\.beginRun\?\.\(\);/);
+    });
+  });
 });
 
 function processAlive(pid: number): boolean {

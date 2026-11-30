@@ -41,6 +41,15 @@ describe('MCP server', () => {
     expect(listed.tools.find((tool) => tool.name === 'run_gates')?.description).toBe(
       'Measure the gates for a recipe. Use after every change.',
     );
+    // The served JSON schema must carry the real limits (zod 4 through the MCP SDK), not an empty object.
+    const preset = listed.tools.find((tool) => tool.name === 'set_preset_value')?.inputSchema as {
+      properties?: Record<string, { pattern?: string; enum?: unknown[] }>; required?: string[]; additionalProperties?: unknown;
+    };
+    expect(preset.additionalProperties).toBe(false);
+    expect(preset.required).toEqual(expect.arrayContaining(['recipe', 'key', 'value']));
+    expect(preset.properties?.recipe?.pattern).toBe('^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
+    expect(Array.isArray(preset.properties?.key?.enum)).toBe(true);
+    expect(preset.properties?.key?.enum).toContain('ctx-size');
   });
 
   it('rejects an unknown tool and extra arguments', async () => {

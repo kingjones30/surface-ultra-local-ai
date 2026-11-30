@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { toolPath } from '../tools/system-tools.js';
 import {
   buildCopilotArgs,
   buildMcpConfig,
@@ -12,7 +13,7 @@ import {
 } from './command.js';
 
 export interface CopilotRunRequest {
-  /** Directory Copilot uses as -C. The MCP config is written here. */
+  /** Directory Copilot uses as -C. The MCP config is not written here. */
   cwd: string;
   model: string;
   prompt: string;
@@ -118,7 +119,7 @@ function stopProcess(child: ChildProcess): void {
   const pid = child.pid;
   if (pid === undefined) return;
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    spawn(toolPath('taskkill'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
     return;
   }
   child.kill('SIGTERM');

@@ -25,7 +25,8 @@ export interface CopilotDirs {
 /**
  * Fresh, empty per-run directories inside the agent folder. Nothing is copied from the user's own Copilot home:
  * it can hold many gigabytes (models, plugins) plus chat history and tool sign-ins that the agent must not see.
- * The agent signs in with a token passed in its environment instead (see githubTokenFromHost).
+ * The agent signs in with a token passed on the container stdin (see githubTokenFromHost). The launcher
+ * puts that token in the child environment. It is not part of the container request.
  */
 export function prepareCopilotDirs(agentDir: string): CopilotDirs {
   const dirs: CopilotDirs = {
@@ -52,15 +53,16 @@ export function cleanupCopilotDirs(agentDir: string, dirs: CopilotDirs, extraFil
 }
 
 /**
- * The GitHub token the agent uses, read from the builder's own environment (COPILOT_GITHUB_TOKEN, then GH_TOKEN, then
- * GITHUB_TOKEN, the order Copilot CLI documents). It is passed to the container in memory only, never written to disk.
+ * The GitHub token the agent uses: COPILOT_GITHUB_TOKEN only, meant to be a fine-grained token with just the
+ * Copilot Requests permission. GH_TOKEN and GITHUB_TOKEN are deliberately not read: they are often broad personal
+ * tokens (repo, workflow scopes) that an agent must never hold. It is passed on the container stdin, never written
+ * to disk.
  */
+export const AGENT_TOKEN_VARIABLE = 'COPILOT_GITHUB_TOKEN';
+
 export function githubTokenFromHost(): string | undefined {
-  for (const name of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) {
-    const value = process.env[name]?.trim();
-    if (value) return value;
-  }
-  return undefined;
+  const value = process.env[AGENT_TOKEN_VARIABLE]?.trim();
+  return value ? value : undefined;
 }
 
 export function containerEnvironment(dirs: CopilotDirs, pathEntries: string[], extra: Record<string, string> = {}): Record<string, string> {

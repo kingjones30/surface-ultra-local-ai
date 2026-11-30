@@ -3,6 +3,7 @@
 // newest first. Model files are never deleted. The only out-of-repo write is copying a
 // Copilot data.db.backup-* back over data.db, and only while that app is closed.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { loadSettings } from './settings.js';
 import type { JournalEntry, ToolName } from './types.js';
@@ -51,6 +52,51 @@ function realInsideRepo(file: string, root: string): boolean {
     return false;
   }
   return true;
+}
+
+const DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+/** The only Copilot database rollback may replace. */
+export function copilotDatabasePath(): string {
+  return path.join(os.homedir(), '.copilot', 'data.db');
+}
+
+function samePath(left: string, right: string): boolean {
+  const a = path.resolve(left);
+  const b = path.resolve(right);
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/** Alternate data streams, device names, and NT device paths. Checked before any filesystem call. */
+export function unsafeFilePath(file: string): boolean {
+  if (!file || file.includes('\0')) return true;
+  if (file.startsWith('\\\\.\\') || file.startsWith('//./')) return true;
+  let rest = file;
+  if (rest.startsWith('\\\\?\\UNC\\') || rest.startsWith('\\\\?\\unc\\')) rest = `\\\\${rest.slice(8)}`;
+  else if (rest.startsWith('\\\\?\\')) rest = rest.slice(4);
+  if (/^[a-zA-Z]:/.test(rest)) rest = rest.slice(2);
+  else if (rest.startsWith('\\\\')) rest = rest.slice(2);
+  if (rest.includes(':')) return true;
+  const base = path.win32.basename(file).replace(/[. ]+$/g, '');
+  return DEVICE_NAME.test(base);
+}
+
+function isReparse(file: string): boolean {
+  try {
+    fs.readlinkSync(fsPath(file));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRegularFile(file: string): boolean {
+  try {
+    const info = fs.lstatSync(fsPath(file));
+    return info.isFile() && !info.isSymbolicLink() && !isReparse(file);
+  } catch {
+    return false;
+  }
 }
 
 /** A Copilot undo stores the backup path, not the database bytes, in `previous`. */
@@ -208,13 +254,18 @@ function writeRestored(file: string, text: string): void {
 }
 
 function restoreItem(item: { file: string; previous: string | null }, root: string): RestoreOutcome {
+  if (unsafeFilePath(item.file)) return { ok: false, problem: 'Skipped an unsafe path.' };
   const file = path.resolve(item.file);
+  if (unsafeFilePath(file)) return { ok: false, problem: 'Skipped an unsafe path.' };
   try {
+    if (isReparse(file) || isReparse(path.dirname(file))) {
+      return { ok: false, problem: 'Skipped an unsafe path.' };
+    }
     if (!realInsideRepo(file, root)) {
-      if (path.basename(file).toLowerCase() !== 'data.db') {
+      if (!samePath(file, copilotDatabasePath())) {
         return { ok: false, problem: 'Skipped a file outside the repo.' };
       }
-      if (!item.previous || !isCopilotBackupPath(file, item.previous)) {
+      if (!item.previous || unsafeFilePath(item.previous) || !isCopilotBackupPath(file, item.previous)) {
         return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
       }
       const open = copilotAppOpenState();
@@ -224,7 +275,13 @@ function restoreItem(item: { file: string; previous: string | null }, root: stri
       if (open === 'unknown') {
         return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app state could not be checked.' };
       }
-      if (!fs.existsSync(fsPath(item.previous)) || !fs.statSync(fsPath(item.previous)).isFile()) {
+      if (!isRegularFile(item.previous)) {
+        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
+      }
+      if (fs.lstatSync(fsPath(item.previous)).size > MAX_UNDO_BYTES) {
+        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
+      }
+      if (fs.existsSync(fsPath(file)) && !isRegularFile(file)) {
         return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
       }
       fs.copyFileSync(fsPath(item.previous), fsPath(file));
@@ -234,10 +291,16 @@ function restoreItem(item: { file: string; previous: string | null }, root: stri
     if (isModelFile(file)) return { ok: false, problem: 'Skipped a model file.' };
     if (item.previous === null) {
       if (fs.existsSync(fsPath(file))) {
-        if (!fs.statSync(fsPath(file)).isFile()) return { ok: false, problem: 'Skipped a path that is not a file.' };
+        if (!isRegularFile(file)) return { ok: false, problem: 'Skipped a path that is not a file.' };
         fs.rmSync(fsPath(file));
       }
       return { ok: true };
+    }
+    if (Buffer.byteLength(item.previous) > MAX_UNDO_BYTES) {
+      return { ok: false, problem: 'Skipped an undo that is larger than 20 MB.' };
+    }
+    if (fs.existsSync(fsPath(file)) && !isRegularFile(file)) {
+      return { ok: false, problem: 'Skipped an unsafe path.' };
     }
     writeRestored(file, item.previous);
     return { ok: true };
@@ -336,11 +399,53 @@ function planRouterPid(targets: JournalEntry[]): RouterPidPlan {
   return { protect, notes, problems };
 }
 
-/** Reverts entries after `toEntry` (default 0 = everything). Returns how many were reverted. */
+let floor = 0;
+
+/**
+ * Entries at or below this number belong to earlier builds. A build sets it to the journal head when it starts, so
+ * neither its failure rollback nor the agent's `rollback` tool can undo what earlier, successful builds did (or
+ * restore the Copilot database from an old backup). The `rollback` CLI command leaves it at 0.
+ */
+export function setRollbackFloor(n: number): void {
+  floor = Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+export function rollbackFloor(): number {
+  return floor;
+}
+
+/** The highest entry number in the journal (0 when it is empty). */
+export function journalHead(): number {
+  return readJournal().reduce((max, entry) => Math.max(max, entry.n), 0);
+}
+
+/** Entry numbers an earlier rollback already restored. Restoring them again would replay stale file contents. */
+function alreadyReverted(entries: readonly JournalEntry[]): Set<number> {
+  const done = new Set<number>();
+  for (const entry of entries) {
+    if (entry.tool !== 'rollback') continue;
+    const list = entry.args.revertedEntries;
+    if (!Array.isArray(list)) continue;
+    for (const n of list) if (Number.isInteger(n)) done.add(n as number);
+  }
+  return done;
+}
+
+/**
+ * Reverts entries after `toEntry` (default 0), but never at or below the current build's floor, and never an entry
+ * an earlier rollback already restored. Returns how many were reverted.
+ */
 export function rollback(toEntry = 0): number {
   if (!Number.isInteger(toEntry) || toEntry < 0) throw new Error('toEntry must be an integer of 0 or more.');
+  const requested = toEntry;
+  toEntry = Math.max(toEntry, floor);
   const root = loadSettings().repoRoot;
-  const targets = readJournal().filter((entry) => entry.n > toEntry).sort((a, b) => b.n - a.n);
+  const journal = readJournal();
+  const skip = alreadyReverted(journal);
+  const targets = journal
+    .filter((entry) => entry.n > toEntry && entry.tool !== 'rollback' && !skip.has(entry.n))
+    .sort((a, b) => b.n - a.n);
+  const revertedEntries: number[] = [];
   const routerPlan = planRouterPid(targets);
   let reverted = 0;
   const problems: string[] = [...routerPlan.problems];
@@ -361,12 +466,18 @@ export function rollback(toEntry = 0): number {
         if (outcome.problem && !problems.includes(outcome.problem)) problems.push(outcome.problem);
       }
     }
-    if (entryOk) reverted++;
+    if (entryOk) {
+      reverted++;
+      revertedEntries.push(entry.n);
+    }
   }
   const noun = reverted === 1 ? 'entry' : 'entries';
-  const note = [`Restored ${reverted} journal ${noun}.`, ...routerPlan.notes, ...problems].join(' ');
+  const limited = requested < toEntry ? [`Earlier builds' changes (entries 1 to ${toEntry}) were kept.`] : [];
+  const note = [`Restored ${reverted} journal ${noun}.`, ...limited, ...routerPlan.notes, ...problems].join(' ');
   const recorded = appendEntry('rollback', {
     toEntry,
+    requested,
+    revertedEntries,
     reverted,
     ok: problems.length === 0,
     couldNotRestoreCopilot: copilotBlocked,

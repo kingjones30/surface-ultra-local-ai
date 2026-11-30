@@ -3,7 +3,8 @@
 import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { windowsCommand } from '../mxc/command-line.js';
+import { powershellCommand, windowsCommand } from '../mxc/command-line.js';
+import { toolPath } from './system-tools.js';
 import { loadSettings } from '../settings.js';
 
 export interface ScriptResult {
@@ -53,17 +54,22 @@ export function scriptDetail(result: ScriptResult, fallback: string): string {
 }
 
 function killTree(pid: number): void {
-  const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  const killer = spawn(toolPath('taskkill'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
   killer.on('error', () => undefined);
 }
 
-export function runProcess(command: string, args: string[], timeoutMs: number): Promise<ScriptResult> {
+export function runProcess(command: string, args: string[], timeoutMs: number, quote: 'windows' | 'powershell' = 'windows'): Promise<ScriptResult> {
   const cwd = fs.existsSync(loadSettings().repoRoot) ? loadSettings().repoRoot : process.cwd();
   return new Promise((resolve) => {
     // Quote each argument ourselves. Node's default Windows quoting breaks a trailing
-    // backslash, and PowerShell must see one argv per script argument.
+    // backslash. -File uses the same Windows quoter: PowerShell passes those arguments
+    // through as literals. -Command scripts this process writes stay on that quoter
+    // so `$` still expands.
     const verbatim = process.platform === 'win32';
-    const child = spawn(command, verbatim ? [windowsCommand(args)] : args, {
+    const argv = verbatim
+      ? [quote === 'powershell' ? powershellCommand(args) : windowsCommand(args)]
+      : args;
+    const child = spawn(toolPath(command), argv, {
       windowsHide: true,
       cwd,
       windowsVerbatimArguments: verbatim,
@@ -126,7 +132,7 @@ export function runProcess(command: string, args: string[], timeoutMs: number): 
 }
 
 export function runPowershellFile(file: string, args: string[], timeoutMs: number): Promise<ScriptResult> {
-  return runProcess('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], timeoutMs);
+  return runProcess('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], timeoutMs, 'powershell');
 }
 
 /** Runs scripts/<name>.ps1 from the repo. Names outside the tool whitelist are refused. */
@@ -161,7 +167,8 @@ export function runRepoScriptSync(name: string, args: string[] = []): ScriptResu
   const commandArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args];
   const verbatim = process.platform === 'win32';
   const cwd = fs.existsSync(loadSettings().repoRoot) ? loadSettings().repoRoot : process.cwd();
-  const result = spawnSync('powershell.exe', verbatim ? [windowsCommand(commandArgs)] : commandArgs, {
+  const argv = verbatim ? [powershellCommand(commandArgs)] : commandArgs;
+  const result = spawnSync(toolPath('powershell.exe'), argv, {
     timeout: timeoutMs,
     windowsHide: true,
     encoding: 'buffer',
@@ -193,7 +200,7 @@ export async function queryWinProcess(pid: number): Promise<{ name: string; comm
 /** Used by the synchronous journal rollback. Same Copilot-app check as scripts/copilot_provider.py. */
 export function countCopilotProcesses(): number | null {
   const command = "@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*\\GitHub Copilot\\*' }).Count";
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+  const result = spawnSync(toolPath('powershell.exe'), ['-NoProfile', '-Command', command], {
     timeout: 20_000,
     windowsHide: true,
     encoding: 'buffer',

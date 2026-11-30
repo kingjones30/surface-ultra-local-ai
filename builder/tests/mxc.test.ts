@@ -1,4 +1,6 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -54,6 +56,7 @@ describe('isolation policy', () => {
       tempPaths: { readonlyPaths: [], readwritePaths: ['C:/temp'] },
       extraReadonly: ['C:/node'],
       brokerPort: 43123,
+      proxyUrl: 'http://127.0.0.1:9',
       egressCidrs: ['140.82.112.1/32'],
       routerPort: 9930,
       timeoutMs: 15000,
@@ -62,11 +65,16 @@ describe('isolation policy', () => {
     expect(policy.timeoutMs).toBe(15000);
     expect(policy.ui).toEqual({ disable: false, clipboard: 'none', allowInputInjection: false });
     expect(policy.network.egress?.default).toBe('deny');
-    expect(policy.network.ingress).toEqual({ default: 'deny', hostLoopback: 'allow' });
+    expect(policy.network.egress?.allow).toBeUndefined();
+    expect(policy.network.ingress).toEqual({ default: 'allow', hostLoopback: 'allow' });
+    expect(policy.network.runtimeConfig?.networkProxy).toBe('http://127.0.0.1:9');
     const writable = policy.filesystem.readwritePaths ?? [];
     const readable = policy.filesystem.readonlyPaths ?? [];
     expect(writable.some((item) => item.replaceAll('\\', '/').endsWith('/agent/run-1'))).toBe(true);
-    expect(writable.some((item) => item.replaceAll('\\', '/').endsWith('/temp'))).toBe(true);
+    expect(writable.some((item) => item.replaceAll('\\', '/').endsWith('/temp'))).toBe(false);
+    expect((policy.filesystem.deniedPaths ?? []).some((item) => item.toLowerCase().endsWith(`${path.sep}cmd.exe`.toLowerCase()) || item.toLowerCase().endsWith('\\cmd.exe'))).toBe(true);
+    const appRoot = process.env.APPDATA ? path.dirname(path.resolve(process.env.APPDATA)) : '';
+    if (appRoot) expect(policy.filesystem.deniedPaths ?? []).toContain(appRoot);
     // PATH tool folders are not granted: the agent has no shell, so it needs none of them.
     expect(writable.some((item) => item.replaceAll('\\', '/').endsWith('/tools/history'))).toBe(false);
     expect(readable.some((item) => item.replaceAll('\\', '/').endsWith('/copilot'))).toBe(true);
@@ -77,13 +85,11 @@ describe('isolation policy', () => {
     expect(root).toBeTruthy();
     expect(writable).not.toContain(root);
     expect(readable).not.toContain(root);
-    const allow = policy.network.egress?.allow ?? [];
-    const rendered = JSON.stringify(allow);
-    expect(rendered).toContain('127.0.0.1/32');
-    expect(rendered).toContain('43123');
-    expect(rendered).toContain('9930');
-    expect(rendered).toContain('140.82.112.1/32');
+    const rendered = JSON.stringify(policy.network);
     expect(rendered).not.toContain('0.0.0.0/0');
+    expect(rendered).not.toContain('140.82.112.1/32');
+    expect(policy.routerPort).toBe(9930);
+    expect(policy.brokerPort).toBe(43123);
     expect(COPILOT_EGRESS_HOSTS).toContain('api.github.com');
     expect(COPILOT_EGRESS_HOSTS).toContain('api.githubcopilot.com');
   });
@@ -99,12 +105,13 @@ describe('isolation policy', () => {
     expect(text).toContain('Isolation: MXC');
     expect(text).toContain('processcontainer');
     expect(text).toContain('egress default: deny');
-    expect(text).toContain('ingress: none');
+    expect(text).toContain('egress allow: none');
+    expect(text).toContain('http://127.0.0.1:<filter-port>');
+    expect(text).toContain('broker port <broker port>');
     expect(text).toContain('clipboard: none');
     expect(text).toContain('0xC0000142');
     expect(text).toContain('Broker URL: http://127.0.0.1:<port>/mcp');
     expect(text).toContain('Authorization: Bearer <redacted>');
-    expect(text).toContain('tcp/<broker port>');
     expect(text).not.toContain(TOKEN);
   });
 });
@@ -166,7 +173,75 @@ describe('HTTP broker', () => {
     expect(okText).toContain('super-ultra-builder');
     expect(okText).not.toContain(token);
   });
+
+  it('rejects missing and wrong tokens on GET and OPTIONS, and rejects a foreign origin', async () => {
+    const token = createBrokerToken();
+    const other = createBrokerToken();
+    expect(Buffer.from(token, 'base64url').length).toBeGreaterThanOrEqual(32);
+    expect(token).not.toBe(other);
+    const broker = await startHttpBroker(token);
+    const second = await startHttpBroker(other);
+    closers.push(broker.close, second.close);
+    const missingGet = await fetch(broker.url, { method: 'GET', headers: { accept: 'text/event-stream' } });
+    expect(missingGet.status).toBe(401);
+    const missingOptions = await fetch(broker.url, { method: 'OPTIONS' });
+    expect(missingOptions.status).toBe(401);
+    const wrongOptions = await fetch(broker.url, { method: 'OPTIONS', headers: { authorization: 'Bearer nope' } });
+    expect(wrongOptions.status).toBe(401);
+    const shortBearer = await fetch(broker.url, { method: 'GET', headers: { authorization: 'Bearer x' } });
+    expect(shortBearer.status).toBe(401);
+    const foreign = await fetch(broker.url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, origin: 'http://evil.example' },
+    });
+    expect(foreign.status).toBe(403);
+    const reused = await fetch(second.url, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' },
+    });
+    expect(reused.status).toBe(401);
+    const listed = await listeningLines(broker.port);
+    expect(listed).toContain(`127.0.0.1:${broker.port}`);
+    expect(listed).not.toContain(`0.0.0.0:${broker.port}`);
+    const foreignHost = await httpRequest(broker.port, {
+      method: 'GET',
+      path: '/mcp',
+      headers: { host: 'evil.example', authorization: `Bearer ${token}` },
+    });
+    expect(foreignHost.status).toBe(403);
+  });
+
+  it('stops accepting connections after close', async () => {
+    const broker = await startHttpBroker();
+    const url = broker.url;
+    await broker.close();
+    await expect(fetch(url)).rejects.toThrow();
+  });
 });
+
+function listeningLines(port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('netstat', ['-ano', '-p', 'tcp'], { windowsHide: true });
+    const chunks: Buffer[] = [];
+    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.on('error', reject);
+    child.on('close', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      resolve(text.split(/\r?\n/).filter((line) => line.includes(`:${port}`)).join('\n'));
+    });
+  });
+}
+
+function httpRequest(port: number, options: { method: string; path: string; headers: Record<string, string> }): Promise<{ status: number }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: options.method, path: options.path, headers: options.headers }, (res) => {
+      res.resume();
+      resolve({ status: res.statusCode ?? 0 });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 function gate(pass: boolean): GateReport {
   return {

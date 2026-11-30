@@ -24,6 +24,8 @@ export const COPILOT_EGRESS_HOSTS = [
 
 export interface ResolvedEgress {
   cidrs: string[];
+  /** Hostname to the addresses resolved for that name. The filter proxy dials these, not a later lookup. */
+  pins: Record<string, string[]>;
   errors: string[];
 }
 
@@ -31,6 +33,7 @@ export interface ResolvedEgress {
 export async function resolveEgressCidrs(hosts: readonly string[] = COPILOT_EGRESS_HOSTS): Promise<ResolvedEgress> {
   const { lookup } = await import('node:dns/promises');
   const cidrs = new Set<string>();
+  const pins: Record<string, string[]> = {};
   const errors: string[] = [];
   for (const host of hosts) {
     try {
@@ -39,12 +42,15 @@ export async function resolveEgressCidrs(hosts: readonly string[] = COPILOT_EGRE
         errors.push(`${host}: no addresses`);
         continue;
       }
+      const addresses: string[] = [];
       for (const record of records) {
+        addresses.push(record.address);
         cidrs.add(record.family === 6 ? `${record.address}/128` : `${record.address}/32`);
       }
+      pins[host.toLowerCase()] = addresses;
     } catch (err) {
       errors.push(`${host}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return { cidrs: [...cidrs], errors };
+  return { cidrs: [...cidrs], pins, errors };
 }

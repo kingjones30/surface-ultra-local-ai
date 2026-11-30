@@ -3,7 +3,7 @@ import path from 'node:path';
 import { localProviderForRecipe, runCopilot, type CopilotRunResult } from '../copilot/driver.js';
 import { buildPrompt } from '../copilot/prompt.js';
 import { runGates } from '../gates/index.js';
-import { rollback } from '../journal.js';
+import { journalHead, rollback, setRollbackFloor } from '../journal.js';
 import { readPlatformSupport, runContainedCopilot } from '../mxc/runtime.js';
 import { startHttpBroker } from '../server.js';
 import { getRecipe, loadSettings, recipeFilePath, type Settings } from '../settings.js';
@@ -35,6 +35,8 @@ export interface LoopDeps {
   registerCopilot: (recipe: RecipeId) => Promise<ToolResult>;
   runGates: (recipe: RecipeId, opts?: { gates?: GateId[] }) => Promise<GateReport>;
   rollback: (toEntry?: number) => number;
+  /** Called once when a real build starts: rollback stays above the journal entries of earlier builds. */
+  beginRun?: () => void;
   runAgent: (request: AgentRequest) => Promise<CopilotRunResult>;
   writeReport: (report: GateReport, atIso: string) => string;
   /**
@@ -113,6 +115,7 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
     registerCopilot: (recipe) => registerCopilot(recipe) as Promise<ToolResult>,
     runGates,
     rollback,
+    beginRun: () => setRollbackFloor(journalHead()),
     writeReport: (report, atIso) => writeGateReport(settings, report, atIso),
     mxcSupported: () => readPlatformSupport().isSupported,
     runAgent: async (request) => {

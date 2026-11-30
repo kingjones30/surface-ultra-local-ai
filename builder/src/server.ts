@@ -2,7 +2,7 @@
 // on 127.0.0.1, and Copilot (inside MXC) calls it over streamable HTTP.
 // stdout is the stdio protocol stream; do not write logs there.
 import http from 'node:http';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { checkPc } from './tools/check-pc.js';
 import { setPresetValue, getPreset } from './tools/preset.js';
 import { readLog } from './tools/read-log.js';
+import { redactToolOutput } from './tools/redact.js';
 import { listRecipes, downloadRecipe } from './tools/recipes.js';
 import { registerCopilot } from './tools/register-copilot.js';
 import { rollbackTool } from './tools/rollback.js';
@@ -56,7 +57,8 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
 };
 
 const emptyArgs = z.object({}).strict();
-const recipeArgs = z.object({ recipe: z.string().min(1) }).strict();
+const recipeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
+const recipeArgs = z.object({ recipe: recipeId }).strict();
 const gateId = z.enum([
   'files', 'router', 'load', 'chat', 'prompt-cache', 'speed', 'quality', 'long-answer', 'copilot',
 ]);
@@ -70,13 +72,13 @@ export const toolInputSchemas = {
   load_model: recipeArgs,
   get_preset: recipeArgs,
   set_preset_value: z.object({
-    recipe: z.string().min(1),
+    recipe: recipeId,
     key: z.enum(PRESET_KEYS),
     value: z.union([z.string(), z.number(), z.boolean()]),
   }).strict(),
   run_gates: z.object({
-    recipe: z.string().min(1),
-    gates: z.array(gateId).optional(),
+    recipe: recipeId,
+    gates: z.array(gateId).max(32).optional(),
   }).strict(),
   register_copilot: recipeArgs,
   read_log: z.object({
@@ -89,12 +91,12 @@ export const toolInputSchemas = {
 } satisfies Record<ToolName, z.ZodTypeAny>;
 
 function toolResult(value: unknown) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] };
+  return { content: [{ type: 'text' as const, text: redactToolOutput(JSON.stringify(value, null, 2)) }] };
 }
 
 function toolError(err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
-  return { isError: true as const, content: [{ type: 'text' as const, text: message }] };
+  return { isError: true as const, content: [{ type: 'text' as const, text: redactToolOutput(message) }] };
 }
 
 async function call(fn: () => Promise<unknown>) {
@@ -138,13 +140,12 @@ export interface HttpBroker {
 
 function bearerMatches(header: string | string[] | undefined, token: string): boolean {
   const raw = Array.isArray(header) ? header[0] : header;
-  if (!raw) return false;
-  const match = /^Bearer (.+)$/i.exec(raw.trim());
-  if (!match?.[1]) return false;
-  const presented = Buffer.from(match[1]);
-  const expected = Buffer.from(token);
-  if (presented.length !== expected.length) return false;
-  return timingSafeEqual(presented, expected);
+  const match = typeof raw === 'string' ? /^Bearer (.*)$/i.exec(raw.trim()) : null;
+  const presented = match?.[1] ?? '';
+  // SHA-256 both sides so a different length does not skip the compare.
+  const actual = createHash('sha256').update(presented).digest();
+  const expected = createHash('sha256').update(token).digest();
+  return presented.length > 0 && timingSafeEqual(actual, expected);
 }
 
 function loopbackHost(value: string | undefined, port: number): boolean {

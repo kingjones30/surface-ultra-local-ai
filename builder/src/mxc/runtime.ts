@@ -11,9 +11,10 @@ import {
   type ProvidersConfig,
 } from '../copilot/command.js';
 import { countToolCalls, summarizeCopilotOutput, type CopilotRunResult } from '../copilot/driver.js';
-import { windowsCommand } from './command-line.js';
+import { startFilterProxy, type FilterProxy } from './filter-proxy.js';
 import { COPILOT_EGRESS_HOSTS, resolveEgressCidrs } from './hosts.js';
 import { cleanupCopilotDirs, containerEnvironment, githubTokenFromHost, prepareCopilotDirs } from './home.js';
+import { launcherCommand } from './launch.js';
 import { buildIsolationPolicy, describeDryRunIsolation, describeIsolationPolicy, type PathGrant } from './policy.js';
 
 const STDOUT_CAP = 2_000_000;
@@ -102,6 +103,10 @@ export interface ContainedCommand {
   timeoutMs: number;
   environment?: Record<string, string>;
   routerPort?: number;
+  /** JSON payload for the process stdin. Secrets belong here, not in command or environment. */
+  stdin?: string;
+  /** When set, this attempt uses a proxy the caller already bound and does not close it. */
+  filterProxy?: FilterProxy;
 }
 
 export interface ContainedOutput {
@@ -129,7 +134,13 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
   fs.mkdirSync(agentDir, { recursive: true });
   const exe = findExecutable('copilot');
   const discovered = discoverFilesystem();
-  const resolved = await resolveEgressCidrs(COPILOT_EGRESS_HOSTS);
+  const ownedProxy = !input.filterProxy;
+  const resolved = ownedProxy ? await resolveEgressCidrs(COPILOT_EGRESS_HOSTS) : { cidrs: [], pins: {}, errors: [] as string[] };
+  const proxy = input.filterProxy ?? await startFilterProxy({
+    brokerPort: input.brokerPort,
+    routerPort: input.routerPort,
+    pins: resolved.pins,
+  });
   const isolation = buildIsolationPolicy({
     agentDir,
     copilotInstallDir: exe ? path.dirname(exe) : agentDir,
@@ -137,6 +148,7 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
     tempPaths: discovered.temp,
     extraReadonly: [path.dirname(process.execPath)],
     brokerPort: input.brokerPort,
+    proxyUrl: proxy.url,
     egressCidrs: resolved.cidrs,
     routerPort: input.routerPort,
     timeoutMs: input.timeoutMs,
@@ -176,6 +188,14 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
     stderr = appendCapped(stderr, chunk);
   });
   try {
+    if (input.stdin !== undefined) {
+      const stdin = proc.standardInput;
+      if (!stdin) throw new Error('MXC did not expose stdin, so the run was not started.');
+      await new Promise<void>((resolve, reject) => {
+        stdin.once('error', reject);
+        stdin.end(input.stdin, 'utf8', () => resolve());
+      });
+    }
     const waited = await proc.wait();
     return {
       stdout,
@@ -188,6 +208,7 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
     };
   } finally {
     proc.dispose();
+    if (ownedProxy) await proxy.close();
   }
 }
 
@@ -238,34 +259,48 @@ export async function runContainedCopilot(request: ContainedCopilotRequest): Pro
     : undefined;
   const commandLine = redactSecret(`mxc ${formatCopilotCommand(args, envPrefix)}`, request.broker.token);
   fs.mkdirSync(request.cwd, { recursive: true });
-  const mcp = buildHttpMcpConfig(request.broker.url, request.broker.token);
-  fs.writeFileSync(path.join(request.cwd, MCP_CONFIG_FILENAME), `${JSON.stringify(mcp, null, 2)}\n`, 'utf8');
-  const dirs = prepareCopilotDirs(request.cwd);
+  const routerPort = request.localProvider ? request.routerPort : undefined;
+  const resolved = await resolveEgressCidrs(COPILOT_EGRESS_HOSTS);
+  const proxy = await startFilterProxy({
+    brokerPort: request.broker.port,
+    routerPort,
+    pins: resolved.pins,
+  });
+  let dirs: ReturnType<typeof prepareCopilotDirs> | undefined;
   const extra: Record<string, string> = {};
   const providersPath = path.join(request.cwd, PROVIDERS_CONFIG_FILENAME);
-  if (request.localProvider) {
-    fs.writeFileSync(providersPath, `${JSON.stringify(request.localProvider, null, 2)}\n`, 'utf8');
-    extra.COPILOT_PROVIDERS_CONFIG = providersPath;
-  }
   const githubToken = githubTokenFromHost();
-  if (githubToken) extra.COPILOT_GITHUB_TOKEN = githubToken;
   const redact = (text: string) => {
     const once = redactSecret(text, request.broker.token);
     return githubToken ? redactSecret(once, githubToken) : once;
   };
+  try {
+  dirs = prepareCopilotDirs(request.cwd);
+  if (request.localProvider) {
+    const providers = rewriteProviderUrls(request.localProvider, proxy.port, routerPort);
+    fs.writeFileSync(providersPath, `${JSON.stringify(providers, null, 2)}\n`, 'utf8');
+    extra.COPILOT_PROVIDERS_CONFIG = providersPath;
+  }
+  const launchArgs = [...args];
+  const mcpFlag = launchArgs.indexOf(`@${MCP_CONFIG_FILENAME}`);
+  if (mcpFlag >= 0) {
+    launchArgs[mcpFlag] = JSON.stringify(buildHttpMcpConfig(`${proxy.url}/mcp`, request.broker.token));
+  }
   const environment = containerEnvironment(dirs, [
     path.dirname(process.execPath),
     path.dirname(exe),
     process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32') : '',
   ], extra);
-  try {
+  const stdin = JSON.stringify({ githubToken: githubToken ?? '', exe, args: launchArgs });
     const outcome = await executeContained({
-      command: windowsCommand([exe, ...args]),
+      command: launcherCommand(process.execPath),
       agentDir: request.cwd,
       brokerPort: request.broker.port,
       timeoutMs: request.timeoutMs,
       environment,
-      routerPort: request.localProvider ? request.routerPort : undefined,
+      routerPort,
+      stdin,
+      filterProxy: proxy,
     });
     const stdout = redact(outcome.stdout);
     const stderr = redact(outcome.stderr);
@@ -283,7 +318,30 @@ export async function runContainedCopilot(request: ContainedCopilotRequest): Pro
     const message = redact(err instanceof Error ? err.message : String(err));
     return { commandLine, args, exitCode: null, timedOut: false, toolCalls: 0, summary: message, error: message };
   } finally {
-    // The per-run Copilot folders and the files that carried the broker token are not kept.
-    cleanupCopilotDirs(request.cwd, dirs, [path.join(request.cwd, MCP_CONFIG_FILENAME), providersPath]);
+    await proxy.close();
+    // The per-run Copilot folders are not kept. mcp-config.json is removed if an older run left one.
+    if (dirs) cleanupCopilotDirs(request.cwd, dirs, [path.join(request.cwd, MCP_CONFIG_FILENAME), providersPath]);
+  }
+}
+
+function rewriteProviderUrls(config: ProvidersConfig, proxyPort: number, routerPort: number | undefined): ProvidersConfig {
+  if (routerPort === undefined) return config;
+  return {
+    ...config,
+    providers: config.providers.map((item) => ({
+      ...item,
+      baseUrl: rewriteLoopbackBase(item.baseUrl, proxyPort, routerPort),
+    })),
+  };
+}
+
+function rewriteLoopbackBase(baseUrl: string, proxyPort: number, routerPort: number): string {
+  try {
+    const url = new URL(baseUrl);
+    const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '::1';
+    if (!loopback || url.port !== String(routerPort)) return baseUrl;
+    return `http://127.0.0.1:${proxyPort}/router${url.pathname}${url.search}`;
+  } catch {
+    return baseUrl;
   }
 }
