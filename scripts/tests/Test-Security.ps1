@@ -503,7 +503,8 @@ function Get-RouterBase { 'http://127.0.0.1:9' }
     $local = Invoke-Captured $start ''
     $src = Get-Content -LiteralPath (Join-Path $repo 'scripts\Start-Local-Models.ps1') -Raw
     $install = Get-Content -LiteralPath (Join-Path $repo 'scripts\Install-Startup.ps1') -Raw
-    $cors = ($src -match "--cors-origins', 'localhost'") -or ($src -match '--cors-origins'', ''localhost''')
+    $cors = (($src -match "--cors-origins', 'localhost'") -or ($src -match '--cors-origins'', ''localhost''')) `
+        -and ($src -match "'--no-cors-credentials'") -and ($src -match "'--no-slots'")
     $ok = ($wide.Code -eq 0) -and ($wide.Out -match 'WARNING:') -and ($wide.Out -match '0\.0\.0\.0') -and ($wide.Out -match 'already running') `
         -and ($local.Code -eq 0) -and ($local.Out -notmatch 'WARNING:') -and $cors `
         -and ($install -match 'WARNING: settings ListenAddress') -and ($install -match 'Format-ProcessArgumentList')
