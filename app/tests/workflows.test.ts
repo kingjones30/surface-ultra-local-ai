@@ -4,34 +4,110 @@ import * as path from 'path';
 import { parse } from 'yaml';
 
 const workflowsDir = path.resolve(__dirname, '../../.github/workflows');
+const releaseWorkflows = ['engine.yml', 'nightly.yml', 'weekly.yml'];
+
+type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+type Job = { 'runs-on': string; permissions?: Record<string, string>; steps: Step[] };
+type Workflow = { name: string; permissions?: Record<string, string>; jobs: Record<string, Job> };
+
+function load(file: string): { text: string; doc: Workflow } {
+  const text = fs.readFileSync(path.join(workflowsDir, file), 'utf8');
+  return { text, doc: parse(text) as Workflow };
+}
 
 describe('GitHub Actions workflows', () => {
   const files = fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml')).sort();
-  it('ships the four expected workflows', () => {
-    expect(files).toEqual(['ci.yml', 'engine.yml', 'nightly.yml', 'weekly.yml']);
+
+  it('ships the five expected workflows', () => {
+    expect(files).toEqual(['ci.yml', 'codeql.yml', 'engine.yml', 'nightly.yml', 'weekly.yml']);
   });
-  for (const file of ['ci.yml', 'engine.yml', 'nightly.yml', 'weekly.yml']) {
-    it(`${file} parses as YAML with jobs on the Windows Arm64 runner`, () => {
-      const doc = parse(fs.readFileSync(path.join(workflowsDir, file), 'utf8')) as any;
-      expect(doc.name).toBeTruthy();
-      expect(doc.on ?? doc['on'] ?? (doc as Record<string, unknown>)['true']).toBeTruthy();
-      expect(doc.jobs).toBeTruthy();
-      for (const job of Object.values<any>(doc.jobs)) {
-        expect(String(job['runs-on'])).toContain('arm');
+
+  it('pins every action to a full commit SHA with its version in a comment', () => {
+    for (const file of files) {
+      const { text } = load(file);
+      const uses = [...text.matchAll(/uses:\s*(\S+)(.*)$/gm)];
+      expect(uses.length).toBeGreaterThan(0);
+      for (const [, ref, rest] of uses) {
+        expect(ref, `${file}: ${ref}`).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+        expect(rest, `${file}: ${ref}`).toMatch(/#\s*v\d+\.\d+\.\d+/);
+      }
+    }
+  });
+
+  it('never keeps the token in the checkout', () => {
+    for (const file of files) {
+      const { doc } = load(file);
+      for (const job of Object.values(doc.jobs)) {
+        for (const step of job.steps) {
+          if (step.uses?.startsWith('actions/checkout@')) expect(step.with?.['persist-credentials'], file).toBe(false);
+        }
+      }
+    }
+  });
+
+  for (const file of releaseWorkflows) {
+    it(`${file}: the build job is read-only on Windows Arm64, only the publish job can write and it runs no project code`, () => {
+      const { doc } = load(file);
+      expect(doc.permissions).toEqual({});
+      const { build, publish } = doc.jobs;
+      expect(String(build['runs-on'])).toBe('windows-11-arm');
+      expect(build.permissions).toEqual({ contents: 'read' });
+      expect(publish.permissions).toEqual({ contents: 'write' });
+      for (const step of publish.steps) {
+        expect(step.uses ?? '').not.toMatch(/actions\/checkout|setup-node|setup-python/);
+        expect(step.run ?? '').not.toMatch(/\bnpm\b|\bnode\b|\.ps1/);
+      }
+    });
+
+    it(`${file}: signing secrets appear only in the signing step`, () => {
+      const { doc } = load(file);
+      for (const job of Object.values(doc.jobs)) {
+        for (const step of job.steps) {
+          const usesSecrets = JSON.stringify(step).includes('secrets.');
+          if (usesSecrets) expect(step.name ?? '', file).toMatch(/sign/i);
+          if (usesSecrets) expect(step.run ?? '', file).not.toMatch(/\bnpm (ci|install|run)\b|stage-builder/);
+        }
       }
     });
   }
-  it('pins every action to a major version and never prints secrets', () => {
+
+  it('fails a multi-command PowerShell step on the first failing command', () => {
     for (const file of files) {
-      const text = fs.readFileSync(path.join(workflowsDir, file), 'utf8');
-      for (const match of text.matchAll(/uses:\s*([^\s#]+)/g)) {
-        expect(match[1]).toMatch(/@v\d+$/);
+      const { doc } = load(file);
+      for (const job of Object.values(doc.jobs)) {
+        for (const step of job.steps) {
+          const run = step.run ?? '';
+          const natives = run.split('\n').filter((line) => /^\s*(npm|npx|node|git|gh|python)\b/.test(line));
+          if (natives.length > 1) expect(run, `${file}: ${step.name}`).toContain('$PSNativeCommandUseErrorActionPreference = $true');
+        }
       }
-      expect(text).not.toMatch(/echo\s+.*secrets\./);
     }
   });
-  it('keeps signing secrets out of engine build steps when unsigned', () => {
-    const nightly = fs.readFileSync(path.join(workflowsDir, 'nightly.yml'), 'utf8');
-    expect(nightly).toContain('unsigned build: Windows may warn');
+
+  it('tags nightlies with the semver itself so the updater sees the nightly channel', () => {
+    const script = fs.readFileSync(path.resolve(workflowsDir, '../scripts/Get-ReleaseVersion.ps1'), 'utf8');
+    expect(script).toContain('tag = "v$version"');
+    const { text } = load('nightly.yml');
+    expect(text).toContain("'v*-nightly.*'");
+    expect(text).toContain('--prerelease');
+  });
+
+  it('never replaces a published engine release', () => {
+    const { text } = load('engine.yml');
+    expect(text).not.toMatch(/gh release delete/);
+    expect(text).toContain('is already released');
+  });
+
+  it('stages Copilot Build Mode before packaging and never prints secrets', () => {
+    for (const file of ['ci.yml', 'nightly.yml', 'weekly.yml']) {
+      const { text } = load(file);
+      expect(text, file).toContain('node scripts/stage-builder.mjs');
+      expect(text.indexOf('stage-builder'), file).toBeLessThan(text.indexOf('electron-builder --win'));
+    }
+    for (const file of files) expect(load(file).text).not.toMatch(/(echo|Write-(Host|Output))\s+.*secrets\./);
+  });
+
+  it('says so in the release notes when a build is unsigned', () => {
+    for (const file of releaseWorkflows) expect(load(file).text).toContain('unsigned build: Windows may warn');
   });
 });

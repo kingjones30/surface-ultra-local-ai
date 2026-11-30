@@ -1,50 +1,66 @@
 name: Nightly
 
+# Builds a pre-release on the nightly update channel. The build job has a read-only token and no
+# write access; only the publish job, which runs no project code, can create the release.
+
 on:
   workflow_dispatch:
   schedule:
     - cron: '0 6 * * *'
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-nightly
+  cancel-in-progress: false
 
 jobs:
-  nightly:
+  build:
     runs-on: windows-11-arm
+    # Scope the signing secrets to this environment and restrict it to main (Settings > Environments).
+    environment: release
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     env:
       AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
       AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
       AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
       UPDATE_CHANNEL: nightly
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+          persist-credentials: false
       - name: Skip when nothing changed since the last nightly
         id: gate
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
         run: |
-          git fetch --tags --quiet
-          $last = git tag --list 'nightly-*' --sort=-creatordate | Select-Object -First 1
+          $PSNativeCommandUseErrorActionPreference = $true
           $skip = 'false'
-          if ($last) {
+          $last = git tag --list 'v*-nightly.*' --sort=-creatordate | Select-Object -First 1
+          if ($env:EVENT -ne 'workflow_dispatch' -and $last) {
             $count = git rev-list "$last..HEAD" --count
             if ([int]$count -eq 0) { $skip = 'true' }
           }
           "skip=$skip" >> $env:GITHUB_OUTPUT
-          "last=$last" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Install, typecheck, lint and test
         if: ${{ steps.gate.outputs.skip != 'true' }}
         shell: pwsh
         working-directory: app
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci
           npm run typecheck
           npm run lint
@@ -55,30 +71,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $brandPath = 'app/brand.json'
-          $brand = Get-Content $brandPath -Raw | ConvertFrom-Json
-          $brand.repoUrl = 'https://github.com/${{ github.repository }}'
-          $engineTag = gh release list --json tagName --jq '[.[] | select(.tagName | startswith("engine-"))][0].tagName'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $engineTag = gh release list --limit 200 --json tagName --jq '[.[] | select(.tagName | startswith("engine-"))][0].tagName // empty'
+          $engineJson = ''
           if ($engineTag) {
-            gh release download $engineTag --pattern engine.json --dir . --clobber
-            $engine = Get-Content engine.json -Raw | ConvertFrom-Json
-            $brand.engineUrl = $engine.url
-            $brand.engineSha256 = $engine.sha256
+            gh release download $engineTag --pattern engine.json --dir $env:RUNNER_TEMP --clobber
+            $engineJson = Join-Path $env:RUNNER_TEMP 'engine.json'
           }
-          $brand | ConvertTo-Json | Set-Content $brandPath -Encoding utf8
+          ./.github/scripts/Set-BrandForBuild.ps1 -BrandPath app/brand.json -Repository $env:GITHUB_REPOSITORY -EngineJson $engineJson
       - name: Set the nightly version
         if: ${{ steps.gate.outputs.skip != 'true' }}
         id: version
         shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = ./.github/scripts/Get-ReleaseVersion.ps1 -Channel nightly -RunNumber ([int]$env:GITHUB_RUN_NUMBER)
+          Push-Location app
+          npm pkg set "version=$($v.version)"
+          Pop-Location
+          "version=$($v.version)" >> $env:GITHUB_OUTPUT
+          "tag=$($v.tag)" >> $env:GITHUB_OUTPUT
+      - name: Stage Copilot Build Mode and build the app
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        shell: pwsh
         working-directory: app
         run: |
-          $date = (Get-Date).ToUniversalTime().ToString('yyyyMMdd')
-          $base = (Get-Content package.json -Raw | ConvertFrom-Json).version -replace '-nightly\.\d+$', ''
-          $version = "$base-nightly.$date"
-          npm pkg set "version=$version"
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "tag=nightly-$date" >> $env:GITHUB_OUTPUT
-      - name: Build and sign
+          $PSNativeCommandUseErrorActionPreference = $true
+          node scripts/stage-builder.mjs
+          npm run build
+      - name: Package and sign the installer
         if: ${{ steps.gate.outputs.skip != 'true' }}
         shell: pwsh
         working-directory: app
@@ -86,25 +107,49 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: |
-          npm run build
-          npx electron-builder --win nsis --arm64 --config electron-builder.config.cjs --publish never
-      - name: Publish the nightly pre-release
+        run: npx --no-install electron-builder --win nsis --arm64 --config electron-builder.config.cjs --publish never
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ steps.gate.outputs.skip != 'true' }}
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $signed = [bool]$env:AZURE_SIGNING_ENDPOINT -and [bool]$env:AZURE_SIGNING_ACCOUNT -and [bool]$env:AZURE_SIGNING_PROFILE
-          $notes = if ($signed) { 'Nightly build on the nightly update channel. Signed (publisher: King Jones).' } else { 'Nightly build on the nightly update channel. unsigned build: Windows may warn' }
-          $assets = Get-ChildItem app/dist -File | Where-Object { $_.Name -match '\.(exe|blockmap)$' -or $_.Name -eq 'nightly.yml' } | ForEach-Object FullName
-          gh release create '${{ steps.version.outputs.tag }}' $assets --title 'Nightly ${{ steps.version.outputs.version }}' --notes $notes --prerelease
-      - name: Keep only the last 7 nightlies
-        if: ${{ steps.gate.outputs.skip != 'true' }}
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $nightlies = (gh release list --limit 100 --json tagName,createdAt | ConvertFrom-Json) | Where-Object { $_.tagName -like 'nightly-*' } | Sort-Object createdAt -Descending
-          $nightlies | Select-Object -Skip 7 | ForEach-Object { gh release delete $_.tagName --yes --cleanup-tag }
+        with:
+          name: nightly-installer
+          path: |
+            app/dist/*.exe
+            app/dist/*.blockmap
+            app/dist/nightly.yml
+          if-no-files-found: error
+          retention-days: 3
 
+  publish:
+    needs: build
+    if: ${{ needs.build.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-installer
+          path: release
+      - name: Publish the nightly pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNED: ${{ vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $notes = if ($env:SIGNED -eq 'true') { 'Nightly build on the nightly update channel. Signed (publisher: King Jones).' } else { 'Nightly build on the nightly update channel. unsigned build: Windows may warn' }
+          $assets = @(Get-ChildItem release -File | ForEach-Object FullName)
+          gh release create $env:TAG @assets --target $env:GITHUB_SHA --title "Nightly $env:VERSION" --notes $notes --prerelease
+      - name: Keep only the last 7 nightlies
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $nightlies = (gh release list --limit 200 --json tagName,createdAt | ConvertFrom-Json) | Where-Object { $_.tagName -match '^v\d+\.\d+\.\d+-nightly\.' } | Sort-Object createdAt -Descending
+          $nightlies | Select-Object -Skip 7 | ForEach-Object { gh release delete $_.tagName --yes --cleanup-tag }

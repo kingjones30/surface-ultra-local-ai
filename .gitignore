@@ -17,3 +17,13 @@ services/weights/
 /build/
 /super-ultra-engine-*.zip
 /engine.json
+
+# Secrets never belong in the repo
+.env
+*.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk

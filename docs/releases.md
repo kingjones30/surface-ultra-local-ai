@@ -4,46 +4,58 @@ This page explains how the app and the AI engine are built, signed and delivered
 
 ## Channels
 
-| Channel | Who gets it | Built by | Version shape |
+| Channel | Who gets it | Built by | Release tag and version |
 |---|---|---|---|
-| Stable (`latest`) | Everyone, by default | `weekly.yml` | `v<version>`, for example `v1.0.1` |
-| Nightly | Owners who switch in Settings | `nightly.yml` | `<version>-nightly.<yyyymmdd>`, for example `1.0.1-nightly.20261129` |
-| Engine (not an app channel) | Downloaded by the app's AI engine screen | `engine.yml` | Release tag `engine-<llama build>`, for example `engine-12613` |
+| Stable (`latest`) | Everyone, by default | `weekly.yml` | `v<x.y.z>`, for example `v1.0.6` |
+| Nightly | Owners who switch in Settings | `nightly.yml` | `v<next x.y.z>-nightly.<yyyymmdd>.<run>`, for example `v1.0.6-nightly.20261130.57` |
+| Engine (not an app channel) | Downloaded by the app's AI engine screen | `engine.yml` | `engine-<llama build>`, for example `engine-12613` |
 
 Stable is the default. Nightly is fresher and may break; switching back to Stable keeps you on the last stable build until the next weekly release is newer.
 
+The version comes from the tags, not from a commit: the next stable version is the newest `v<x.y.z>` tag plus one patch (or `app/package.json`'s version when that is higher, for a manual minor or major bump). A nightly is a pre-release of that next stable version, so it always sorts above the stable build you have and below the next one. The tag is the version itself because the updater reads the channel (`nightly`) from it. `.github/scripts/Get-ReleaseVersion.ps1` does this and `.github/scripts/Test-ReleaseVersion.ps1` tests it.
+
+## How the release builds are protected
+
+- Every action is pinned to a full commit SHA (the version is in a comment); Dependabot proposes updates weekly.
+- Each release workflow has two jobs. The **build** job (tests, build, signing) has a read-only token, and the checkout does not keep the token on disk. The **publish** job runs no project code: it downloads the built files and creates the release, and it is the only job that can write.
+- The Azure signing credentials are only in the one step that packages and signs. `npm ci` and the app build run in earlier steps without them, and electron-builder does not rebuild native modules.
+- Multi-command PowerShell steps stop on the first failing command (`$PSNativeCommandUseErrorActionPreference`), so a failing typecheck or lint cannot hide behind a passing test run.
+- Release workflows never use the dependency cache, and each workflow runs one at a time (`concurrency`).
+- CodeQL (`codeql.yml`) scans the TypeScript, Python and workflow code on every push to `main`, on pull requests and weekly.
+
 ## What each workflow does and when
 
-All workflows run on GitHub's hosted Windows on Arm64 runner (`windows-11-arm`). Actions are pinned to major versions, and no secret value is ever printed to a log.
+All builds run on GitHub's hosted Windows on Arm64 runner (`windows-11-arm`). The publish jobs run on `ubuntu-latest`. No secret value is ever printed to a log.
 
 ### `ci.yml` — every push and pull request
 
-Installs dependencies, then runs typecheck, lint and tests, and finishes with an unsigned build. It publishes nothing.
+Three jobs: the app (typecheck, lint, tests, then an unsigned installer build with Copilot Build Mode staged, checked to be inside the package), Copilot Build Mode (typecheck and tests), and the scripts (every PowerShell file parses, every Python file compiles, the release version tests pass). It publishes nothing.
 
-### `engine.yml` — manual, engine changes, weekly
+### `engine.yml` — manual, or when the engine pin changes
 
-Runs when started by hand, when a push to `main` changes `scripts\Build-LlamaCpp.ps1`, and every Monday at 04:00 UTC.
+Runs when started by hand, or when a push to `main` changes `scripts\Build-LlamaCpp.ps1`.
 
-1. Installs CMake and Ninja with pip.
-2. Reads the CUDA 13.5 `windows-arm64` redistributable components the build script lists (among them `cuda_nvcc`, `cuda_cudart`, `cccl` and `libcublas`) from NVIDIA's `redistrib_13.5.*.json` manifest at run time, checks each SHA-256, and merges them into one CUDA folder.
-3. Builds the pinned llama.cpp CUDA engine with `scripts\Build-LlamaCpp.ps1`.
-4. Signs the engine: `llama-server.exe`, `llama-bench.exe`, `llama-perplexity.exe` and the `llama`, `ggml` and `mtmd` DLLs it builds, using the same Azure Artifact Signing account as the app and the `TrustedSigning` PowerShell module. NVIDIA's CUDA DLLs are already signed by NVIDIA and are left alone.
-5. Zips the engine with `app\scripts\Package-Engine.ps1` and publishes a GitHub Release `engine-<llama build>` holding the zip and an `engine.json` with `url`, `sha256`, `build` and `commit`.
+1. Reads the pinned llama.cpp build number and commit from the build script. If release `engine-<build>` already exists, it stops: **an engine release is never replaced**, because installed apps carry its SHA-256 and new bytes under the same tag would make their engine download fail its check. A new pin makes a new tag.
+2. Installs pinned CMake and Ninja wheels with pip.
+3. Reads the CUDA 13.5 `windows-arm64` redistributable components the build needs (among them `cuda_nvcc`, `cuda_cudart`, `cccl` and `libcublas`) from NVIDIA's `redistrib_13.5.*.json` manifest, checks each SHA-256, and merges them into one CUDA folder.
+4. Builds the pinned llama.cpp CUDA engine with `scripts\Build-LlamaCpp.ps1 -Portable`.
+5. Signs `llama-server.exe`, `llama-bench.exe`, `llama-perplexity.exe`, `llama-quantize.exe` and the `llama`, `ggml` and `mtmd` DLLs with the same Azure Artifact Signing account as the app, using a pinned version of the `TrustedSigning` PowerShell module. NVIDIA's CUDA DLLs are already signed by NVIDIA and are left alone.
+6. Zips the engine with `app\scripts\Package-Engine.ps1` and publishes release `engine-<build>` with the zip and an `engine.json` holding `url`, `sha256`, `build` and `commit`.
 
 ### `nightly.yml` — every night at 06:00 UTC, and manual
 
-1. If nothing changed on `main` since the last nightly, the release is skipped.
+1. If nothing changed on `main` since the last nightly, the scheduled run stops. A manual run always builds.
 2. Installs dependencies, then runs typecheck, lint and tests.
-3. Downloads the latest `engine.json` release and writes its `url` and `sha256` into `brand.json` (`engineUrl`, `engineSha256`) — and the GitHub `owner/repo` into `repoUrl` — for this build only; nothing is committed back.
-4. Sets the version to `<package version>-nightly.<yyyymmdd>`, builds on the `nightly` update channel, and signs when signing is configured.
-5. Publishes a pre-release `nightly-<yyyymmdd>`. Only the last 7 nightlies are kept; older ones are deleted.
+3. Writes the newest engine release's `url` and `sha256` (checked: an HTTPS download from this repository's releases and 64 hex characters) and the GitHub `owner/repo` into `brand.json` for this build only; nothing is committed.
+4. Sets the nightly version, stages Copilot Build Mode, builds on the `nightly` update channel, and signs when signing is configured.
+5. Publishes the pre-release. Only the last 7 nightlies are kept; older ones are deleted.
 
 ### `weekly.yml` — every Monday at 08:00 UTC, and manual
 
-1. Installs dependencies, then runs typecheck, lint and tests.
-2. Reads the latest `engine.json` into `brand.json` for this build, as the nightly does.
-3. Bumps the patch version, commits that bump to `main`, and generates release notes from the commits since the last weekly tag.
-4. Builds on the stable (`latest`) update channel, signs when signing is configured, and publishes a normal release `v<version>`.
+1. Works out the next stable version from the tags. If nothing changed since the last stable release, the scheduled run stops.
+2. Installs dependencies, then runs typecheck, lint and tests.
+3. Writes the engine and repo into `brand.json` for this build, as the nightly does.
+4. Stages Copilot Build Mode, builds on the stable (`latest`) update channel, signs when signing is configured, and publishes release `v<x.y.z>` with notes listing the commits since the last stable release.
 
 If the signing secrets or variables are missing, the nightly and weekly workflows still build and publish — unsigned — and the release notes say “unsigned build: Windows may warn”.
 
@@ -70,6 +82,7 @@ Code signing uses Azure Artifact Signing (formerly Trusted Signing). Set this up
 4. Register an app (Microsoft Entra ID app registration) and give its service principal the **Trusted Signing Certificate Profile Signer** role on the signing account.
 5. In the GitHub repo, add three **secrets** (Settings → Secrets and variables → Actions → Secrets): `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` (from the app registration).
 6. Add three **variables** (same page, Variables tab): `AZURE_SIGNING_ENDPOINT` (the account endpoint for its region), `AZURE_SIGNING_ACCOUNT` (the signing account name) and `AZURE_SIGNING_PROFILE` (the certificate profile name).
+7. Recommended: in Settings → Environments, open the `release` environment (the release build jobs create it on their first run), limit its deployment branches to `main`, and move the three secrets from step 5 into it. Then only builds of `main` can sign. Give the app registration's service principal no role other than the signer role from step 4.
 
 The app build reads the three variables in `app\electron-builder.config.cjs` and only then sets `win.azureSignOptions` (publisher “King Jones”). The credentials in the secrets are read by Microsoft's signing module at signing time; they are never written into the repo, the config or any log. With the variables unset, local builds such as `npm run dist` stay unsigned and still succeed.
 

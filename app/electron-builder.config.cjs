@@ -22,6 +22,9 @@ const config = {
   appId: 'com.kingjones.superultra',
   productName: 'Super Ultra',
   asar: true,
+  // No native-module rebuild at package time: nothing the app ships needs one, and in release builds this step
+  // runs with the signing credentials in the environment, so it must not run dependency install scripts.
+  npmRebuild: false,
   asarUnpack: ['**/node_modules/pdfjs-dist/**'],
   directories: { output: 'dist', buildResources: 'build' },
   files: ['dist/**', 'dist-electron/**', 'brand.json', 'package.json', 'build/icon.ico'],

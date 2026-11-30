@@ -7,28 +7,90 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci:
+  app:
     runs-on: windows-11-arm
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '22'
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            builder/package-lock.json
       - name: Install, typecheck, lint and test
         shell: pwsh
         working-directory: app
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci
           npm run typecheck
           npm run lint
           npm test
-      - name: Unsigned build (no release)
+      - name: Unsigned build with Copilot Build Mode staged (no release)
         shell: pwsh
         working-directory: app
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node scripts/stage-builder.mjs
           npm run build
-          npx electron-builder --win nsis --arm64 --config electron-builder.config.cjs --publish never
+          npx --no-install electron-builder --win nsis --arm64 --config electron-builder.config.cjs --publish never
+          if (-not (Test-Path 'dist/win-arm64-unpacked/resources/repo/builder/dist/cli.js')) { throw 'Copilot Build Mode was not packaged' }
 
+  builder:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: builder/package-lock.json
+      - name: Install, typecheck and test Copilot Build Mode
+        shell: pwsh
+        working-directory: builder
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npm run typecheck
+          npm test
+
+  scripts:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Every PowerShell script parses
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem -Recurse -Include *.ps1, *.psm1 -File | Where-Object { $_.FullName -notmatch '[\\/]node_modules[\\/]' } | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { $bad++; $errors | ForEach-Object { Write-Output "::error file=$($_.Extent.File),line=$($_.Extent.StartLineNumber)::$($_.Message)" } }
+          }
+          if ($bad) { throw "$bad PowerShell file(s) do not parse" }
+      - name: Every Python file compiles
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m compileall -q services npu scripts
+      - name: Release version tests
+        shell: pwsh
+        run: ./.github/scripts/Test-ReleaseVersion.ps1
