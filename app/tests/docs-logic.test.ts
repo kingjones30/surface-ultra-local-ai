@@ -110,7 +110,8 @@ describe('index save and load', () => {
 });
 
 describe('document extraction', () => {
-  // pdfjs loads its worker on first use. Alongside the rest of the suite that exceeds the default 5s.
+  // pdfjs loads its worker on first use. Alongside the rest of the suite that exceeds the default 5s: about 5 s on
+  // GitHub's runners, and once over 30 s on a slow one (the lane script tests slowed the same way in that run).
   it('reads the two-page PDF fixture and the Word fixture', async () => {
     const pdf = await extractBuffer('hello.pdf', fs.readFileSync(path.join(fixtureDir, 'hello.pdf')));
     expect(pdf.pages).toBe(2);
@@ -121,7 +122,7 @@ describe('document extraction', () => {
     expect(docx.pages).toBeNull();
     expect(docx.parts[0].page).toBeNull();
     expect(docx.parts[0].text).toContain('Pandas eat bamboo shoots.');
-  }, 30_000);
+  }, 60_000);
 
   it('turns HTML into text: drops scripts, styles and comments, and decodes each entity once', () => {
     expect(htmlToText('<p>a</p><script>alert(1)</script ><p>b</p>')).toBe('a b');
