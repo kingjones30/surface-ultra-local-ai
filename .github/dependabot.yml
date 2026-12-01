@@ -15,6 +15,13 @@ updates:
     groups:
       app-minor:
         update-types: [minor, patch]
+    ignore:
+      # The app runs Electron 45's Node 24 (and CI uses Node 24): types for a newer Node would accept APIs it lacks.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # typescript-eslint supports TypeScript below 6.1 (8.74 peer range); lift this when it supports 7.
+      - dependency-name: typescript
+        versions: ['>=6.1.0']
   - package-ecosystem: npm
     directory: /builder
     schedule:
@@ -23,8 +30,15 @@ updates:
     groups:
       builder-minor:
         update-types: [minor, patch]
+    ignore:
+      # The builder runs as Node inside Electron 45 (Node 24) and on CI's Node 24.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: pip
     directory: /services
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      services-minor:
+        update-types: [minor, patch]
