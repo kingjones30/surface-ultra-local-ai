@@ -1,0 +1,6 @@
+{
+  "source": "docs/recipes/ornith-1.5.md speed table, 35B-A3B row n-gram + DFlash 4 (thinking): code edit 109.3 (measured with reasoning off; the thinking preset uses the same drafting).",
+  "expectedTokS": {
+    "codeEdit": 109.3
+  }
+}

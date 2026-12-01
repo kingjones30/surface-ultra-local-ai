@@ -370,6 +370,444 @@
         "vision": true,
         "maxPromptTokens": 253952
       }
+    },
+    {
+      "id": "ornith-1.5-35b-fast",
+      "title": "Ornith 1.5 35B fast",
+      "family": "ornith-1.5",
+      "summary": "Ornith 1.5 35B-A3B (reasoning coder, MoE, vision) with ornith-ai's NVFP4 experts and Q8_0 attention, ornith-ai's DFlash draft (4 tokens), thinking off, 256K context.",
+      "highlight": "code edit 153.4 tok/s",
+      "memoryGB": 31.6,
+      "files": [
+        {
+          "role": "model",
+          "repo": "waseigo/Ornith-1.5-35B-A3B-NVFP4-Q8attn-GGUF",
+          "path": "Ornith-1.5-35B-A3B-NVFP4-Q8attn.gguf",
+          "saveAs": "Ornith-1.5-35B-A3B-NVFP4-Q8attn.gguf",
+          "size": 22650785344,
+          "sha256": "03ecb57517702d10e99aadd7141ab34b7d9a39912f375f9c6c87168f17e219ae"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+          "path": "mmproj-Ornith-1.5-35B-BF16.gguf",
+          "saveAs": "mmproj-Ornith-1.5-35B-BF16.gguf",
+          "size": 902822240,
+          "sha256": "1921a36a85aee56cd2abd27f46701802c9d85a33474792e600df6c3b282a135d"
+        },
+        {
+          "role": "draft",
+          "repo": "na0x2c6/Ornith-1.5-35B-A3B-DFlash-GGUF",
+          "path": "Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf",
+          "size": 421060960,
+          "sha256": "fe60bd77ad7eb65a1357c8b959d053ef528e38a4b883a8f175afa8698ce83a6a"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Ornith 1.5 35B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "ornith-1.5-35b-thinking",
+      "title": "Ornith 1.5 35B thinking",
+      "family": "ornith-1.5",
+      "summary": "Same files as Ornith 1.5 35B fast with reasoning on, drafting with n-gram plus ornith-ai's DFlash draft (4 tokens), 256K context.",
+      "highlight": "prose 87.7 tok/s",
+      "memoryGB": 31.6,
+      "files": [
+        {
+          "role": "model",
+          "repo": "waseigo/Ornith-1.5-35B-A3B-NVFP4-Q8attn-GGUF",
+          "path": "Ornith-1.5-35B-A3B-NVFP4-Q8attn.gguf",
+          "saveAs": "Ornith-1.5-35B-A3B-NVFP4-Q8attn.gguf",
+          "size": 22650785344,
+          "sha256": "03ecb57517702d10e99aadd7141ab34b7d9a39912f375f9c6c87168f17e219ae"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+          "path": "mmproj-Ornith-1.5-35B-BF16.gguf",
+          "saveAs": "mmproj-Ornith-1.5-35B-BF16.gguf",
+          "size": 902822240,
+          "sha256": "1921a36a85aee56cd2abd27f46701802c9d85a33474792e600df6c3b282a135d"
+        },
+        {
+          "role": "draft",
+          "repo": "na0x2c6/Ornith-1.5-35B-A3B-DFlash-GGUF",
+          "path": "Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf",
+          "size": 421060960,
+          "sha256": "fe60bd77ad7eb65a1357c8b959d053ef528e38a4b883a8f175afa8698ce83a6a"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "on",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Ornith 1.5 35B thinking",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "ornith-1.5-9b-fast",
+      "title": "Ornith 1.5 9B fast",
+      "family": "ornith-1.5",
+      "summary": "Ornith 1.5 9B (dense reasoning coder, vision) at Q8_0 with n-gram plus ornith-ai's DFlash draft (5 tokens), thinking off, 256K context.",
+      "highlight": "code edit 122.0 tok/s",
+      "memoryGB": 24.5,
+      "files": [
+        {
+          "role": "model",
+          "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+          "path": "Ornith-1.5-9B-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-9B-Q8_0.gguf",
+          "size": 9786060384,
+          "sha256": "22086870b009dbe9815ee752c48a82de930118a7c5ce5599590892ae03b8b010"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+          "path": "mmproj-Ornith-1.5-9B-BF16.gguf",
+          "saveAs": "mmproj-Ornith-1.5-9B-BF16.gguf",
+          "size": 921704672,
+          "sha256": "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d"
+        },
+        {
+          "role": "draft",
+          "repo": "aminya/Ornith-1.5-9B-DFlash-GGUF",
+          "path": "Ornith-1.5-9B-DFlash-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-9B-DFlash-Q8_0.gguf",
+          "size": 1383768320,
+          "sha256": "4405e4440dc615d199cd05b39ca2ccd3276c346ace201991b5d2b93cfd5f86df"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-dflash",
+        "spec-draft-n-max": 5,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Ornith 1.5 9B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "ornith-1.5-9b-thinking",
+      "title": "Ornith 1.5 9B thinking",
+      "family": "ornith-1.5",
+      "summary": "Same files as Ornith 1.5 9B fast with reasoning on, 256K context.",
+      "highlight": "code edit 122.0 tok/s",
+      "memoryGB": 24.5,
+      "files": [
+        {
+          "role": "model",
+          "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+          "path": "Ornith-1.5-9B-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-9B-Q8_0.gguf",
+          "size": 9786060384,
+          "sha256": "22086870b009dbe9815ee752c48a82de930118a7c5ce5599590892ae03b8b010"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+          "path": "mmproj-Ornith-1.5-9B-BF16.gguf",
+          "saveAs": "mmproj-Ornith-1.5-9B-BF16.gguf",
+          "size": 921704672,
+          "sha256": "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d"
+        },
+        {
+          "role": "draft",
+          "repo": "aminya/Ornith-1.5-9B-DFlash-GGUF",
+          "path": "Ornith-1.5-9B-DFlash-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-9B-DFlash-Q8_0.gguf",
+          "size": 1383768320,
+          "sha256": "4405e4440dc615d199cd05b39ca2ccd3276c346ace201991b5d2b93cfd5f86df"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-dflash",
+        "spec-draft-n-max": 5,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "on",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Ornith 1.5 9B thinking",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "qwen3.6-35b-a3b-fast",
+      "title": "Qwen3.6-35B-A3B fast",
+      "family": "qwen3.6-35b-a3b",
+      "summary": "Qwen3.6-35B-A3B (hybrid MoE, vision) with NVIDIA's NVFP4 experts and Q8_0 attention, ggml-org's DFlash draft (4 tokens), thinking off, 256K context.",
+      "highlight": "code edit 146.3 tok/s",
+      "memoryGB": 31.3,
+      "files": [
+        {
+          "role": "model",
+          "repo": "CompiledThoughts/Qwen3.6-35B-A3B-NVFP4-Q8_0-it",
+          "path": "Qwen3.6-35B-A3B-NVFP4-Q8_0-it.gguf",
+          "saveAs": "Qwen3.6-35B-A3B-NVFP4-Q8_0-it.gguf",
+          "size": 20480100960,
+          "sha256": "a610f45df2fd163f4718d0339cad00ae2978ec285b393b0b6b335d47dba166e6"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 614194304,
+          "sha256": "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 421061056,
+          "sha256": "fdc58dc581a1f5826383528660ebe7687fd187d9c18bab87e587661af546155c"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 0.7,
+        "top-k": 20,
+        "top-p": 0.8,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen3.6 35B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "qwen3.6-35b-a3b-thinking",
+      "title": "Qwen3.6-35B-A3B thinking",
+      "family": "qwen3.6-35b-a3b",
+      "summary": "Same model file as Qwen3.6-35B-A3B fast with reasoning on, ggml-org's MTP head (2 tokens) plus n-gram drafting, 256K context.",
+      "highlight": "prose 88.4 tok/s",
+      "memoryGB": 30.1,
+      "files": [
+        {
+          "role": "model",
+          "repo": "CompiledThoughts/Qwen3.6-35B-A3B-NVFP4-Q8_0-it",
+          "path": "Qwen3.6-35B-A3B-NVFP4-Q8_0-it.gguf",
+          "saveAs": "Qwen3.6-35B-A3B-NVFP4-Q8_0-it.gguf",
+          "size": 20480100960,
+          "sha256": "a610f45df2fd163f4718d0339cad00ae2978ec285b393b0b6b335d47dba166e6"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 614194304,
+          "sha256": "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "mtp-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "mtp-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 1990649920,
+          "sha256": "8c59eac56ba630eeba657700fc7c4d252a8c9eea8dd4eb793e46558c14762ed0"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "on",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen3.6 35B thinking",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "glm-4.7-flash-fast",
+      "title": "GLM-4.7-Flash fast",
+      "family": "glm-4.7-flash",
+      "summary": "GLM-4.7-Flash (30B-A3B MoE, text) at Q8_0 with a q8_0 KV cache and n-gram drafting, thinking off, 200K context.",
+      "highlight": "code edit 83.0 tok/s",
+      "memoryGB": 38.3,
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/GLM-4.7-Flash-GGUF",
+          "path": "GLM-4.7-Flash-Q8_0.gguf",
+          "saveAs": "GLM-4.7-Flash-Q8_0.gguf",
+          "size": 31842799968,
+          "sha256": "8c0922b03326932a40315ce92bbee01cc836ad18664268019143c898bdd7dd0b"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 202752,
+        "ubatch-size": 1024,
+        "cache-type-k": "q8_0",
+        "cache-type-v": "q8_0",
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 0,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "GLM-4.7-Flash fast",
+        "vision": false,
+        "maxPromptTokens": 194560
+      }
+    },
+    {
+      "id": "glm-4.7-flash-thinking",
+      "title": "GLM-4.7-Flash thinking",
+      "family": "glm-4.7-flash",
+      "summary": "Same file as GLM-4.7-Flash fast with reasoning on, 200K context.",
+      "highlight": "code edit 83.0 tok/s",
+      "memoryGB": 38.3,
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/GLM-4.7-Flash-GGUF",
+          "path": "GLM-4.7-Flash-Q8_0.gguf",
+          "saveAs": "GLM-4.7-Flash-Q8_0.gguf",
+          "size": 31842799968,
+          "sha256": "8c0922b03326932a40315ce92bbee01cc836ad18664268019143c898bdd7dd0b"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 202752,
+        "ubatch-size": 1024,
+        "cache-type-k": "q8_0",
+        "cache-type-v": "q8_0",
+        "reasoning": "on",
+        "temp": 1.0,
+        "top-k": 0,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "GLM-4.7-Flash thinking",
+        "vision": false,
+        "maxPromptTokens": 194560
+      }
+    },
+    {
+      "id": "gemma-4-31b-fast",
+      "title": "Gemma 4 31B fast",
+      "family": "gemma-4",
+      "summary": "Gemma 4 31B (dense, vision) with NVIDIA's calibrated NVFP4 weights, Google's MTP draft head (3 tokens) plus n-gram drafting, q8_0 KV cache, 256K context.",
+      "highlight": "code edit 136.8 tok/s",
+      "memoryGB": 38.1,
+      "files": [
+        {
+          "role": "model",
+          "repo": "esatapedico/Gemma-4-31B-IT-NVFP4-GGUF",
+          "path": "Gemma-4-31B-IT-NVFP4-MID-HIGH.gguf",
+          "saveAs": "Gemma-4-31B-IT-NVFP4-MID-HIGH.gguf",
+          "size": 17992342944,
+          "sha256": "17fe15e0e677ac2a12b2239d958c759a19fd72e4012910318c9c1cd9e90765ed"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/gemma-4-31B-it-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-gemma-4-31B-it-F16.gguf",
+          "size": 1198957024,
+          "sha256": "6edcca228213c28d3567a35d22f849eea52d8360875093851959adf5d2f270eb"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/gemma-4-31B-it-GGUF",
+          "path": "mtp-gemma-4-31B-it-Q8_0.gguf",
+          "saveAs": "mtp-gemma-4-31B-it-Q8_0.gguf",
+          "size": 514687104,
+          "sha256": "6b52ab20af503aee320dc09e93f886133b18d89ffc9075c7d9dcaf681e20b375"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-mtp",
+        "spec-draft-n-max": 3,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "cache-type-k": "q8_0",
+        "cache-type-v": "q8_0",
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 64,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Gemma 4 31B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
     }
   ]
 }

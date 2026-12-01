@@ -1,5 +1,7 @@
 # Gemma 4: 26B-A4B, 12B and E4B (NVFP4 + two kinds of drafting)
 
+The dense 31B has its own recipe: [Gemma 4 31B](gemma-4-31b.md).
+
 Google's Gemma 4 family reads images, uses sliding-window plus global attention and has a 262K-token vocabulary. Three
 sizes run well on the Surface Laptop Ultra: the **26B-A4B** mixture-of-experts model (about 3.8B active parameters per
 token) for the best quality, the dense **12B**, and the small, very fast **E4B**. All three run with thinking off and

@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/ornith-1.5.md speed table, 35B-A3B row DFlash 4 tokens (fast): prose 82.4, code edit 153.4, long prompt 72.1.",
+  "expectedTokS": {
+    "prose": 82.4,
+    "codeEdit": 153.4,
+    "longPrompt": 72.1
+  }
+}

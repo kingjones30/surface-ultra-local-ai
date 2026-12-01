@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/qwen3.6-35b-a3b.md speed table, row DFlash 4 (fast): prose 87.9, code edit 146.3, long prompt 62.7.",
+  "expectedTokS": {
+    "prose": 87.9,
+    "codeEdit": 146.3,
+    "longPrompt": 62.7
+  }
+}

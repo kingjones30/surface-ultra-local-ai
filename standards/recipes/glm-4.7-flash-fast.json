@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/glm-4.7-flash.md speed table, row Q8_0, q8_0 cache + n-gram (chosen): prose 48.0, code edit 83.0, long prompt 35.2.",
+  "expectedTokS": {
+    "prose": 48.0,
+    "codeEdit": 83.0,
+    "longPrompt": 35.2
+  }
+}

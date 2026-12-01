@@ -1,0 +1,6 @@
+{
+  "source": "docs/recipes/ornith-1.5.md speed table, 9B row n-gram + DFlash 5 (chosen): code edit 122.0 (same file and drafting as the fast preset).",
+  "expectedTokS": {
+    "codeEdit": 122.0
+  }
+}

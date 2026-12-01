@@ -1,0 +1,6 @@
+{
+  "source": "docs/recipes/qwen3.6-35b-a3b.md speed table, row n-gram + MTP 2 (thinking): code edit 106.2 (measured with reasoning off).",
+  "expectedTokS": {
+    "codeEdit": 106.2
+  }
+}

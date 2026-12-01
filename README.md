@@ -21,8 +21,17 @@ One chat model is loaded on the GPU at a time (25–35 GB each; see [docs/hardwa
 | Gemma 4 26B-A4B fast | Best all-round quality of the Gemmas, vision | prose 87.3, code edit 285.8 tok/s (n-gram + MTP 2) | 24.4 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
 | Gemma 4 12B fast | Dense mid-size, vision (build the file yourself for now) | prose 59.1, code edit 298.5 tok/s (n-gram + MTP 3) | 16.9 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
 | Gemma 4 E4B fast | Small and fastest, vision (build the file yourself for now) | prose 107.3, code edit 475.8 tok/s (n-gram + MTP 3) | 8.6 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 31B fast | Strongest Gemma 4 (dense), vision | prose 31.7, code edit 136.8 tok/s (n-gram + MTP 3) | 38.1 GB at 256K | Yes | [Gemma 4 31B](docs/recipes/gemma-4-31b.md) |
+| Qwen3.6-35B-A3B fast | General coding and chat, NVIDIA NVFP4 experts, vision | prose 87.9, code edit 146.3 tok/s (DFlash, 4 drafted tokens) | 31.3 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
+| Qwen3.6-35B-A3B thinking | Same model file, reasoning on | prose 88.4, code edit 106.2 tok/s (MTP 2 + n-gram) | 30.1 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
+| Ornith 1.5 35B fast | Reasoning coder (Qwen3.6-based MoE), thinking off, vision | prose 82.4, code edit 153.4 tok/s (DFlash, 4 drafted tokens) | 31.6 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
+| Ornith 1.5 35B thinking | Same files, reasoning on | prose 87.7, code edit 109.3 tok/s (n-gram + DFlash 4) | 31.6 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
+| Ornith 1.5 9B fast | Small dense coder at Q8_0, thinking off, vision | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
+| Ornith 1.5 9B thinking | Same files, reasoning on | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
+| GLM-4.7-Flash fast | Agentic coder at Q8_0, text only | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
+| GLM-4.7-Flash thinking | Same file, reasoning on | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
 
-Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page.
+Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page. Each `-thinking` preset (Qwen3.6, Ornith 1.5, GLM-4.7-Flash) uses the same model file as its `-fast` twin with reasoning on; the Qwen3.6 and Ornith 35B thinking presets add n-gram drafting, which is fastest on reasoning text.
 
 ## Quick start
 

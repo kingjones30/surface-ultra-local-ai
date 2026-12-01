@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/gemma-4-31b.md speed table, row MID-HIGH, q8_0, n-gram + MTP 3 (chosen): prose 31.7, code edit 136.8, long prompt 19.6.",
+  "expectedTokS": {
+    "prose": 31.7,
+    "codeEdit": 136.8,
+    "longPrompt": 19.6
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "source": "docs/recipes/glm-4.7-flash.md speed table, row Q8_0, q8_0 cache + n-gram (chosen): code edit 83.0 (same file and drafting as the fast preset).",
+  "expectedTokS": {
+    "codeEdit": 83.0
+  }
+}
