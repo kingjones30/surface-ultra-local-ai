@@ -19,7 +19,7 @@ h11==0.16.0
 hf-xet==1.8.0
 httpcore2==2.16.2
 httpx2==2.16.2
-huggingface-hub==2.4.0
+huggingface-hub==2.5.0
 idna==3.20
 joblib==1.6.0
 kokoro-onnx==0.6.1
