@@ -69,17 +69,16 @@ Engine and model downloads require a 64-character hex SHA-256 and are checked be
 
 ## Dependencies
 
-`npm audit --omit=dev` in `app/` on 2026-11-29 reported 0 vulnerabilities. That is the set that ships in the app.
+On 2026-12-01 `npm audit` in `app/` and in `builder/` reported 0 vulnerabilities, devDependencies included (the test runner and the packager), and `npm audit --omit=dev` reported 0 for what ships.
 
-A full `npm audit` on the same day, which includes devDependencies, reported 9 vulnerabilities (7 moderate, 2 critical). They are the test runner and the packager, not the packaged app:
+That took two changes to the tools, neither of which is packaged:
 
-| Package | Severity | Advisory | Why it is still here |
-| --- | --- | --- | --- |
-| tinypool (via vitest) | critical | [GHSA-5gmw-xhrv-c9v3](https://github.com/advisories/GHSA-5gmw-xhrv-c9v3), [GHSA-85c8-ppgw-ccpr](https://github.com/advisories/GHSA-85c8-ppgw-ccpr) | vitest is a devDependency. The fix npm offers is vitest 5.1.2, a breaking upgrade. |
-| @vitest/mocker (via vitest) | moderate | [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9), [GHSA-qxg6-89mg-rqv8](https://github.com/advisories/GHSA-qxg6-89mg-rqv8) | Same vitest tree. Not packaged. |
-| minimatch (via electron-builder, @electron/universal, app-builder-lib) | moderate | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | electron-builder is a devDependency. The fix npm offers downgrades it to 25.1.0, a breaking change. |
+| Package | Advisory | Fix |
+| --- | --- | --- |
+| tinypool, @vitest/mocker (via vitest 3) | [GHSA-5gmw-xhrv-c9v3](https://github.com/advisories/GHSA-5gmw-xhrv-c9v3), [GHSA-85c8-ppgw-ccpr](https://github.com/advisories/GHSA-85c8-ppgw-ccpr) (critical), [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9), [GHSA-qxg6-89mg-rqv8](https://github.com/advisories/GHSA-qxg6-89mg-rqv8) | vitest 5.1.2 in `app/` and `builder/`. It no longer uses tinypool. |
+| minimatch 9 and 10 (via electron-builder's app-builder-lib and @electron/universal) | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | An npm override moves only the affected range (`>=7.0.0 <11.0.1`) to 11.0.1; no 10.x fix exists and electron-builder 26 still asks for 10.x. The installer built with it was compared file by file with the one built before. |
 
-`npm audit fix --force` was not run. Neither tool is in the files electron-builder packs.
+vitest 3 had also been the only reason `esbuild` was installed, which `scripts/bundle-preload.mjs` needs to build the preload. It is now a declared devDependency, and `tests/buildPackaging.test.ts` fails if a build script imports a package `package.json` does not declare.
 
 The packaged app also ships the builder CLI. Its production audit (`npm audit --omit=dev` in `builder/`) reports 0 vulnerabilities: zod is 4.6.7, past [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) (zod before 4.6.6 can exhaust memory while validating an oversized constrained collection).
 

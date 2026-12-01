@@ -4,5 +4,5 @@
     "strict": true, "esModuleInterop": true, "skipLibCheck": true, "forceConsistentCasingInFileNames": true, "resolveJsonModule": true,
     "types": ["vite/client"], "noEmit": true
   },
-  "include": ["src", "tests"]
+  "include": ["src"]
 }

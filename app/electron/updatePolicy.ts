@@ -105,6 +105,8 @@ export function updateErrorText(error: unknown, source: string): string {
     : NaN;
   if (status === 404) return `No public release feed at ${source} yet.`;
   const raw = error instanceof Error ? error.message : String(error);
+  // A repository with no published release yet: a state, not a fault.
+  if (/No published versions on GitHub/i.test(raw)) return `No release is published at ${source} yet.`;
   const first = raw.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? 'Update check failed.';
   const line = Number.isFinite(status) && status > 0 && !first.startsWith(String(status)) ? `${status} ${first}` : first;
   return line.length > 200 ? `${line.slice(0, 200)}...` : line;

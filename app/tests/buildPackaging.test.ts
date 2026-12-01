@@ -23,23 +23,23 @@ function loadConfig(): { extraResources: ExtraResource[] } {
   return createRequire(__filename)('../electron-builder.config.cjs');
 }
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string, pattern = /\.(ts|mts|cts)$/): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
-    return /\.(ts|mts|cts)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name) ? [full] : [];
+    if (entry.isDirectory()) return sourceFiles(full, pattern);
+    return pattern.test(entry.name) && !/\.d\.ts$/.test(entry.name) ? [full] : [];
   });
 }
 
 /** Packages the main process loads at run time: value imports, export-from, dynamic import() and require(). */
-function runtimePackages(dir: string): Set<string> {
+function runtimePackages(dir: string, pattern?: RegExp): Set<string> {
   const found = new Set<string>();
   const add = (spec: string) => {
     if (spec.startsWith('.') || spec.startsWith('node:') || builtinModules.includes(spec.split('/')[0])) return;
     const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0];
     if (name !== 'electron') found.add(name);
   };
-  for (const file of sourceFiles(dir)) {
+  for (const file of sourceFiles(dir, pattern)) {
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(/\b(?:import|export)\s+(type\s+)?[^;'"]*?\bfrom\s+['"]([^'"]+)['"]/g)) if (!m[1]) add(m[2]);
     for (const m of text.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) add(m[1]);
@@ -70,6 +70,15 @@ describe('what the installer carries', () => {
     for (const name of loaded) expect(shipped, `${name} is loaded by electron/ but not in dependencies`).toContain(name);
     // Anything else in dependencies is dead weight in app.asar (lucide-react alone is 34 MB).
     for (const name of shipped) expect(loaded, `${name} is in dependencies but electron/ never loads it`).toContain(name);
+  });
+
+  it('declares every package the build scripts import, never relying on one another package happens to bring', () => {
+    // esbuild (scripts/bundle-preload.mjs) once arrived only because vitest 3 depended on it; vitest 5 does not.
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    const declared = new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.devDependencies)]);
+    const used = runtimePackages(path.join(__dirname, '..', 'scripts'), /\.(mjs|cjs|js)$/);
+    expect([...used]).toEqual(expect.arrayContaining(['esbuild', '@resvg/resvg-js']));
+    for (const name of used) expect(declared.has(name), `${name} is imported by scripts/ but not declared in package.json`).toBe(true);
   });
 
   it('locks the Electron fuses: only Node mode stays, for the builder CLI; app.asar must match its embedded hash', () => {

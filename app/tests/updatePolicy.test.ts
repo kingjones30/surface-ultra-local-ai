@@ -51,6 +51,9 @@ describe('update policy', () => {
     expect(updateErrorText(serverError, 'github.com/o/r')).toBe('500 Internal Server Error');
     // electron-updater's logger is handed a string (`Error: ${e.stack}`), not the error object.
     expect(updateErrorText(`Error: HttpError: 404 Not Found\n${headers}`, 'x')).toBe('Error: HttpError: 404 Not Found');
+    // The repository exists but has no release yet (measured on the packaged app on 2026-12-01).
+    expect(updateErrorText(new Error('No published versions on GitHub'), 'github.com/o/r')).toBe('No release is published at github.com/o/r yet.');
+    expect(updateErrorText('Error: Error: No published versions on GitHub\n    at stack', 'github.com/o/r')).toBe('No release is published at github.com/o/r yet.');
     for (const text of [updateErrorText(notFound, 'x'), updateErrorText(serverError, 'x')]) expect(text).not.toContain('SESSIONVALUE');
     expect(updateErrorText(new Error('x'.repeat(500)), 's').length).toBeLessThanOrEqual(203);
     const host = fs.readFileSync(path.resolve(__dirname, '../electron/host.ts'), 'utf8');

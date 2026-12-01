@@ -12,10 +12,13 @@
     "build:main": "tsc -p tsconfig.node.json && node scripts/bundle-preload.mjs",
     "build": "npm run build:main && vite build",
     "dist": "node scripts/stage-builder.mjs && npm run build && electron-builder --win nsis --arm64 --config electron-builder.config.cjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint src electron tests --ext .ts,.tsx",
     "test": "vitest run",
     "icons": "node scripts/make-icons.mjs"
+  },
+  "overrides": {
+    "minimatch@>=7.0.0 <11.0.1": "11.0.1"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -32,6 +35,7 @@
     "@vitejs/plugin-react": "^5.0.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "framer-motion": "^14.14.0",
     "lucide-react": "^0.544.0",
@@ -40,7 +44,7 @@
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.0.0",
     "vite": "^8.4.0",
-    "vitest": "^3.0.0",
+    "vitest": "^5.1.2",
     "yaml": "^2.9.1"
   },
   "allowScripts": {
