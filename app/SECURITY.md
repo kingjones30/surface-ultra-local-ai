@@ -76,7 +76,7 @@ That took two changes to the tools, neither of which is packaged:
 | Package | Advisory | Fix |
 | --- | --- | --- |
 | tinypool, @vitest/mocker (via vitest 3) | [GHSA-5gmw-xhrv-c9v3](https://github.com/advisories/GHSA-5gmw-xhrv-c9v3), [GHSA-85c8-ppgw-ccpr](https://github.com/advisories/GHSA-85c8-ppgw-ccpr) (critical), [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9), [GHSA-qxg6-89mg-rqv8](https://github.com/advisories/GHSA-qxg6-89mg-rqv8) | vitest 5.1.2 in `app/` and `builder/`. It no longer uses tinypool. |
-| minimatch 9 and 10 (via electron-builder's app-builder-lib and @electron/universal) | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | An npm override moves only the affected range (`>=7.0.0 <11.0.1`) to 11.0.1; no 10.x fix exists and electron-builder 26 still asks for 10.x. The installer built with it was compared file by file with the one built before. |
+| minimatch 9 and 10 (via electron-builder's app-builder-lib and @electron/universal), and 11.0.0 to 11.0.6 | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw) (quadratic compile time for long wildcard patterns, a regression in 11.0.0) | An npm override moves only the affected range (`>=7.0.0 <11.0.7`) to 11.0.10; no 10.x fix exists and electron-builder 26 still asks for 10.x. Each installer built with it was compared file by file with the one built before. |
 
 vitest 3 had also been the only reason `esbuild` was installed, which `scripts/bundle-preload.mjs` needs to build the preload. It is now a declared devDependency, and `tests/buildPackaging.test.ts` fails if a build script imports a package `package.json` does not declare.
 
