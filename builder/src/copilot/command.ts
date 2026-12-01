@@ -127,10 +127,28 @@ export function buildCopilotArgs(input: CopilotCommandInput): string[] {
   ];
 }
 
+/**
+ * One argument quoted the way CommandLineToArgvW reads it back: a backslash is literal unless it comes before a
+ * quote, so only the backslashes before a quote or before the closing quote are doubled.
+ */
 export function quoteArg(arg: string): string {
   if (arg.length === 0) return '""';
   if (!/[\s"]/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '\\"')}"`;
+  let out = '"';
+  let slashes = 0;
+  for (const ch of arg) {
+    if (ch === '\\') {
+      slashes += 1;
+      continue;
+    }
+    if (ch === '"') {
+      out += `${'\\'.repeat(slashes * 2 + 1)}"`;
+    } else {
+      out += `${'\\'.repeat(slashes)}${ch}`;
+    }
+    slashes = 0;
+  }
+  return `${out}${'\\'.repeat(slashes * 2)}"`;
 }
 
 /** One display line. The prompt is the final -p argument and may contain newlines. */

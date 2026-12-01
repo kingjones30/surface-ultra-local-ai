@@ -45,7 +45,12 @@ class SupertonicAssets:
         return sorted(p.stem for p in (self.dir / "voice_styles").glob("*.json"))
 
     def voice(self, name: str) -> tuple[np.ndarray, np.ndarray]:
-        j = json.loads((self.dir / "voice_styles" / f"{name}.json").read_text())
+        # The file is picked from the shipped voice_styles list, never built from the name, so a name such as
+        # "../x" cannot reach another file.
+        path = next((p for p in (self.dir / "voice_styles").glob("*.json") if p.stem == name), None)
+        if path is None:
+            raise ValueError(f"unknown voice {name!r}")
+        j = json.loads(path.read_text())
         arr = lambda d: np.array(d["data"], np.float32).reshape(*d["dims"])  # noqa: E731
         return arr(j["style_ttl"]), arr(j["style_dp"])
 

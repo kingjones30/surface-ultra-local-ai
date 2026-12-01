@@ -98,6 +98,31 @@ export function readableUserFile(target: string, limits?: FolderLimits): { ok: t
   return { ok: true, path: full };
 }
 
+/**
+ * Reads a file the user picked (already checked by `readableUserFile`) through one handle, so the size that is checked
+ * belongs to the file that is read, and a file that grows meanwhile is read only up to that size. Null when the file
+ * is larger than `max`.
+ */
+export function readCapped(file: string, max: number): Buffer | null {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile()) throw new Error('That path is not a file.');
+    const size = opened.size;
+    if (size > max) return null;
+    const buf = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const n = fs.readSync(fd, buf, offset, size - offset, offset);
+      if (n === 0) break;
+      offset += n;
+    }
+    return offset === size ? buf : buf.subarray(0, offset);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function sameFile(a: string, b: string): boolean {
   return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 }

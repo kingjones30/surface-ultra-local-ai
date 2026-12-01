@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {
   formatCopilotCommand,
   MCP_CONFIG_FILENAME,
   PROVIDERS_CONFIG_FILENAME,
+  quoteArg,
 } from '../src/copilot/command.js';
 import { countToolCalls, localProviderForRecipe, prepareCopilotRun, runCopilot, summarizeCopilotOutput } from '../src/copilot/driver.js';
 import { availableToolsArgument, DENY_TOOL_ARGUMENT } from '../src/copilot/tools.js';
@@ -61,6 +63,25 @@ describe('buildCopilotArgs', () => {
     const line = formatCopilotCommand(args);
     expect(line.startsWith('copilot -C agent-dir --model any-model --additional-mcp-config @mcp-config.json ')).toBe(true);
     expect(line).toContain('"fix the failing gate');
+  });
+
+  it('quotes each argument so a real Windows process reads back exactly the same text', () => {
+    expect(quoteArg('plain')).toBe('plain');
+    expect(quoteArg('')).toBe('""');
+    expect(quoteArg('C:\\a b\\')).toBe('"C:\\a b\\\\"');
+    expect(quoteArg('say "hi"')).toBe('"say \\"hi\\""');
+    expect(quoteArg('a\\"b c')).toBe('"a\\\\\\"b c"');
+    const samples = ['C:\\a b\\', 'say "hi"', 'a\\"b c', 'two\\\\ "q" \\\\', 'line one\nline two', 'tab\there', 'x'];
+    const script = 'process.stdout.write(JSON.stringify(process.argv.slice(1)))';
+    // Verbatim: the command line is exactly these quoted strings, including the program path (which has a space).
+    const result = spawnSync(process.execPath, ['-e', quoteArg(script), '--', ...samples.map(quoteArg)], {
+      argv0: quoteArg(process.execPath),
+      encoding: 'utf8',
+      windowsVerbatimArguments: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(samples);
   });
 });
 

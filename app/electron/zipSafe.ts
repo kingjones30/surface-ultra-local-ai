@@ -69,10 +69,9 @@ function readEntries(fd: number, size: number): Entry[] {
 
 /** Extract a zip only when every entry stays inside `destDir`. Links and `..` names are refused. */
 export function extractZipFile(zipPath: string, destDir: string): void {
-  const size = fs.statSync(zipPath).size;
   const fd = fs.openSync(zipPath, 'r');
   try {
-    const entries = readEntries(fd, size);
+    const entries = readEntries(fd, fs.fstatSync(fd).size);
     const root = path.resolve(destDir);
     fs.mkdirSync(root, { recursive: true });
     for (const entry of entries) {

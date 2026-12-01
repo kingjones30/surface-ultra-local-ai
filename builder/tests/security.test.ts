@@ -100,6 +100,24 @@ describe('read_log boundary', () => {
       removeTemp(root);
     }
   });
+
+  it('does not read a file that the log name is a second hard link to', () => {
+    const root = makeTempRepo();
+    const restore = pushEnv({ SURFACE_ULTRA_REPO: root });
+    try {
+      const log = path.join(root, 'logs', 'local-models.log');
+      const outside = path.join(root, 'outside-secret.txt');
+      fs.writeFileSync(outside, 'SECRET-HARDLINK\n', 'utf8');
+      fs.linkSync(outside, log);
+      expect(readLog('router').text).toBe('Log file not found (router).');
+      fs.rmSync(log, { force: true });
+      fs.writeFileSync(log, 'one name only\n', 'utf8');
+      expect(readLog('router').text).toBe('one name only');
+    } finally {
+      restore();
+      removeTemp(root);
+    }
+  });
 });
 
 describe('tool output redaction', () => {

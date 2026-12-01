@@ -8,7 +8,7 @@ import { addDocument, copyOriginal, retrievePassages, type DocProgress } from '.
 import { MAX_DOCUMENT_BYTES } from './logic/limits';
 import type { StoredFile } from './logic/types';
 import { createCollection, listCollections, loadCollection, removeCollection, renameCollection } from './store';
-import { readableUserFile } from '../../pathGuard';
+import { readCapped, readableUserFile } from '../../pathGuard';
 
 export const prefixes = ['docs'] as const;
 
@@ -59,10 +59,9 @@ export function register(ipc: IpcMain, ctx: Host) {
     filePath = opened.path;
     const name = path.basename(filePath);
     if (!docKind(name)) return { error: `${name}: use a PDF, Word, Markdown, text, or HTML file.` };
-    let size = 0;
-    try { size = fs.statSync(filePath).size; } catch (e) { return { error: message(e) }; }
-    if (size > MAX_BYTES) return { error: `${name} is larger than 80 MB, so it was not read.` };
-    const bytes = fs.readFileSync(filePath);
+    let bytes: Buffer | null;
+    try { bytes = readCapped(filePath, MAX_BYTES); } catch (e) { return { error: message(e) }; }
+    if (!bytes) return { error: `${name} is larger than 80 MB, so it was not read.` };
     const file = await addDocument({
       root: root(), collectionId, name, sourcePath: filePath, bytes, fileId,
       embed, onProgress: progress,

@@ -35,24 +35,36 @@ export function readLog(source: LogSource, lines = 200): { text: string } {
   }
   if (!Number.isInteger(lines) || lines < 1 || lines > 200) throw new Error('lines must be an integer from 1 to 200.');
   const file = logFile(source);
-  let info: fs.Stats;
+  const notFound = { text: `Log file not found (${source}).` };
+  let fd: number;
   try {
-    info = fs.lstatSync(file);
+    fd = fs.openSync(file, 'r');
   } catch {
-    return { text: `Log file not found (${source}).` };
+    return notFound;
   }
-  // lstat does not follow a symlink or junction. readFileSync would, so those are refused.
-  if (!info.isFile() || info.isSymbolicLink() || isReparsePoint(file)) {
-    return { text: `Log file not found (${source}).` };
-  }
-  const start = Math.max(0, info.size - MAX_LOG_BYTES);
-  const length = Math.min(info.size, MAX_LOG_BYTES);
-  const buf = Buffer.alloc(length);
-  const fd = fs.openSync(file, 'r');
   try {
+    // Open first, then check: open follows a symlink or junction and lstat does not, so the path must be a plain
+    // file now and the very file that was opened (same volume and file id). Swapping the path for a link at any
+    // moment is refused.
+    const opened = fs.fstatSync(fd, { bigint: true });
+    let entry: fs.BigIntStats;
+    try {
+      entry = fs.lstatSync(file, { bigint: true });
+    } catch {
+      return notFound;
+    }
+    // A second hard link would make another file readable under the log's name, so a log has exactly one name.
+    if (!opened.isFile() || !entry.isFile() || entry.isSymbolicLink() || isReparsePoint(file)
+      || entry.ino !== opened.ino || entry.dev !== opened.dev || opened.nlink !== 1n) {
+      return notFound;
+    }
+    const size = Number(opened.size);
+    const start = Math.max(0, size - MAX_LOG_BYTES);
+    const length = Math.min(size, MAX_LOG_BYTES);
+    const buf = Buffer.alloc(length);
     if (length > 0) fs.readSync(fd, buf, 0, length, start);
+    return { text: tailLines(buf.toString('utf8'), lines) };
   } finally {
     fs.closeSync(fd);
   }
-  return { text: tailLines(buf.toString('utf8'), lines) };
 }

@@ -15,17 +15,33 @@ export function docKind(name: string): DocKind | null {
   return null;
 }
 
+const NAMED_ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function fromCodePoint(n: number): string | null {
+  return Number.isInteger(n) && n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : null;
+}
+
+/** Decodes entities in one pass, so `&amp;lt;` becomes the text `&lt;`, never `<`. Unknown entities stay as written. */
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]+);/gi, (whole, name: string) => {
+    const key = name.toLowerCase();
+    if (key.startsWith('#x')) return fromCodePoint(parseInt(key.slice(2), 16)) ?? whole;
+    if (key.startsWith('#')) return fromCodePoint(parseInt(key.slice(1), 10)) ?? whole;
+    return NAMED_ENTITIES[key] ?? whole;
+  });
+}
+
+/**
+ * Plain text for the index (it is shown only as text). Comments, scripts and styles are dropped, including an end
+ * tag written `</script >` and one that never closes, then the remaining tags, then entities are decoded once.
+ */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+  const stripped = html
+    .replace(/<!--[\s\S]*?(?:--!?>|$)/g, ' ')
+    .replace(/<script\b[\s\S]*?(?:<\/script[^>]*>|$)/gi, ' ')
+    .replace(/<style\b[\s\S]*?(?:<\/style[^>]*>|$)/gi, ' ')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeEntities(stripped)
     .replace(/[ \t]+\n/g, '\n')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')

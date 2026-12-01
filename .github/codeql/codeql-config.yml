@@ -1,0 +1,10 @@
+name: Super Ultra CodeQL
+
+# Test code is not shipped and has no attacker: its fixtures deliberately race files, write into the temp folder and
+# echo errors back, which only produces alerts about the tests themselves. Everything that ships (app, builder,
+# scripts, services, npu, workflows) is still scanned with the security-extended queries.
+paths-ignore:
+  - '**/tests/**'
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+  - '**/test_*.py'

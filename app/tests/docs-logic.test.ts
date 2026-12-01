@@ -9,7 +9,8 @@ import { cosineTopK } from '../electron/features/docs/logic/cosine';
 import { DOCS_RULE, buildDocsMessages } from '../electron/features/docs/logic/prompt';
 import { mapRerank } from '../electron/features/docs/logic/rerank';
 import { collectionDir, createCollection, loadCollection, saveCollection } from '../electron/features/docs/store';
-import { extractBuffer } from '../electron/features/docs/extract';
+import { extractBuffer, htmlToText } from '../electron/features/docs/extract';
+import { readCapped } from '../electron/pathGuard';
 
 const fixtureDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'docs');
 
@@ -121,4 +122,33 @@ describe('document extraction', () => {
     expect(docx.parts[0].page).toBeNull();
     expect(docx.parts[0].text).toContain('Pandas eat bamboo shoots.');
   }, 30_000);
+
+  it('turns HTML into text: drops scripts, styles and comments, and decodes each entity once', () => {
+    expect(htmlToText('<p>a</p><script>alert(1)</script ><p>b</p>')).toBe('a b');
+    expect(htmlToText('<p>a</p><SCRIPT type="x">bad()</SCRIPT foo><style>p{}</style  ><p>b</p>')).toBe('a b');
+    expect(htmlToText('<p>kept</p><script>never closed <p>gone</p>')).toBe('kept');
+    expect(htmlToText('a<!-- hidden <b>x</b> -->b<!-- odd --!>c')).toBe('a b c');
+    expect(htmlToText('&amp;lt;b&amp;gt; is &lt;b&gt;')).toBe('&lt;b&gt; is <b>');
+    expect(htmlToText('caf&#233; &#x2014; &quot;x&quot; &apos;y&#39; &bogus; &#0; &#xD800;')).toBe('café — "x" \'y\' &bogus; &#0; &#xD800;');
+    expect(htmlToText('&lt;script&gt;text, not a tag&lt;/script&gt;')).toBe('<script>text, not a tag</script>');
+  });
+});
+
+describe('readCapped', () => {
+  it('reads through one handle and caps the size', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'su-read-capped-'));
+    try {
+      const file = path.join(root, 'notes.txt');
+      fs.writeFileSync(file, 'hello', 'utf8');
+      expect(readCapped(file, 5)?.toString('utf8')).toBe('hello');
+      expect(readCapped(file, 4)).toBeNull();
+      const empty = path.join(root, 'empty.txt');
+      fs.writeFileSync(empty, '');
+      expect(readCapped(empty, 5)?.length).toBe(0);
+      expect(() => readCapped(path.join(root, 'missing.txt'), 100)).toThrow();
+      expect(() => readCapped(root, 100)).toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
