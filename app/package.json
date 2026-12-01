@@ -23,7 +23,7 @@
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
+    "@eslint/js": "^10.0.1",
     "@fontsource-variable/space-grotesk": "^5.3.0",
     "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^24.0.0",
