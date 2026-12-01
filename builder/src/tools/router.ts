@@ -18,10 +18,32 @@ export function stopWillChangePid(ownership: RouterOwnership): boolean {
   return ownership === 'owned' || ownership === 'dead';
 }
 
-function commandOwnsPreset(commandLine: string, presetPath: string): boolean {
-  const line = commandLine.toLowerCase();
-  const preset = path.resolve(presetPath).toLowerCase();
-  return line.includes('--models-preset') && line.includes(preset);
+/** The arguments of a Windows command line. A path cannot contain a double quote, so quotes only group. */
+export function commandLineArgs(commandLine: string): string[] {
+  return (commandLine.match(/(?:"[^"]*"|[^\s"]+)+/g) ?? []).map((arg) => arg.replace(/"/g, ''));
+}
+
+/** One spelling per file: the real path when it exists (8.3 short names such as RUNNER~1 spelled out). */
+function canonicalPath(file: string): string {
+  const resolved = path.resolve(file);
+  try {
+    return fs.realpathSync.native(resolved).toLowerCase();
+  } catch {
+    return resolved.toLowerCase();
+  }
+}
+
+/**
+ * True only when the --models-preset argument itself is this preset file, never when the path merely appears
+ * somewhere in the command line. A relative argument does not count: it depends on the router's working folder.
+ */
+export function commandOwnsPreset(commandLine: string, presetPath: string): boolean {
+  const want = canonicalPath(presetPath);
+  const args = commandLineArgs(commandLine);
+  return args.some((arg, i) => arg.toLowerCase() === '--models-preset'
+    && i + 1 < args.length
+    && /^(?:[a-z]:[\\/]|\\\\)/i.test(args[i + 1])
+    && canonicalPath(args[i + 1]) === want);
 }
 
 export async function savedRouterOwnership(pidPath: string, presetPath?: string): Promise<RouterOwnership> {

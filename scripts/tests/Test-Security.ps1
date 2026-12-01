@@ -44,6 +44,48 @@ if ($parsed) { Pass 'parse every script' }
 
 . (Join-Path $repo 'scripts\common.ps1')
 
+Write-Host "Router and services ownership (stop scripts end only their own process)"
+$ownWork = New-Work
+try {
+    $longDir = Join-Path $ownWork 'long-directory-name-for-short-names'
+    New-Item -ItemType Directory -Force -Path (Join-Path $longDir 'config'), (Join-Path $longDir 'services') | Out-Null
+    $preset = Join-Path $longDir 'config\local-models.ini'
+    $serverPy = Join-Path $longDir 'services\server.py'
+    Set-Content -LiteralPath $preset -Value '; test' -Encoding ascii
+    Set-Content -LiteralPath $serverPy -Value '# test' -Encoding ascii
+    $spacedDir = Join-Path $ownWork 'with space\config'
+    New-Item -ItemType Directory -Force -Path $spacedDir | Out-Null
+    $spacedPreset = Join-Path $spacedDir 'local-models.ini'
+    # The 8.3 spelling of the same folder (C:\Users\RUNNER~1 on GitHub's runners), when the volume keeps short names.
+    $shortDir = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($longDir).ShortPath
+    $shortPreset = Join-Path $shortDir 'config\local-models.ini'
+    $shortServer = Join-Path $shortDir 'services\server.py'
+    $presetOk = (Test-CommandOwnsPreset "llama-server.exe --port 9930 --models-preset $preset --models-max 1" $preset) `
+        -and (Test-CommandOwnsPreset "llama-server.exe --models-preset $shortPreset" $preset) `
+        -and (Test-CommandOwnsPreset "llama-server.exe --models-preset $preset" $shortPreset) `
+        -and (Test-CommandOwnsPreset "`"C:\x\llama-server.exe`" --models-preset `"$spacedPreset`" --models-max 1" $spacedPreset)
+    $presetBad = (Test-CommandOwnsPreset "llama-server.exe --models-preset D:\other\local-models.ini --log-file $preset" $preset) `
+        -or (Test-CommandOwnsPreset "llama-server.exe --models-preset $preset.bak" $preset) `
+        -or (Test-CommandOwnsPreset 'llama-server.exe --models-preset config\local-models.ini' $preset) `
+        -or (Test-CommandOwnsPreset "llama-server.exe $preset" $preset) `
+        -or (Test-CommandOwnsPreset '' $preset)
+    $serverOk = (Test-CommandRunsScript "`"$longDir\.venv\Scripts\python.exe`" $serverPy" $serverPy) `
+        -and (Test-CommandRunsScript "python.exe $shortServer" $serverPy)
+    $serverBad = (Test-CommandRunsScript "python.exe $serverPy.bak" $serverPy) `
+        -or (Test-CommandRunsScript $serverPy $serverPy) `
+        -or (Test-CommandRunsScript 'python.exe services\server.py' $serverPy)
+    $note = if ($shortDir -eq $longDir) { ' (this volume has no 8.3 names, so only long spellings were checked)' } else { '' }
+    if ($presetOk -and -not $presetBad -and $serverOk -and -not $serverBad) {
+        Pass "router and services ownership$note"
+    } else {
+        Fail 'router and services ownership' "presetOk=$presetOk presetBad=$presetBad serverOk=$serverOk serverBad=$serverBad"
+    }
+} catch {
+    Fail 'router and services ownership' $_.Exception.Message
+} finally {
+    Remove-Work $ownWork
+}
+
 Write-Host "Recipe ids, file names, and preset values"
 try {
     $idOk = (Test-RecipeId 'qwen3.8-27b-fast') -and (Test-RecipeId 'built-in') -and (Test-RecipeId 'mine')

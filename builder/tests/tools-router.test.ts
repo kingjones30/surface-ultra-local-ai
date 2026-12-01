@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +22,7 @@ import { readJournal } from '../src/journal.js';
 import { loadSettings } from '../src/settings.js';
 import { queryWinProcess, runRepoScript } from '../src/tools/run-script.js';
 import { setPresetValue } from '../src/tools/preset.js';
-import { startRouter, stopRouter } from '../src/tools/router.js';
+import { commandLineArgs, commandOwnsPreset, startRouter, stopRouter } from '../src/tools/router.js';
 import { makeTempRepo, pushEnv, removeTemp } from './helpers.js';
 
 function listen(host: string, handler: http.RequestListener): Promise<{ server: http.Server; port: number }> {
@@ -261,5 +263,55 @@ describe('start_router and stop_router', () => {
     expect(readJournal()).toHaveLength(1);
     expect(readJournal()[0].tool).toBe('stop_router');
     expect(readJournal()[0].undo[0].previous).toContain('4242');
+  });
+});
+
+describe('router ownership by its preset argument', () => {
+  let dir = '';
+  let long = '';
+  let preset = '';
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'su-preset-owner-'));
+    long = path.join(dir, 'long-directory-name-for-short-names');
+    fs.mkdirSync(path.join(long, 'config'), { recursive: true });
+    preset = path.join(long, 'config', 'local-models.ini');
+    fs.writeFileSync(preset, '; test\n', 'utf8');
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** The 8.3 spelling of a folder (C:\Users\RUNNER~1 on GitHub's runners), or the same path when the volume has none. */
+  function shortSpelling(folder: string): string {
+    const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const result = spawnSync(powershell, [
+      '-NoProfile', '-NonInteractive', '-Command',
+      '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:SU_FOLDER).ShortPath',
+    ], { encoding: 'utf8', env: { ...process.env, SU_FOLDER: folder }, windowsHide: true });
+    return result.stdout.trim() || folder;
+  }
+
+  it('splits a command line into the arguments the router sees', () => {
+    expect(commandLineArgs('"C:\\Program Files\\x\\llama-server.exe" --models-preset "C:\\a b\\local-models.ini" --models-max 1'))
+      .toEqual(['C:\\Program Files\\x\\llama-server.exe', '--models-preset', 'C:\\a b\\local-models.ini', '--models-max', '1']);
+  });
+
+  it('owns a router only when the --models-preset argument is this file', () => {
+    expect(commandOwnsPreset(`llama-server.exe --port 9930 --models-preset ${preset} --models-max 1`, preset)).toBe(true);
+    expect(commandOwnsPreset(`llama-server.exe --models-preset D:\\other\\local-models.ini --log-file ${preset}`, preset)).toBe(false);
+    expect(commandOwnsPreset(`llama-server.exe --models-preset ${preset}.bak`, preset)).toBe(false);
+    expect(commandOwnsPreset('llama-server.exe --models-preset config\\local-models.ini', preset)).toBe(false);
+    expect(commandOwnsPreset(`llama-server.exe ${preset}`, preset)).toBe(false);
+    expect(commandOwnsPreset('', preset)).toBe(false);
+  });
+
+  it('matches the short and the long spelling of the same preset file', (ctx) => {
+    const short = shortSpelling(long);
+    if (short.toLowerCase() === long.toLowerCase()) ctx.skip();
+    const shortPreset = path.join(short, 'config', 'local-models.ini');
+    expect(commandOwnsPreset(`llama-server.exe --models-preset ${shortPreset}`, preset)).toBe(true);
+    expect(commandOwnsPreset(`llama-server.exe --models-preset ${preset}`, shortPreset)).toBe(true);
   });
 });

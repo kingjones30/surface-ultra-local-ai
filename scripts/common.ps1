@@ -203,11 +203,43 @@ function Test-ModelLoadSettled([string]$State) {
     return ($State -eq 'loaded' -or $State -eq 'failed')
 }
 
+# The arguments of a Windows command line. A path cannot contain a double quote, so quotes only group.
+function Split-CommandLine([string]$CommandLine) {
+    if ([string]::IsNullOrEmpty($CommandLine)) { return @() }
+    return @([regex]::Matches($CommandLine, '(?:"[^"]*"|[^\s"]+)+') | ForEach-Object { $_.Value.Replace('"', '') })
+}
+
+# True when the argument names the same file as $Path. Both sides go through GetFullPath, which in Windows
+# PowerShell also spells out 8.3 short names (C:\Users\RUNNER~1), so a short and a long spelling of one file
+# match. Only an absolute argument counts: a relative one depends on the other process's working folder.
+function Test-SamePath([string]$Argument, [string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Argument) -or [string]::IsNullOrWhiteSpace($Path)) { return $false }
+    if ($Argument -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { return $false }
+    try {
+        return [string]::Equals([System.IO.Path]::GetFullPath($Argument), [System.IO.Path]::GetFullPath($Path), [System.StringComparison]::OrdinalIgnoreCase)
+    } catch {
+        return $false
+    }
+}
+
+# True only when the --models-preset argument itself is this preset file, never when the path merely appears
+# somewhere in the command line.
 function Test-CommandOwnsPreset([string]$CommandLine, [string]$PresetPath) {
     if ([string]::IsNullOrWhiteSpace($CommandLine) -or [string]::IsNullOrWhiteSpace($PresetPath)) { return $false }
-    if ($CommandLine -notmatch '--models-preset') { return $false }
-    $full = [System.IO.Path]::GetFullPath($PresetPath)
-    return $CommandLine.ToLowerInvariant().Contains($full.ToLowerInvariant())
+    $argv = @(Split-CommandLine $CommandLine)
+    for ($i = 0; $i -lt $argv.Count - 1; $i++) {
+        if ($argv[$i] -eq '--models-preset' -and (Test-SamePath $argv[$i + 1] $PresetPath)) { return $true }
+    }
+    return $false
+}
+
+# True when one of the arguments after the program is this script file.
+function Test-CommandRunsScript([string]$CommandLine, [string]$ScriptPath) {
+    $argv = @(Split-CommandLine $CommandLine)
+    for ($i = 1; $i -lt $argv.Count; $i++) {
+        if (Test-SamePath $argv[$i] $ScriptPath) { return $true }
+    }
+    return $false
 }
 
 function Test-TcpPortOpen([string]$HostName, [int]$Port) {
@@ -231,9 +263,8 @@ function Test-SavedServicesOwned($Settings) {
     if (-not [int]::TryParse((Get-Content -LiteralPath $Settings.ServicesPidPath -TotalCount 1).Trim(), [ref]$servicesPid)) { return $false }
     $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$servicesPid" -ErrorAction SilentlyContinue
     if (-not $procInfo) { return $false }
-    $serverPy = [System.IO.Path]::GetFullPath((Join-Path $Settings.RepoRoot 'services\server.py'))
-    $cmd = [string]$procInfo.CommandLine
-    return (($procInfo.Name -match '^python') -and $cmd.ToLowerInvariant().Contains($serverPy.ToLowerInvariant()))
+    $serverPy = Join-Path $Settings.RepoRoot 'services\server.py'
+    return (($procInfo.Name -match '^python') -and (Test-CommandRunsScript ([string]$procInfo.CommandLine) $serverPy))
 }
 
 function Test-RouterRunning($Settings) {

@@ -20,9 +20,8 @@ if (-not $procInfo) {
     Remove-Item -LiteralPath $settings.ServicesPidPath -ErrorAction SilentlyContinue
     exit 0
 }
-$serverPy = [System.IO.Path]::GetFullPath((Join-Path $settings.RepoRoot 'services\server.py'))
-$cmd = [string]$procInfo.CommandLine
-$ours = ($procInfo.Name -match '^python') -and $cmd.ToLowerInvariant().Contains($serverPy.ToLowerInvariant())
+$serverPy = Join-Path $settings.RepoRoot 'services\server.py'
+$ours = ($procInfo.Name -match '^python') -and (Test-CommandRunsScript ([string]$procInfo.CommandLine) $serverPy)
 if (-not $ours) {
     Write-Host "Saved PID $servicesPid is not this repo's services\server.py, so nothing was stopped. The stale PID file was removed."
     Remove-Item -LiteralPath $settings.ServicesPidPath -ErrorAction SilentlyContinue
