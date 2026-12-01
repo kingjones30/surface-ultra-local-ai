@@ -36,7 +36,7 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "eslint": "^9.0.0",
+    "eslint": "^10.16.0",
     "framer-motion": "^14.14.0",
     "lucide-react": "^0.544.0",
     "react": "^19.3.1",
