@@ -31,7 +31,7 @@ export async function streamCompletion(options: {
     });
   } catch (error) {
     if (options.signal.aborted || isAbortError(error)) throw error;
-    throw new Error(friendlyRouterError(error, options.port));
+    throw new Error(friendlyRouterError(error, options.port), { cause: error });
   }
   if (!res.ok) throw await readResponseError(res);
   if (!res.body) throw new Error('The router returned an empty stream.');

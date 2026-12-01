@@ -39,7 +39,7 @@ function readStandards(repoRoot: string): { expected: Record<string, Partial<Rec
   const dir = path.join(repoRoot, 'standards', 'recipes');
   const expected: Record<string, Partial<Record<BenchKind, number>>> = {};
   const errors: { id: string; error: string }[] = [];
-  let names: string[] = [];
+  let names: string[];
   try { names = fs.readdirSync(dir); } catch { return { expected, errors: [{ id: '', error: 'The documented speed files are not in this copy of the app.' }] }; }
   for (const name of names) {
     if (!/^[\w.-]+\.json$/.test(name)) continue;
@@ -170,7 +170,7 @@ export function register(ipc: IpcMain, ctx: Host) {
   ipc.handle('bench:export', async (_event, payload: { format?: string; runId?: string }) => {
     const format = payload?.format === 'md' ? 'md' : payload?.format === 'csv' ? 'csv' : null;
     if (!format) return { ok: false, error: 'Choose CSV or Markdown.' };
-    let runs: BenchRun[] = [];
+    let runs: BenchRun[];
     try { runs = listRuns(benchDir(ctx)); } catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
     if (payload.runId) runs = runs.filter((run) => run.id === payload.runId);
     if (!runs.length) return { ok: false, error: 'There is no saved run to export.' };

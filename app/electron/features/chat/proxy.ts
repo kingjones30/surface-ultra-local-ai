@@ -63,7 +63,7 @@ export async function postChatStream(
     });
   } catch (error) {
     if (signal.aborted || isAbortError(error)) throw error;
-    throw new Error(`The router is not answering on port ${port}.`);
+    throw new Error(`The router is not answering on port ${port}.`, { cause: error });
   }
   if (!res.ok) {
     const text = await res.text();

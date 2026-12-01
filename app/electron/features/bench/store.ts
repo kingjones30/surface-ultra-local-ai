@@ -38,7 +38,7 @@ export function saveRun(dir: string, run: BenchRun): string {
 }
 
 export function listRuns(dir: string): BenchRun[] {
-  let names: string[] = [];
+  let names: string[];
   try { names = fs.readdirSync(dir); } catch { return []; }
   const runs: BenchRun[] = [];
   for (const name of names) {

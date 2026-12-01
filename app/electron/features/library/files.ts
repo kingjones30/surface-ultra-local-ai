@@ -114,7 +114,7 @@ export function outsideFiles(custom: StoredCustomRecipe[], modelsDir: string): {
       seen.add(key);
       const parent = normalizePath(path.dirname(file.absolutePath));
       if (parent === root) continue;
-      let size = 0;
+      let size: number;
       try { size = fs.statSync(file.absolutePath).size; } catch { size = 0; }
       out.push({ absolutePath: file.absolutePath, size });
     }

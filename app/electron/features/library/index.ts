@@ -129,7 +129,7 @@ export function register(ipc: IpcMain, ctx: Host) {
     if (!row.expected) return { ok: false, error: 'Nothing to check this file against. No recipe lists its size and fingerprint.' };
     if ('conflict' in row.expected) return { ok: false, error: 'Recipes disagree on this file, so it was not checked.' };
     const expected = row.expected;
-    let size = 0;
+    let size: number;
     try { size = fs.statSync(row.absolutePath).size; } catch {
       remember(row.absolutePath, { at: new Date().toISOString(), ok: false, size: 0, sha256: '' }, bundle.verified);
       return { ok: false, error: 'The file is not there.' };

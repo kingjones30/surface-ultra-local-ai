@@ -94,7 +94,7 @@ function routerMemoryScript(pid: number): string {
 
 async function routerMemory(repoRoot: string): Promise<{ bytes: number | null; reason: string | null }> {
   const pidFile = path.join(repoRoot, 'config', 'router.pid');
-  let raw = '';
+  let raw: string;
   try { raw = fs.readFileSync(pidFile, 'utf8').trim(); }
   catch { return { bytes: null, reason: 'The router did not record a process id.' }; }
   if (!/^\d+$/.test(raw)) return { bytes: null, reason: 'The saved router process id is not a number.' };

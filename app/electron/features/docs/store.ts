@@ -104,7 +104,7 @@ function assertCollectionFolder(root: string, id: string): string {
   const dir = collectionDir(root, id);
   const base = chainIsReal(root, root);
   if (!base.ok && base.error !== 'missing') throw new Error('The documents folder is a link, so nothing was changed.');
-  let st: fs.Stats | null = null;
+  let st: fs.Stats | null;
   try { st = fs.lstatSync(dir); } catch { st = null; }
   if (st?.isSymbolicLink()) throw new Error('That collection folder is a link, so nothing was changed.');
   return dir;

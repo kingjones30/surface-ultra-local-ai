@@ -79,14 +79,14 @@ function seenFiles(modelsDir: string, recipes: Recipe[]): Record<string, FileSee
     for (const file of recipe.files) {
       if (!safeName(file.saveAs) || seen[file.saveAs]) continue;
       const full = path.join(modelsDir, file.saveAs);
-      let exists = false;
+      let exists: boolean;
       let size: number | null = null;
       try {
         const st = fs.statSync(full);
         exists = st.isFile();
         size = exists ? st.size : null;
       } catch { exists = false; }
-      let part = false;
+      let part: boolean;
       try { part = fs.statSync(`${full}.part`).isFile(); } catch { part = false; }
       seen[file.saveAs] = { exists, size, part };
     }
@@ -245,7 +245,7 @@ async function hashLocal(ctx: Host, recipe: Recipe, modelsDir: string): Promise<
   for (const file of recipe.files) {
     if (!safeName(file.saveAs)) { ok = false; lines.push(`${file.saveAs} was skipped because the name is not a single file name.`); continue; }
     const full = path.join(modelsDir, file.saveAs);
-    let exists = false;
+    let exists: boolean;
     let size: number | null = null;
     try {
       const st = await fs.promises.stat(full);
@@ -255,7 +255,7 @@ async function hashLocal(ctx: Host, recipe: Recipe, modelsDir: string): Promise<
     let sha: string | null = null;
     if (exists && size === file.size) {
       try { sha = await hashFile(full, file.size, (seen) => ctx.send('doctor:hash-progress', { saveAs: file.saveAs, seen, total: file.size })); }
-      catch (err) { sha = null; lines.push(`${file.saveAs} could not be hashed. ${err instanceof Error ? err.message : String(err)}`); ok = false; continue; }
+      catch (err) { lines.push(`${file.saveAs} could not be hashed. ${err instanceof Error ? err.message : String(err)}`); ok = false; continue; }
     }
     const judged = judgeHashFile(file, { exists, size, sha256: sha });
     if (!judged.ok) ok = false;

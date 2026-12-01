@@ -71,7 +71,7 @@ function postJson(port: number, pathname: string, payload: unknown, timeoutMs: n
 /** Default embedder: the request does not name a model. */
 export async function embedOnLoopback(port: number, texts: string[], inputType: 'document' | 'query'): Promise<EmbedResult> {
   const res = await postJson(port, '/v1/embeddings', { input: texts, input_type: inputType }, 300000);
-  let json: unknown = null;
+  let json: unknown;
   try { json = JSON.parse(res.body); } catch { json = null; }
   if (res.status !== 200) throw new ServiceError(res.status, errorDetail(res.status, res.body));
   const parsed = parseEmbeddings(json);

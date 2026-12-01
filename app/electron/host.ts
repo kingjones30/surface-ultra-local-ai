@@ -229,7 +229,7 @@ const NPU_WEIGHTS = [
 ];
 function npuFileState() {
   const s = servicesSettings();
-  let wheel: string | null = null;
+  let wheel: string | null;
   try { wheel = fs.readdirSync(s.tensorRtDir).find((f) => f.toLowerCase().endsWith('.whl')) ?? null; } catch { wheel = null; }
   const weights = NPU_WEIGHTS.map((w) => ({
     label: w.repo,
@@ -464,7 +464,7 @@ async function systemInfo() {
   const smi = await exec('nvidia-smi', ['--query-gpu=name,driver_version,memory.total', '--format=csv,noheader'], 15000);
   const first = smi.trim().split(/\r?\n/)[0] ?? '';
   const parts = first.split(',').map((x) => x.trim());
-  let freeBytes: number | null = null;
+  let freeBytes: number | null;
   try { const st = await fs.promises.statfs(path.parse(s.modelsDir).root); freeBytes = st.bavail * st.bsize; } catch { freeBytes = null; }
   return { arch: process.arch, osArch: os.arch(), gpuName: parts[0] || null, driver: parts[1] || null, gpuMem: parts[2] || null, totalMemGB: Math.round(os.totalmem() / 1e9 * 10) / 10, freeMemGB: Math.round(os.freemem() / 1e9 * 10) / 10, freeDiskGB: freeBytes === null ? null : Math.round(freeBytes / 1e9 * 10) / 10, modelsDir: s.modelsDir };
 }
@@ -531,9 +531,11 @@ function modelsState() {
   for (const r of cat.recipes) for (const f of r.files) {
     if (!safeSaveAs(f.saveAs)) continue;
     const dst = path.join(s.modelsDir, f.saveAs);
-    files[f.saveAs] = { present: fs.existsSync(dst) && fs.statSync(dst).size === f.size, partBytes: fs.existsSync(dst + '.part') ? fs.statSync(dst + '.part').size : 0, size: f.size };
+    // One stat per file: a .part removed between an exists check and a stat (a cancelled download) used to throw here.
+    const sizeOf = (p: string): number | null => { try { return fs.statSync(p).size; } catch { return null; } };
+    files[f.saveAs] = { present: sizeOf(dst) === f.size, partBytes: sizeOf(dst + '.part') ?? 0, size: f.size };
   }
-  let freeBytes: number | null = null;
+  let freeBytes: number | null;
   try { const st = fs.statfsSync(path.parse(s.modelsDir).root); freeBytes = st.bavail * st.bsize; } catch { freeBytes = null; }
   return { files, freeBytes, modelsDir: s.modelsDir };
 }

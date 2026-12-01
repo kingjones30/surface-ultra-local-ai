@@ -149,13 +149,13 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
 
 function listReports(host: Host): ReportSummary[] {
   const dir = reportsDir(host);
-  let names: string[] = [];
+  let names: string[];
   try { names = fs.readdirSync(dir); } catch { return []; }
   const items: ReportSummary[] = [];
   for (const name of names) {
     const safe = safeReportName(name);
     if (!safe) continue;
-    let json = '';
+    let json: string;
     try { json = fs.readFileSync(path.join(dir, safe), 'utf8'); } catch { continue; }
     const item = summarizeReport(safe, json);
     if (item) items.push(item);
