@@ -11,7 +11,7 @@ export function DoctorFeature() {
 export const feature: FeatureModule = {
   id: 'doctor',
   title: doctorCopy.title,
-  icon: 'shield',
+  icon: 'stethoscope',
   group: 'system',
   component: DoctorFeature,
   order: 30,

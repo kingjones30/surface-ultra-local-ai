@@ -11,7 +11,7 @@ export function BenchFeature() {
 export const feature: FeatureModule = {
   id: 'bench',
   title: benchCopy.title,
-  icon: 'cpu',
+  icon: 'flask',
   group: 'build',
   component: BenchFeature,
   order: 20,

@@ -36,7 +36,7 @@ The **Super Ultra** app does everything on this page with buttons: a setup wizar
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/images/screens/swap.png" alt="Super Ultra Chat while the router swaps models: qwen3.6-35b-a3b-fast shows Loading, and the reply says the first reply waits while this model loads."><br><sub><b>A swap in progress.</b> Pick another model and the router swaps it in; the first reply waits for the load.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/screens/chat.png" alt="Super Ultra Chat: a streamed reply from qwen3.6-35b-a3b-fast at 68.8 tokens per second, with prompt speed, token counts and accepted drafts."><br><sub><b>Chat.</b> The reply 29 s later, after the swap: 68.8 tok/s, with the drafts the model accepted.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/chat.png" alt="Super Ultra Chat: a streamed reply from qwen3.6-35b-a3b-fast at 71.3 tokens per second, with prompt speed, token counts and accepted drafts."><br><sub><b>Chat.</b> The reply 32 s later, after the swap: 71.3 tok/s, with the drafts the model accepted.</sub></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/images/screens/copilot.png" alt="Super Ultra Connect to Copilot: Connect my models, and three steps to pick the local model in GitHub Copilot."><br><sub><b>Connect to Copilot.</b> One button registers every downloaded model in the GitHub Copilot app.</sub></td>

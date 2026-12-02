@@ -11,7 +11,7 @@ export function DocsFeature() {
 export const feature: FeatureModule = {
   id: 'docs',
   title: docsCopy.title,
-  icon: 'file',
+  icon: 'fileSearch',
   group: 'workspace',
   component: DocsFeature,
   order: 42,

@@ -1,9 +1,10 @@
 import {
-  Activity, ArrowLeft, ArrowRight, ArrowUpRight, AudioWaveform, BookOpen, Bot, Check, ChevronDown, ChevronRight, Circle,
-  CircleCheck, Clock, Compass, Copy, Cpu, Download, ExternalLink, Eye, FileText, FolderOpen, Gauge, Hammer, HardDrive,
-  Home, Info, LayoutGrid, Library, ListChecks, Loader2, Lock, MemoryStick, MessagesSquare, Mic, Minus, MonitorCheck,
-  MoreHorizontal, Package, PanelLeftClose, PanelLeftOpen, Pause, Play, Plug, RotateCcw, ScrollText, Search, Send,
-  Settings, ShieldCheck, SlidersHorizontal, Sparkles, Square, Terminal, Trash2, Volume2, WandSparkles, X, Zap,
+  Activity, ArrowLeft, ArrowRight, ArrowUpRight, AudioWaveform, BookOpen, Bot, Boxes, Check, ChevronDown, ChevronRight,
+  ChevronsLeft, ChevronsRight, Circle, CircleCheck, Clock, Compass, Copy, Cpu, Download, ExternalLink, Eye, FileSearch,
+  FileText, FlaskConical, FolderOpen, Gauge, Hammer, HardDrive, Home, Info, LayoutGrid, Library, ListChecks, Loader2, Lock,
+  MemoryStick, MessagesSquare, Mic, Minus, MonitorCheck, MoreHorizontal, Package, PanelLeftClose, PanelLeftOpen, Pause,
+  Play, Plug, Puzzle, Rocket, RotateCcw, ScrollText, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles,
+  Square, Stethoscope, Terminal, Trash2, Volume2, WandSparkles, Wrench, X, Zap,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -19,6 +20,8 @@ const ICONS = {
   panelClose: PanelLeftClose, panelOpen: PanelLeftOpen, chevronDown: ChevronDown, circle: Circle, circleCheck: CircleCheck,
   copy: Copy, terminal: Terminal, bot: Bot, compass: Compass, library: Library, activity: Activity, back: ArrowLeft,
   info: Info, sliders: SlidersHorizontal, clock: Clock, lock: Lock, arrowUpRight: ArrowUpRight, list: ListChecks,
+  boxes: Boxes, fileSearch: FileSearch, flask: FlaskConical, puzzle: Puzzle, stethoscope: Stethoscope,
+  rocket: Rocket, wrench: Wrench, foldLeft: ChevronsLeft, foldRight: ChevronsRight,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

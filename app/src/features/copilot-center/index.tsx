@@ -5,7 +5,7 @@ import type { FeatureModule } from '../types';
 export const feature: FeatureModule = {
   id: 'copilot-center',
   title: copilotCenterCopy.title,
-  icon: 'copilot',
+  icon: 'puzzle',
   group: 'build',
   component: CopilotCenter,
   order: 30,

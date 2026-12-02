@@ -22,7 +22,7 @@ export function ModelsFeature() {
 export const feature: FeatureModule = {
   id: 'models',
   title: navCopy.models,
-  icon: 'models',
+  icon: 'boxes',
   group: 'workspace',
   component: ModelsFeature,
   order: 20,
