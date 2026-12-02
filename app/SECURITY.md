@@ -71,12 +71,13 @@ Engine and model downloads require a 64-character hex SHA-256 and are checked be
 
 On 2026-12-01 `npm audit` in `app/` and in `builder/` reported 0 vulnerabilities, devDependencies included (the test runner and the packager), and `npm audit --omit=dev` reported 0 for what ships.
 
-That took two changes to the tools, neither of which is packaged:
+That took three changes to the tools, none of which is packaged:
 
 | Package | Advisory | Fix |
 | --- | --- | --- |
 | tinypool, @vitest/mocker (via vitest 3) | [GHSA-5gmw-xhrv-c9v3](https://github.com/advisories/GHSA-5gmw-xhrv-c9v3), [GHSA-85c8-ppgw-ccpr](https://github.com/advisories/GHSA-85c8-ppgw-ccpr) (critical), [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9), [GHSA-qxg6-89mg-rqv8](https://github.com/advisories/GHSA-qxg6-89mg-rqv8) | vitest 5.1.2 in `app/` and `builder/`. It no longer uses tinypool. |
 | minimatch 9 and 10 (via electron-builder's app-builder-lib and @electron/universal), and 11.0.0 to 11.0.6 | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw) (quadratic compile time for long wildcard patterns, a regression in 11.0.0) | An npm override moves only the affected range (`>=7.0.0 <11.0.7`) to 11.0.10; no 10.x fix exists and electron-builder 26 still asks for 10.x. Each installer built with it was compared file by file with the one built before. |
+| tar 7.5.22 to 7.x (via app-builder-lib and node-gyp) | [GHSA-25mm-r35j-6hgm](https://github.com/advisories/GHSA-25mm-r35j-6hgm) (sync extraction never completes after a failing entry) | An npm override moves `>=7.0.0 <8.0.5` to 8.0.5. No 7.x fix exists, and 7.5.21 and older carry 14 other advisories. tar 8 keeps the CommonJS build and the `create` / `extract` options the packager uses; a round trip through the copy app-builder-lib loads, and an installer compared file by file with the one before, both pass. |
 
 vitest 3 had also been the only reason `esbuild` was installed, which `scripts/bundle-preload.mjs` needs to build the preload. It is now a declared devDependency, and `tests/buildPackaging.test.ts` fails if a build script imports a package `package.json` does not declare.
 

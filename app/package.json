@@ -18,7 +18,8 @@
     "icons": "node scripts/make-icons.mjs"
   },
   "overrides": {
-    "minimatch@>=7.0.0 <11.0.7": "11.0.10"
+    "minimatch@>=7.0.0 <11.0.7": "11.0.10",
+    "tar@>=7.0.0 <8.0.5": "8.0.5"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
