@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="#watch-it"><b>Watch it</b></a> ·
   <a href="#quick-start"><b>Quick start</b></a> ·
   <a href="#how-model-swapping-works"><b>Model swapping</b></a> ·
   <a href="#what-runs-on-it"><b>Models and speeds</b></a> ·
@@ -20,6 +21,29 @@
 The Surface Laptop Ultra runs capable chat, vision and speech models entirely on the laptop: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
 
 Every speed and size below was measured on this hardware (RTX Spark N1X, driver 621.24) with llama.cpp's own timings. This page is the map; the detail lives in [docs/model-swapping.md](docs/model-swapping.md), [docs/hardware.md](docs/hardware.md), [docs/copilot.md](docs/copilot.md) and [docs/npu.md](docs/npu.md).
+
+## Watch it
+
+Two short videos recorded on this laptop. Model loading is shown faster than real time, and the caption gives the real time.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/videos/copilot-local-models.mp4"><img src="docs/images/video-copilot.png" alt="Play the video: load and swap local models in GitHub Copilot, 54 seconds."></a><br><sub><b>GitHub Copilot with local models (54 s).</b> Pick Qwen3.6-35B-A3B in Copilot's model picker, ask a question, then switch to Ornith 1.5 35B mid-chat and the router swaps them on the GPU.</sub></td>
+    <td width="50%" valign="top"><a href="docs/videos/super-ultra-tour.mp4"><img src="docs/images/video-app.png" alt="Play the video: a tour of the Super Ultra app, 60 seconds."></a><br><sub><b>A tour of the Super Ultra app (60 s).</b> The setup wizard, the fold-out sidebar, Models with slide-out details, a chat that swaps models, and the live monitor.</sub></td>
+  </tr>
+</table>
+
+## In GitHub Copilot
+
+Once connected, every local recipe sits in the GitHub Copilot app's model picker under **Other providers**, next to the cloud models. Pick one and chat as usual: the first request loads it, and picking another mid-chat swaps it.
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><img src="docs/images/screens/copilot-picker.png" alt="GitHub Copilot model picker listing the local recipes under Other providers: Gemma 4, GLM-4.7-Flash, Inkling 2 Mini, MiniCPM-V 4.7, Muse Glimmer, Nemotron 3.5 Lightning, Ornith 1.5, Qwen3.8 and Qwen3.6."><br><sub><b>The picker.</b> Every local model under Other providers.</sub></td>
+    <td width="33%" valign="top"><img src="docs/images/screens/copilot-swap.png" alt="GitHub Copilot chat: after an answer from Qwen3.6-35B-A3B fast, a note says the model changed to Ornith 1.5 35B fast while the next reply waits."><br><sub><b>A swap mid-chat.</b> Copilot notes the model change while the router loads Ornith.</sub></td>
+    <td width="33%" valign="top"><img src="docs/images/screens/copilot-swapped.png" alt="GitHub Copilot chat with answers from Qwen3.6-35B-A3B fast and, after the swap, Ornith 1.5 35B fast."><br><sub><b>After the swap.</b> Two local models answered in one conversation.</sub></td>
+  </tr>
+</table>
 
 ## See it
 

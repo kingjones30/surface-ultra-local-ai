@@ -24,6 +24,14 @@ You need a recipe's files on disk, the router running, and (for Copilot) the mod
 
 You can also chat without Copilot: the app's **Chat** screen lists the router's models, and choosing one there swaps the same way. While a model loads, the chat shows "The first reply waits while this model loads."
 
+<p align="center"><img src="images/screens/copilot-swap.png" alt="GitHub Copilot chat: after an answer from Qwen3.6-35B-A3B fast, a note says the model changed to Ornith 1.5 35B fast while the next reply waits for the router." width="100%"></p>
+
+A swap in the GitHub Copilot app: Qwen3.6-35B-A3B answered, then Ornith 1.5 35B fast was picked mid-chat. Copilot notes the change and the reply waits while the router loads Ornith (32 s here, then it read Copilot's prompt). The whole sequence is in the [54-second video](videos/copilot-local-models.mp4).
+
+### Why the first reply in Copilot takes longer than the load
+
+On top of the swap, the first request in a Copilot chat also reads Copilot's own system prompt and tool definitions, which are long. In the recording above, Qwen3.6 took 54 s to start answering: 29 s to load and the rest to read that prompt. Later turns with the same model reuse the prompt cache (in the two-turn cache check, turn 2 answered in 0.63 s), so they start far sooner.
+
 ### With PowerShell
 
 From the repo root:
