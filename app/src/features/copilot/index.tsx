@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'copilot',
   title: navCopy.copilot,
   icon: 'copilot',
-  group: 'use',
+  group: 'setup',
   component: CopilotFeature,
-  order: 30,
+  order: 50,
 };

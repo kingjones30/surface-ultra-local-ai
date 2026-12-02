@@ -1,15 +1,22 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { invoke, preview, type Progress, type Recipe } from '../../bridge';
 import { fmtEta, fmtGB, fmtSpeed } from '../../lib/format';
-import { familyGradient } from '../../lib/models';
+import { familyGradient, monogramOf, speedOf, tagsOf } from '../../lib/models';
 import { modelsCopy } from '../../copy/models';
 import { Button } from '../../components/Button';
-import { Chip, EmptyState, SectionHeader } from '../../components/Card';
+import { EmptyState, SectionHeader } from '../../components/Card';
 import { Icon } from '../../components/Icon';
-import { ProgressRing } from '../../components/ProgressRing';
-import { motion } from 'framer-motion';
+import { stagger } from '../../theme/motion';
 
 type FileState = Record<string, { present: boolean; partBytes: number; size: number }>;
+type Filter = 'all' | 'downloaded' | 'vision' | 'thinking';
+type Sort = 'speed' | 'size' | 'name';
+
+function speedNumber(recipe: Recipe): number {
+  const v = speedOf(recipe).value;
+  return v ? Number(v.split(/[-–]/).pop()) || 0 : 0;
+}
 
 export function Models({ recipes, progress, fileState, freeBytes, refresh, setDetail, brand, catalogMeta }: {
   recipes: Recipe[]; progress: Record<string, Progress>; fileState: FileState;
@@ -17,7 +24,25 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
   catalogMeta?: { source: 'live' | 'bundled'; updatedAt: string | null };
 }) {
   const [errs, setErrs] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [sort, setSort] = useState<Sort>('speed');
   void brand;
+
+  const isDone = (r: Recipe) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present);
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = recipes.filter((r) => {
+      if (q && !`${r.title} ${r.summary} ${r.id}`.toLowerCase().includes(q)) return false;
+      if (filter === 'downloaded') return isDone(r);
+      if (filter === 'vision') return r.copilot.vision;
+      if (filter === 'thinking') return /-thinking$/.test(r.id);
+      return true;
+    });
+    const size = (r: Recipe) => r.files.reduce((a, f) => a + f.size, 0);
+    return [...list].sort((a, b) => sort === 'speed' ? speedNumber(b) - speedNumber(a) : sort === 'size' ? size(a) - size(b) : a.title.localeCompare(b.title));
+  }, [recipes, query, filter, sort, fileState]); // isDone reads fileState, listed here
+
   if (!recipes.length) return (<section><SectionHeader eyebrow={modelsCopy.eyebrow} title={modelsCopy.title} />
     <EmptyState title={modelsCopy.emptyTitle} text={modelsCopy.emptyBody} /></section>);
 
@@ -31,53 +56,106 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
     if (!res.ok && res.error) setErrs((x) => ({ ...x, [r.id]: res.error! })); refresh();
   };
 
+  const downloadedCount = recipes.filter(isDone).length;
+  const filters: { id: Filter; label: string }[] = [
+    { id: 'all', label: modelsCopy.filterAll(recipes.length) },
+    { id: 'downloaded', label: modelsCopy.filterDownloaded(downloadedCount) },
+    { id: 'vision', label: modelsCopy.vision },
+    { id: 'thinking', label: modelsCopy.filterThinking },
+  ];
+
   return (
-    <section>
+    <section className="models-page">
       <SectionHeader eyebrow={modelsCopy.eyebrow} title={modelsCopy.title} desc={modelsCopy.desc(freeBytes === null ? null : fmtGB(freeBytes))} />
-      {catalogMeta?.source === 'live' && catalogMeta.updatedAt && <p className="muted">{modelsCopy.updated(new Date(catalogMeta.updatedAt).toLocaleDateString())}</p>}
-      <div className="grid models-grid">
-        {recipes.map((r, i) => {
-          const done = recipes.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present);
-          const total = r.files.reduce((a, f) => a + f.size, 0);
-          const got = r.files.reduce((a, f) => a + (fileState[f.saveAs]?.present ? f.size : Math.max(fileState[f.saveAs]?.partBytes ?? 0, progress[`${r.id}:${f.saveAs}`]?.received ?? 0)), 0);
-          const pct = total ? (got / total) * 100 : 0;
-          const live = r.files.map((f) => progress[`${r.id}:${f.saveAs}`]).find((p) => p && (p.state === 'downloading' || p.state === 'verifying'));
-          const [ga, gb] = familyGradient(r);
-          return (
-            <motion.article key={r.id} className="card model hoverable" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.06, duration: 0.35 }} whileHover={{ y: -5 }}>
-              <div className="model-band" style={{ background: `linear-gradient(120deg, ${ga}, ${gb})` }}>
-                <span className="model-band-title">{r.title}</span>
-                {r.copilot.vision && <span className="vision-badge"><Icon name="eye" size={13} />{modelsCopy.vision}</span>}
-              </div>
-              <div className="model-body">
-                <div className="model-top">
-                  <p className="model-summary">{r.summary}</p>
-                  <ProgressRing pct={done ? 100 : pct} gradient={[ga, gb]} size={92} />
-                </div>
-                {r.highlight && <span className="highlight-pill"><Icon name="gauge" size={14} />{r.highlight}</span>}
-                <div className="chip-row">
-                  <Chip><Icon name="disk" size={13} />{modelsCopy.downloadSize(fmtGB(total))}</Chip>
-                  <Chip><Icon name="memory" size={13} />{modelsCopy.memory(r.memoryGB)}</Chip>
-                </div>
-                {live && <p className="muted live-line">{fmtSpeed(live.bytesPerSec)} · {fmtEta(live.etaSec)} · {live.state}</p>}
-                {errs[r.id] && <p className="warn">{errs[r.id]}</p>}
-                <div className="row wrap card-actions">
-                  {done
-                    ? <Chip tone="ok"><Icon name="checkmark" size={13} strokeWidth={2.5} /> {modelsCopy.downloaded}</Chip>
-                    : <Button variant="primary" onClick={() => start(r)}><Icon name="download" size={16} />{pct > 0 ? modelsCopy.resume : modelsCopy.download}</Button>}
-                  {!done && live && <>
-                    <Button onClick={() => r.files.forEach((f) => invoke('models:pause', r.id, f.saveAs))}><Icon name="pause" size={15} />{modelsCopy.pause}</Button>
-                    <Button onClick={() => r.files.forEach((f) => invoke('models:cancel', r.id, f.saveAs))}>{modelsCopy.cancel}</Button>
-                  </>}
-                  <Button onClick={() => setDetail(r)}>{modelsCopy.details}<Icon name="chevron" size={15} /></Button>
-                  {done && <Button variant="danger" onClick={async () => { await invoke('models:delete', r.id); refresh(); }}><Icon name="trash" size={15} />{modelsCopy.delete}</Button>}
-                </div>
-              </div>
-            </motion.article>
-          );
-        })}
+      {catalogMeta?.source === 'live' && catalogMeta.updatedAt && <p className="fine muted">{modelsCopy.updated(new Date(catalogMeta.updatedAt).toLocaleDateString())}</p>}
+
+      <div className="toolbar">
+        <label className="search-field">
+          <Icon name="search" size={15} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={modelsCopy.searchPlaceholder} aria-label={modelsCopy.searchPlaceholder} />
+          {query && <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label={modelsCopy.clear}><Icon name="x" size={13} /></button>}
+        </label>
+        <div className="segmented" role="tablist" aria-label={modelsCopy.filterLabel}>
+          {filters.map((f) => (
+            <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={filter === f.id ? 'on' : ''} onClick={() => setFilter(f.id)}>
+              {filter === f.id && <motion.span layoutId="models-filter" className="seg-active" transition={{ type: 'spring', stiffness: 500, damping: 40 }} />}
+              <span className="seg-label">{f.label}</span>
+            </button>
+          ))}
+        </div>
+        <label className="sort-field">
+          <Icon name="sliders" size={14} />
+          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label={modelsCopy.sortLabel}>
+            <option value="speed">{modelsCopy.sortSpeed}</option>
+            <option value="size">{modelsCopy.sortSize}</option>
+            <option value="name">{modelsCopy.sortName}</option>
+          </select>
+        </label>
       </div>
+
+      {shown.length === 0
+        ? <EmptyState title={modelsCopy.noMatchTitle} text={modelsCopy.noMatchBody} />
+        : (
+          <motion.div layout className="model-grid">
+            <AnimatePresence mode="popLayout">
+              {shown.map((r, i) => {
+                const done = isDone(r);
+                const total = r.files.reduce((a, f) => a + f.size, 0);
+                const got = r.files.reduce((a, f) => a + (fileState[f.saveAs]?.present ? f.size : Math.max(fileState[f.saveAs]?.partBytes ?? 0, progress[`${r.id}:${f.saveAs}`]?.received ?? 0)), 0);
+                const pct = total ? Math.min(100, (got / total) * 100) : 0;
+                const live = r.files.map((f) => progress[`${r.id}:${f.saveAs}`]).find((p) => p && (p.state === 'downloading' || p.state === 'verifying'));
+                const [ga, gb] = familyGradient(r);
+                const speed = speedOf(r);
+                return (
+                  <motion.article key={r.id} layout className={`mcard${done ? ' is-done' : ''}`} {...stagger(i)} exit={{ opacity: 0, scale: 0.98 }} whileHover={{ y: -2 }}>
+                    <header className="mcard-head">
+                      <span className="mtile" style={{ background: `linear-gradient(140deg, ${ga}, ${gb})` }} aria-hidden="true">{monogramOf(r)}</span>
+                      <div className="mcard-title">
+                        <h3>{r.title}</h3>
+                        <div className="tags">{tagsOf(r).map((t) => <span key={t} className={`tag${t === 'Vision' ? ' tag-info' : ''}`}>{t === 'Vision' && <Icon name="eye" size={11} />}{t}</span>)}</div>
+                      </div>
+                      {done && <span className="mcard-ready" title={modelsCopy.downloaded}><Icon name="circleCheck" size={16} /></span>}
+                    </header>
+
+                    <p className="mcard-summary">{r.summary}</p>
+
+                    {speed.value
+                      ? <div className="metric"><span className="metric-value">{speed.value}</span><span className="metric-unit">tok/s</span><span className="metric-label">{speed.label}</span></div>
+                      : speed.label && <div className="metric"><span className="metric-label">{speed.label}</span></div>}
+
+                    <dl className="specs">
+                      <div><dt>{modelsCopy.specDownload}</dt><dd>{fmtGB(total)}</dd></div>
+                      <div><dt>{modelsCopy.specMemory}</dt><dd>{r.memoryGB} GB</dd></div>
+                      <div><dt>{modelsCopy.specContext}</dt><dd>{Math.round(r.copilot.maxPromptTokens / 1024)}K</dd></div>
+                    </dl>
+
+                    {!done && pct > 0 && (
+                      <div className="mprogress" aria-label={modelsCopy.progress(Math.round(pct))}>
+                        <div className="mprogress-bar"><motion.span initial={false} animate={{ width: `${pct}%` }} transition={{ duration: 0.4 }} /></div>
+                        <span className="fine muted">{live ? `${fmtSpeed(live.bytesPerSec)} · ${fmtEta(live.etaSec)}` : modelsCopy.progress(Math.round(pct))}</span>
+                      </div>
+                    )}
+                    {errs[r.id] && <p className="mcard-err">{errs[r.id]}</p>}
+
+                    <footer className="mcard-actions">
+                      {done
+                        ? <span className="state-label ok"><Icon name="checkmark" size={14} strokeWidth={2.5} />{modelsCopy.downloaded}</span>
+                        : live
+                          ? <>
+                              <Button size="sm" onClick={() => r.files.forEach((f) => invoke('models:pause', r.id, f.saveAs))}><Icon name="pause" size={14} />{modelsCopy.pause}</Button>
+                              <Button size="sm" variant="ghost" onClick={() => r.files.forEach((f) => invoke('models:cancel', r.id, f.saveAs))}>{modelsCopy.cancel}</Button>
+                            </>
+                          : <Button size="sm" variant="primary" onClick={() => start(r)}><Icon name="download" size={14} />{pct > 0 ? modelsCopy.resume : modelsCopy.download}</Button>}
+                      <span className="grow" />
+                      {done && <Button size="sm" variant="ghost" className="icon-only" onClick={async () => { await invoke('models:delete', r.id); refresh(); }} aria-label={`${modelsCopy.delete} ${r.title}`} title={modelsCopy.delete}><Icon name="trash" size={14} /></Button>}
+                      <Button size="sm" variant="ghost" onClick={() => setDetail(r)}>{modelsCopy.details}<Icon name="chevron" size={14} /></Button>
+                    </footer>
+                  </motion.article>
+                );
+              })}
+            </AnimatePresence>
+          </motion.div>
+        )}
     </section>
   );
 }

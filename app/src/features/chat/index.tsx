@@ -18,7 +18,7 @@ export const feature: FeatureModule = {
   id: 'chat',
   title: chatCopy.title,
   icon: 'chat',
-  group: 'use',
+  group: 'workspace',
   component: ChatFeature,
   order: 15,
 };

@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'settings',
   title: navCopy.settings,
   icon: 'settings',
-  group: 'manage',
+  group: 'system',
   component: SettingsFeature,
-  order: 10,
+  order: 40,
 };

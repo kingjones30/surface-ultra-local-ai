@@ -79,26 +79,50 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
 
   const npuLine = voiceHealth?.npuReady ? homeCopy.npuReady : homeCopy.npuNot(voiceHealth?.npuError ?? '');
 
+  const routerState = preview ? 'unknown' : router === null ? 'checking' : router.running ? 'on' : 'off';
+  const voiceState = preview ? 'unknown' : voiceHealth === null ? 'checking' : voiceHealth.running ? 'on' : 'off';
+
   return (
-    <section>
-      <SectionHeader eyebrow={homeCopy.eyebrow} title={homeCopy.title} desc={homeCopy.desc} />
-      <div className="grid">
-        <Card hover><h3>{homeCopy.router}</h3>
-          {router === null && !preview ? <Skeleton width="60%" height={18} /> : (
-            <p className={router?.running ? 'ok' : 'muted'}>{preview ? homeCopy.preview : router.running ? (router.loaded?.length ? homeCopy.runningLoaded(router.loaded.join(', ')) : homeCopy.runningIdle) : homeCopy.stopped}</p>
+    <section className="home">
+      <div className="home-head">
+        <SectionHeader eyebrow={homeCopy.eyebrow} title={homeCopy.title} desc={homeCopy.desc} />
+        <Button variant="primary" onClick={() => run('open', () => invoke('copilot:open'))}><Icon name="copilot" size={15} />{homeCopy.open}</Button>
+      </div>
+
+      <div className="status-row">
+        <Card className={`status-tile ${routerState}`}>
+          <div className="status-top"><span className="status-dot" aria-hidden="true" /><h3>{homeCopy.router}</h3></div>
+          {router === null && !preview ? <Skeleton width="60%" height={16} /> : (
+            <p className="status-text">{preview ? homeCopy.preview : router.running ? (router.loaded?.length ? homeCopy.runningLoaded(router.loaded.join(', ')) : homeCopy.runningIdle) : homeCopy.stopped}</p>
           )}
-          <div className="row"><Button variant="primary" onClick={() => run('start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refresh(); })}>{homeCopy.start}</Button>
-            <Button onClick={() => run('stop', async () => { await invoke('script:run', 'Stop-Local-Models.ps1', []); refresh(); })}>{homeCopy.stop}</Button></div></Card>
-        <Card hover><h3>{homeCopy.startup}</h3>
-          <p className="muted">{startup === null ? homeCopy.startupUnknown : startup ? homeCopy.startupOn : homeCopy.startupOff}</p>
-          <Switch checked={startup === true} disabled={startup === null} label={homeCopy.startup} onChange={(next) => { void run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', next ? [] : ['-Remove']); refresh(); }); }} />
+          <div className="status-actions">
+            <Button size="sm" variant={router?.running ? 'secondary' : 'primary'} onClick={() => run('start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refresh(); })}>{homeCopy.start}</Button>
+            <Button size="sm" variant="ghost" onClick={() => run('stop', async () => { await invoke('script:run', 'Stop-Local-Models.ps1', []); refresh(); })}>{homeCopy.stop}</Button>
+          </div>
         </Card>
-        <Card hover><h3>{homeCopy.copilot}</h3><p className="muted">{homeCopy.copilotBody}</p>
-          <div className="row"><Button variant="primary" onClick={() => run('open', () => invoke('copilot:open'))}>{homeCopy.open}</Button><Button onClick={() => go('copilot')}>{homeCopy.connect}</Button><Button onClick={() => go('build')}>{homeCopy.build}</Button></div></Card>
-        <Card hover><h3><Icon name="voice" size={17} /> {homeCopy.voice}</h3>
-          <p className={voiceHealth?.running ? 'ok' : 'muted'}>{preview ? homeCopy.voicePreview : voiceHealth === null ? homeCopy.checking : voiceHealth.running ? homeCopy.voiceRunning(npuLine) : homeCopy.stopped}</p>
-          <p className="muted">{homeCopy.voiceBody}</p>
-          <div className="row"><Button variant="primary" onClick={() => go('voice')}>{homeCopy.openVoice}</Button></div></Card>
+        <Card className={`status-tile ${voiceState}`}>
+          <div className="status-top"><span className="status-dot" aria-hidden="true" /><h3>{homeCopy.voice}</h3></div>
+          <p className="status-text">{preview ? homeCopy.voicePreview : voiceHealth === null ? homeCopy.checking : voiceHealth.running ? homeCopy.voiceRunning(npuLine) : homeCopy.stopped}</p>
+          <div className="status-actions"><Button size="sm" onClick={() => go('voice')}>{homeCopy.openVoice}<Icon name="chevron" size={14} /></Button></div>
+        </Card>
+        <Card className="status-tile">
+          <div className="status-top"><Icon name="clock" size={15} /><h3>{homeCopy.startup}</h3>
+            <span className="grow" />
+            <Switch checked={startup === true} disabled={startup === null} label={homeCopy.startup} onChange={(next) => { void run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', next ? [] : ['-Remove']); refresh(); }); }} />
+          </div>
+          <p className="status-text">{startup === null ? homeCopy.startupUnknown : startup ? homeCopy.startupOn : homeCopy.startupOff}</p>
+        </Card>
+      </div>
+
+      <h4>{homeCopy.quick}</h4>
+      <div className="quick-grid">
+        {homeCopy.actions.map((a) => (
+          <button key={a.page} type="button" className="quick" onClick={() => go(a.page)}>
+            <span className="quick-icon"><Icon name={a.icon} size={18} /></span>
+            <span className="quick-text"><span className="quick-title">{a.title}</span><span className="quick-sub">{a.text}</span></span>
+            <Icon name="arrowUpRight" size={15} className="quick-arrow" />
+          </button>
+        ))}
       </div>
       <div className="card wide chat"><h3>{homeCopy.tryTitle}</h3>
         {customRecipes.length > 0 && <div className="row"><Select aria-label={homeCopy.model} value={modelId} onChange={(e) => setModelId(e.target.value)}>{choices.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}</Select></div>}

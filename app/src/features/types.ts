@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import type { IconName } from '../components/Icon';
 import type { Page } from '../types';
 
-export type FeatureGroup = 'start' | 'use' | 'build' | 'manage';
+export type FeatureGroup = 'setup' | 'workspace' | 'build' | 'system';
 
 export interface FeatureModule {
   id: Page;

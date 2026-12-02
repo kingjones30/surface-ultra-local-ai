@@ -1,5 +1,5 @@
 export const doctorCopy = {
-  eyebrow: 'Manage',
+  eyebrow: 'System',
   title: 'Doctor',
   desc: 'One pass over this PC. Each line says what was found, in plain words, and offers a fix when there is one.',
   preview: 'Available in the installed app. Nothing is checked in preview.',

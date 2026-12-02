@@ -1,5 +1,5 @@
 export const copilotCopy = {
-  eyebrow: 'Use',
+  eyebrow: 'Workspace',
   title: 'Connect to Copilot',
   desc: 'Adds every downloaded local model to GitHub Copilot. Copilot must be closed while this runs. Its database is backed up first.',
   needModel: 'Download a local model first, then come back here.',

@@ -1,5 +1,5 @@
 export const chatCopy = {
-  eyebrow: 'Use',
+  eyebrow: 'Workspace',
   title: 'Chat',
   desc: 'Talk with a model that is already on this PC. Replies appear as they are written.',
   previewTitle: 'Available in the installed app',

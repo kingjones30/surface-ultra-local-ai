@@ -6,7 +6,7 @@ export const feature: FeatureModule = {
   id: 'palette',
   title: paletteCopy.title,
   icon: 'search',
-  group: 'use',
+  group: 'system',
   component: PalettePage,
   order: 90,
   nav: false,

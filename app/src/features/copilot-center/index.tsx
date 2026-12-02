@@ -8,5 +8,5 @@ export const feature: FeatureModule = {
   icon: 'copilot',
   group: 'build',
   component: CopilotCenter,
-  order: 20,
+  order: 30,
 };

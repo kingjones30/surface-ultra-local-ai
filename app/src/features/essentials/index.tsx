@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'essentials',
   title: navCopy.essentials,
   icon: 'essentials',
-  group: 'start',
+  group: 'setup',
   component: EssentialsFeature,
   order: 30,
 };

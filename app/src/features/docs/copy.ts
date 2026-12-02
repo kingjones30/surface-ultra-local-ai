@@ -1,5 +1,5 @@
 export const docsCopy = {
-  eyebrow: 'Use',
+  eyebrow: 'Workspace',
   title: 'Ask your documents',
   desc: 'Add your own files, then ask a question. The answer stays on this PC.',
   previewTitle: 'Available in the installed app.',

@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'docs',
   title: docsCopy.title,
   icon: 'file',
-  group: 'use',
+  group: 'workspace',
   component: DocsFeature,
   order: 42,
 };

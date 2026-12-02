@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'check',
   title: navCopy.check,
   icon: 'check',
-  group: 'start',
+  group: 'setup',
   component: CheckFeature,
   order: 20,
 };

@@ -1,5 +1,5 @@
 export const voiceCopy = {
-  eyebrow: 'Use',
+  eyebrow: 'Workspace',
   title: 'Voice & Search',
   desc: 'Speech and search run beside your chat model, not instead of it.',
   lead: 'The laptop’s NPU runs speech-to-text, text-to-speech and search models beside the GPU chat model, so the GPU stays free for chatting.',

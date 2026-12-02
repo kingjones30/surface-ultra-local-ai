@@ -8,15 +8,14 @@ import type { Page } from './types';
 import { Icon } from './components/Icon';
 import { Drawer } from './components/Drawer';
 import { Guide } from './components/Guide';
-import { LivingBackground } from './components/LivingBackground';
-import { Stepper, isSetupPage } from './components/Stepper';
+import { Sidebar, type RouterState } from './components/Sidebar';
+import { SETUP_STEPS, Stepper, isSetupPage } from './components/Stepper';
 import { Button } from './components/Button';
 import { Toast } from './components/Feedback';
 import { ModelDetails } from './features/models/ModelDetails';
-import { featureGroups, featureOverlays, features, featuresIn } from './features/registry';
+import { featureOverlays, features } from './features/registry';
 import { ShellProvider, type ShellValue } from './features/shell';
 import { page as pageMotion } from './theme/motion';
-import { paintForTheme } from './theme/contrast';
 
 const FALLBACK_BRAND: Brand = {
   productName: 'Super Ultra',
@@ -49,13 +48,26 @@ export default function App() {
   const [freeBytes, setFreeBytes] = useState<number | null>(null);
   const [customRecipes, setCustomRecipes] = useState<Recipe[]>([]);
   const [busy, setBusy] = useState('');
+  const [router, setRouter] = useState<RouterState | null>(null);
 
+  // The palette lives in theme/tokens.css (calm neutrals, one accent); the brand colours stay in the logo.
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
+
+  // Live router status for the sidebar: what is loaded right now. Polls only while the window is visible.
   useEffect(() => {
-    const paint = paintForTheme(settings.theme, brand);
-    const r = document.documentElement.style;
-    r.setProperty('--accent', paint.accent); r.setProperty('--a2', paint.accent2); r.setProperty('--a3', paint.accent3);
-  }, [brand, settings.theme]);
+    if (preview) return;
+    let alive = true;
+    const tick = () => {
+      if (document.hidden) return;
+      invoke<{ running?: boolean; loaded?: unknown }>('router:status')
+        .then((r) => { if (alive) setRouter({ running: r?.running === true, loaded: Array.isArray(r?.loaded) ? r.loaded.map(String) : [] }); })
+        .catch(() => { if (alive) setRouter({ running: false, loaded: [] }); });
+    };
+    tick();
+    const timer = window.setInterval(tick, 5000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, []);
 
   const refreshCustom = useCallback(async () => {
     if (preview) { setCustomRecipes([]); return; }
@@ -109,6 +121,8 @@ export default function App() {
   };
   const downloaded = recipes.filter((r) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present));
   const stepDone = computeStepDone({ preview, checkRan, wingetInstalled, enginePresent, modelsPresent: downloaded.length > 0, copilotConnected: settings.copilotConnected });
+  // Once every setup step is really done, setup pages stop showing the progress strip.
+  const setupComplete = SETUP_STEPS.every((s) => stepDone[s.id]);
   const showUpdateToast = updateState?.status === 'downloaded' && !toastDismissed;
   const Current = features.find((feature) => feature.id === page)?.component;
 
@@ -136,15 +150,16 @@ export default function App() {
       setSettings(next);
       if (!preview) invoke('settings:save', next).catch(() => undefined);
     },
-  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, catalogMeta]);
+    stepDone,
+  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, catalogMeta, stepDone]);
 
   return (
     <ShellProvider value={shell}>
-      <LivingBackground />
       <div className="shell">
         <header className="titlebar">
           <div className="tb-brand"><img src="./logo.svg" alt="" /><span>{brand.productName}</span></div>
           <div className="tb-drag" />
+          {busy && <div className="tb-busy" role="status"><Icon name="retry" size={13} className="spin" />{busy}</div>}
           {!preview && <div className="tb-btns">
             <button onClick={() => bridge!.window('min')} aria-label={shellCopy.minimise}><Icon name="minus" size={16} /></button>
             <button onClick={() => bridge!.window('max')} aria-label={shellCopy.maximise}><Icon name="maximise" size={14} /></button>
@@ -153,36 +168,22 @@ export default function App() {
         </header>
         {preview && <div className="preview-banner">{shellCopy.preview}</div>}
         <div className="body">
-          <nav className="side" aria-label="Main">
-            <div className="side-scroll">
-              {featureGroups.map((group) => (
-                <div key={group}>
-                  <div className="nav-group">{shellCopy.groups[group]}</div>
-                  {featuresIn(group).map((feature) => (
-                    <button key={feature.id} className={`nav ${page === feature.id ? 'on' : ''}`} onClick={() => setPage(feature.id)} aria-current={page === feature.id ? 'page' : undefined}>
-                      <Icon name={feature.icon} size={19} /><span className="nav-label">{feature.title}</span>
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-            <div className="side-foot">
-              <button className="nav" onClick={() => setGuideOpen(true)}><Icon name="guide" size={19} /><span className="nav-label">{shellCopy.guide}</span></button>
-              <button className="nav" onClick={() => setLogOpen(true)}><Icon name="logs" size={19} /><span className="nav-label">{shellCopy.logs}</span></button>
-            </div>
-          </nav>
+          <Sidebar page={page} go={setPage} done={stepDone} router={router} preview={preview}
+            openGuide={() => setGuideOpen(true)} openLogs={() => setLogOpen(true)} />
           <main className="main">
-            {isSetupPage(page) && <Stepper current={page} go={setPage} done={stepDone} />}
-            <AnimatePresence mode="wait">
-              <motion.div key={page} initial={pageMotion.initial} animate={pageMotion.animate} exit={pageMotion.exit} transition={pageMotion.transition}>
-                {Current && <Current />}
-              </motion.div>
-            </AnimatePresence>
+            <div className="main-inner">
+              {isSetupPage(page) && !setupComplete && <Stepper current={page} go={setPage} done={stepDone} />}
+              <AnimatePresence mode="wait">
+                <motion.div key={page} className="page" initial={pageMotion.initial} animate={pageMotion.animate} exit={pageMotion.exit} transition={pageMotion.transition}>
+                  {Current && <Current />}
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </main>
         </div>
         <AnimatePresence>{logOpen && <Drawer key="logs" title={shellCopy.logs} close={() => setLogOpen(false)}><pre className="log">{logs.length ? logs.join('\n') : shellCopy.logsEmpty}</pre></Drawer>}</AnimatePresence>
         <AnimatePresence>{guideOpen && <Drawer key="guide" title={shellCopy.guide} close={() => setGuideOpen(false)}><Guide /></Drawer>}</AnimatePresence>
-        <AnimatePresence>{detail && <Drawer key="detail" title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} /></Drawer>}</AnimatePresence>
+        <AnimatePresence>{detail && <Drawer key="detail" wide title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} progress={progress} /></Drawer>}</AnimatePresence>
         <AnimatePresence>{showUpdateToast && (
           <Toast key="update-toast" title={shellCopy.updateTitle} body={`${shellCopy.updateDownloaded(updateState?.availableVersion ?? null)}${updateState && updateState.signed !== true ? shellCopy.unsigned : ''}`}>
             <div className="row">

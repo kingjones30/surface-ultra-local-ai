@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'doctor',
   title: doctorCopy.title,
   icon: 'shield',
-  group: 'manage',
+  group: 'system',
   component: DoctorFeature,
   order: 30,
 };

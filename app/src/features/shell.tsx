@@ -23,6 +23,8 @@ export interface ShellValue {
   setDetail: (recipe: Recipe | null) => void;
   catalogMeta: CatalogMeta;
   markCopilotConnected: () => void;
+  /** Real per-step setup state (lib/setupState), for the setup wizard and the sidebar. */
+  stepDone: Record<Page, boolean>;
 }
 
 const ShellContext = createContext<ShellValue | null>(null);

@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'voice',
   title: voiceCopy.title,
   icon: 'voice',
-  group: 'use',
+  group: 'workspace',
   component: VoiceFeature,
   order: 40,
 };

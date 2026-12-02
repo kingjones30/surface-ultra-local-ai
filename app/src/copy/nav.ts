@@ -1,5 +1,5 @@
 export const navCopy = {
-  welcome: 'Welcome',
+  welcome: 'Get started',
   check: 'Check this PC',
   essentials: 'Essentials',
   engine: 'AI engine',

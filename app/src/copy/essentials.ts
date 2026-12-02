@@ -1,5 +1,5 @@
 export const essentialsCopy = {
-  eyebrow: 'Get started',
+  eyebrow: 'Setup',
   title: 'Install the essentials',
   desc: 'An install button means you accept that package’s licence. Windows may ask for permission. That prompt comes from the package, not from this app.',
   unknown: 'Unknown in preview',

@@ -10,7 +10,7 @@ export const feature: FeatureModule = {
   id: 'monitor',
   title: monitorCopy.title,
   icon: 'gauge',
-  group: 'manage',
+  group: 'system',
   component: MonitorFeature,
-  order: 20,
+  order: 10,
 };

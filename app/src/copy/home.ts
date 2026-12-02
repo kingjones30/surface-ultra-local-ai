@@ -1,7 +1,14 @@
 export const homeCopy = {
-  eyebrow: 'Use',
+  eyebrow: 'Workspace',
   title: 'Home',
   desc: 'Start the router, then chat here or in GitHub Copilot.',
+  quick: 'Jump to',
+  actions: [
+    { page: 'chat' as const, icon: 'chat' as const, title: 'Chat', text: 'Talk to a local model here, with live speed.' },
+    { page: 'models' as const, icon: 'models' as const, title: 'Models', text: 'Measured recipes, one click to download.' },
+    { page: 'copilot' as const, icon: 'copilot' as const, title: 'Connect to Copilot', text: 'Put your models in the Copilot picker.' },
+    { page: 'build' as const, icon: 'wand' as const, title: 'Build with Copilot', text: 'Let Copilot set up and tune a recipe.' },
+  ],
   router: 'Model router',
   preview: 'Unknown in preview',
   checking: 'Checking…',

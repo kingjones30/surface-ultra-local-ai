@@ -23,20 +23,24 @@ Every speed and size below was measured on this hardware (RTX Spark N1X, driver 
 
 ## See it
 
-The **Super Ultra** app does everything on this page with buttons: download recipes, start the router, connect Copilot, chat, and watch the GPU. These are screenshots of the real app on this laptop.
+The **Super Ultra** app does everything on this page with buttons: a setup wizard, measured model recipes, the router, Copilot wiring, chat and a live monitor. These are screenshots of the real app on this laptop.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/images/screens/home.png" alt="Super Ultra Home screen: the model router is running with a model loaded, Start with Windows, GitHub Copilot shortcuts and Voice and Search running on the NPU."><br><sub><b>Home.</b> Start or stop the router, start it with Windows, and see which model is loaded.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/screens/chat.png" alt="Super Ultra Chat screen: a streamed reply from qwen3.6-35b-a3b-fast with its generation speed."><br><sub><b>Chat.</b> A live reply from Qwen3.6-35B-A3B on this laptop, with the speed the model reported.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/setup.png" alt="Super Ultra setup wizard: four ways to set up (let GitHub Copilot set it up, guided step by step, manual in PowerShell, use models already on this PC) above the real setup progress."><br><sub><b>Setup wizard.</b> Let GitHub Copilot do it, go step by step, run the scripts yourself, or bring your own models.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/home.png" alt="Super Ultra Home: model router running with gemma-4-e4b-fast loaded, Voice and Search running with the NPU ready, Start with Windows, and quick links."><br><sub><b>Home.</b> Router and NPU status at a glance, start with Windows, and quick links.</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/images/screens/swap.png" alt="Super Ultra Chat screen while the router swaps models: qwen3.6-35b-a3b-fast shows Loading and the reply says the first reply waits while this model loads."><br><sub><b>A swap in progress.</b> Picking another model loads it; the first reply waits, then streams.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/screens/models.png" alt="Super Ultra Models gallery: recipe cards with measured speeds, download size, memory when loaded and a Download button."><br><sub><b>Models.</b> Every recipe with its measured speed, download size and memory, one click to download.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/models.png" alt="Super Ultra Models: search, filters and recipe cards with measured speed, download size, memory and max prompt."><br><sub><b>Models.</b> Every recipe with its measured speed, size and memory. Search, filter, sort, download.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/model-details.png" alt="Super Ultra model details panel for Gemma 4 26B-A4B fast: 285.8 tok/s code edit, download and memory size, its GitHub Copilot name and its files."><br><sub><b>Model details.</b> A slide-out panel with the measured speed, sizes, the Copilot name and every file.</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/images/screens/copilot.png" alt="Super Ultra Connect to Copilot screen: Connect my models, and three steps to pick the local model in GitHub Copilot."><br><sub><b>Connect to Copilot.</b> One button registers every downloaded model in the GitHub Copilot app.</sub></td>
-    <td width="50%" valign="top"><img src="docs/images/screens/monitor.png" alt="Super Ultra Monitor screen: live GPU utilization, GPU memory, temperature, power, the loaded router model and the NPU speech and search models."><br><sub><b>Monitor.</b> Live GPU load, memory (as the driver reports it), temperature and power, plus what the router and the NPU are running.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/swap.png" alt="Super Ultra Chat while the router swaps models: qwen3.6-35b-a3b-fast shows Loading, and the reply says the first reply waits while this model loads."><br><sub><b>A swap in progress.</b> Pick another model and the router swaps it in; the first reply waits for the load.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/chat.png" alt="Super Ultra Chat: a streamed reply from qwen3.6-35b-a3b-fast at 68.8 tokens per second, with prompt speed, token counts and accepted drafts."><br><sub><b>Chat.</b> The reply 29 s later, after the swap: 68.8 tok/s, with the drafts the model accepted.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/screens/copilot.png" alt="Super Ultra Connect to Copilot: Connect my models, and three steps to pick the local model in GitHub Copilot."><br><sub><b>Connect to Copilot.</b> One button registers every downloaded model in the GitHub Copilot app.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/monitor.png" alt="Super Ultra Monitor: live GPU utilization, GPU memory, temperature, power, the loaded router model and the NPU speech and search models."><br><sub><b>Monitor.</b> Live GPU load, memory (as the driver reports it), temperature and power, plus the router and NPU.</sub></td>
   </tr>
 </table>
 

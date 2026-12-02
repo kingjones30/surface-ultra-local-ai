@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'engine',
   title: navCopy.engine,
   icon: 'engine',
-  group: 'start',
+  group: 'setup',
   component: EngineFeature,
   order: 40,
 };

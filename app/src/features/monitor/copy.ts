@@ -1,5 +1,5 @@
 export const monitorCopy = {
-  eyebrow: 'Manage',
+  eyebrow: 'System',
   title: 'Monitor',
   desc: 'Live readings from this PC. They refresh every couple of seconds while this page is open, and pause when you switch away.',
   preview: 'Available in the installed app.',

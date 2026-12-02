@@ -1,6 +1,6 @@
 export const libraryCopy = {
   title: 'Library',
-  eyebrow: 'Manage',
+  eyebrow: 'System',
   desc: 'Every model file on this PC, how much room it takes, and which recipes need it.',
   previewTitle: 'The library is available in the installed app',
   previewBody: 'Preview mode cannot read the models folder on this PC.',

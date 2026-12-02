@@ -6,7 +6,7 @@ export const feature: FeatureModule = {
   id: 'tour',
   title: tourCopy.title,
   icon: 'guide',
-  group: 'start',
+  group: 'setup',
   component: TourPage,
   order: 90,
   nav: false,

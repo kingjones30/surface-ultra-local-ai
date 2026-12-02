@@ -5,14 +5,14 @@ import type { FeatureModule } from '../types';
 
 export function WelcomeFeature() {
   const shell = useShell();
-  return <Welcome brand={shell.brand} go={() => shell.go('check')} guide={shell.openGuide} />;
+  return <Welcome brand={shell.brand} go={shell.go} guide={shell.openGuide} done={shell.stepDone} />;
 }
 
 export const feature: FeatureModule = {
   id: 'welcome',
   title: navCopy.welcome,
   icon: 'welcome',
-  group: 'start',
+  group: 'setup',
   component: WelcomeFeature,
   order: 10,
 };

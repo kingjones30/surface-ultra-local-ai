@@ -25,7 +25,9 @@ export const features: FeatureModule[] = [
   build, bench, copilotCenter, settings, library, monitor, doctor, palette, tour,
 ];
 
-export const featureGroups: FeatureGroup[] = ['start', 'use', 'build', 'manage'];
+/** Sidebar order. `setup` is drawn as its own collapsible section with progress, the rest as plain groups. */
+export const featureGroups: FeatureGroup[] = ['workspace', 'build', 'system'];
+export const setupGroup: FeatureGroup = 'setup';
 
 export function featuresIn(group: FeatureGroup): FeatureModule[] {
   return features.filter((feature) => feature.nav !== false && feature.group === group).sort((a, b) => a.order - b.order);

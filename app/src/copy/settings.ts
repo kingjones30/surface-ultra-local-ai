@@ -1,5 +1,5 @@
 export const settingsCopy = {
-  eyebrow: 'Manage',
+  eyebrow: 'System',
   title: 'Settings',
   general: 'General',
   updates: 'Updates',

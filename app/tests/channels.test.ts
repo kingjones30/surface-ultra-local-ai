@@ -35,9 +35,17 @@ describe('feature channels', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.sort()).toEqual([...pages].sort());
     const chat = features.find((feature) => feature.id === 'chat');
-    expect(chat).toMatchObject({ title: 'Chat', icon: 'chat', group: 'use', order: 15 });
-    const use = featuresIn('use').map((feature) => feature.id);
+    expect(chat).toMatchObject({ title: 'Chat', icon: 'chat', group: 'workspace', order: 15 });
+    const use = featuresIn('workspace').map((feature) => feature.id);
     expect(use.indexOf('home')).toBeLessThan(use.indexOf('chat'));
     expect(use.indexOf('chat')).toBeLessThan(use.indexOf('models'));
+  });
+
+  it('keeps setup steps out of the daily navigation', () => {
+    const setup = featuresIn('setup').map((feature) => feature.id);
+    expect(setup).toEqual(['welcome', 'check', 'essentials', 'engine', 'copilot']);
+    for (const group of ['workspace', 'build', 'system'] as const) {
+      for (const id of featuresIn(group).map((feature) => feature.id)) expect(setup).not.toContain(id);
+    }
   });
 });

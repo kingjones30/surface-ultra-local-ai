@@ -12,7 +12,7 @@ export const feature: FeatureModule = {
   id: 'home',
   title: navCopy.home,
   icon: 'home',
-  group: 'use',
+  group: 'workspace',
   component: HomeFeature,
   order: 10,
 };

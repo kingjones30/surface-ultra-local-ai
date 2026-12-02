@@ -8,7 +8,7 @@ import { Chip, SectionHeader } from '../../components/Card';
 import { Drawer } from '../../components/Drawer';
 import { Icon, Spinner } from '../../components/Icon';
 import { fmtGB } from '../../lib/format';
-import { familyGradient } from '../../lib/models';
+import { familyGradient, monogramOf } from '../../lib/models';
 import { gateLabel, measureRows, presentPhase, reduceBuildEvents, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
 
 interface BuildSnapshot {
@@ -318,8 +318,9 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             </label>
             {selected && (
               <div className="build-recipe span-2">
-                <div className="model-band" style={{ background: `linear-gradient(120deg, ${familyGradient(selected)[0]}, ${familyGradient(selected)[1]})` }}>
-                  <span className="model-band-title">{selected.title}</span>
+                <div className="build-recipe-head">
+                  <span className="mtile" style={{ background: `linear-gradient(140deg, ${familyGradient(selected)[0]}, ${familyGradient(selected)[1]})` }} aria-hidden="true">{monogramOf(selected)}</span>
+                  <span className="build-recipe-title">{selected.title}</span>
                 </div>
                 <div className="build-recipe-body">
                   <p>{selected.summary}</p>

@@ -6,7 +6,7 @@ export const feature: FeatureModule = {
   id: 'library',
   title: libraryCopy.title,
   icon: 'disk',
-  group: 'manage',
+  group: 'system',
   component: Library,
   order: 20,
 };

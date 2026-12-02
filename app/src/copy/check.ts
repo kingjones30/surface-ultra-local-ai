@@ -1,5 +1,5 @@
 export const checkCopy = {
-  eyebrow: 'Get started',
+  eyebrow: 'Setup',
   title: 'Check this PC',
   desc: 'These are real readings from your PC. Anything we cannot read shows as —.',
   continue: 'Continue',

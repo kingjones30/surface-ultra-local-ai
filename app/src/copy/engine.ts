@@ -1,5 +1,5 @@
 export const engineCopy = {
-  eyebrow: 'Get started',
+  eyebrow: 'Setup',
   title: 'AI engine',
   desc: 'Every local model runs on one engine (llama.cpp). Pick how to get it.',
   ready: 'Engine is ready',
