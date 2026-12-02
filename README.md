@@ -24,14 +24,17 @@ Every speed and size below was measured on this hardware (RTX Spark N1X, driver 
 
 ## Watch it
 
-Two short videos recorded on this laptop. Model loading is shown faster than real time, and the caption gives the real time.
+Two short recordings from this laptop. Model loading is shown faster than real time, and the caption under the picture gives the real time.
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><a href="docs/videos/copilot-local-models.mp4"><img src="docs/images/video-copilot.png" alt="Play the video: load and swap local models in GitHub Copilot, 54 seconds."></a><br><sub><b>GitHub Copilot with local models (54 s).</b> Pick Qwen3.6-35B-A3B in Copilot's model picker, ask a question, then switch to Ornith 1.5 35B mid-chat and the router swaps them on the GPU.</sub></td>
-    <td width="50%" valign="top"><a href="docs/videos/super-ultra-tour.mp4"><img src="docs/images/video-app.png" alt="Play the video: a tour of the Super Ultra app, 60 seconds."></a><br><sub><b>A tour of the Super Ultra app (60 s).</b> The setup wizard, the fold-out sidebar, Models with slide-out details, a chat that swaps models, and the live monitor.</sub></td>
-  </tr>
-</table>
+**GitHub Copilot with local models (54 s).** Pick Qwen3.6-35B-A3B in Copilot's model picker and ask a question; then switch to Ornith 1.5 35B mid-chat, and the router swaps them on the GPU.
+
+<p align="center"><img src="docs/videos/copilot-local-models.gif" alt="Animated recording: in GitHub Copilot, Qwen3.6-35B-A3B fast is picked from Other providers, answers after the router loads it, then Ornith 1.5 35B fast is picked mid-chat and answers after the swap." width="100%"></p>
+<p align="center"><sub><a href="docs/videos/copilot-local-models.mp4">Download the full-quality MP4 (3.3 MB)</a></sub></p>
+
+**A tour of the Super Ultra app (60 s).** The setup wizard, the fold-out sidebar, Models with slide-out details, a chat that swaps models, and the live monitor.
+
+<p align="center"><img src="docs/videos/super-ultra-tour.gif" alt="Animated recording of the Super Ultra app: the setup wizard's four paths, the sidebar folding to icons with a flyout menu, the Models page with search and a details panel, a chat that waits for a model swap and then answers at 73.5 tokens per second, and the live Monitor." width="100%"></p>
+<p align="center"><sub><a href="docs/videos/super-ultra-tour.mp4">Download the full-quality MP4 (13 MB)</a></sub></p>
 
 ## In GitHub Copilot
 

@@ -26,7 +26,7 @@ You can also chat without Copilot: the app's **Chat** screen lists the router's 
 
 <p align="center"><img src="images/screens/copilot-swap.png" alt="GitHub Copilot chat: after an answer from Qwen3.6-35B-A3B fast, a note says the model changed to Ornith 1.5 35B fast while the next reply waits for the router." width="100%"></p>
 
-A swap in the GitHub Copilot app: Qwen3.6-35B-A3B answered, then Ornith 1.5 35B fast was picked mid-chat. Copilot notes the change and the reply waits while the router loads Ornith (32 s here, then it read Copilot's prompt). The whole sequence is in the [54-second video](videos/copilot-local-models.mp4).
+A swap in the GitHub Copilot app: Qwen3.6-35B-A3B answered, then Ornith 1.5 35B fast was picked mid-chat. Copilot notes the change and the reply waits while the router loads Ornith (32 s here, then it read Copilot's prompt). The whole sequence is in the [54-second recording](videos/copilot-local-models.gif) ([MP4](videos/copilot-local-models.mp4)).
 
 ### Why the first reply in Copilot takes longer than the load
 
