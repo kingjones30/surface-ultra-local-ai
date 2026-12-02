@@ -2,7 +2,7 @@ import http from 'http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createStreamBook } from '../electron/features/local/book';
 import { parseLoopbackCall } from '../electron/features/local/parse';
-import { startLoopback } from '../electron/features/local/request';
+import { ANSWER_WAIT_MS, MODEL_LOAD_WAIT_MS, connectError, headerWaitFor, startLoopback } from '../electron/features/local/request';
 import { loopbackFetch, type LoopbackDeps } from '../src/lib/loopback';
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -79,6 +79,41 @@ describe('loopback proxy', () => {
       handle.abort();
     });
     expect(message.length).toBeGreaterThan(0);
+  });
+
+  it('waits long enough for a model swap on chat calls, and 20 s on everything else', () => {
+    // A swap measured up to 54 s on the RTX Spark N1X; the scripts allow a load up to 5 minutes.
+    expect(headerWaitFor({ method: 'POST', url: 'http://127.0.0.1:9930/v1/chat/completions' })).toBe(MODEL_LOAD_WAIT_MS);
+    expect(MODEL_LOAD_WAIT_MS).toBeGreaterThan(300_000);
+    expect(headerWaitFor({ method: 'GET', url: 'http://127.0.0.1:9930/models' })).toBe(ANSWER_WAIT_MS);
+    expect(headerWaitFor({ method: 'GET', url: 'http://127.0.0.1:9940/health' })).toBe(ANSWER_WAIT_MS);
+    expect(ANSWER_WAIT_MS).toBe(20_000);
+  });
+
+  it('keeps a chat call open while the router is still loading the model', async () => {
+    const { server, port } = await listen();
+    // The router sends no headers until the requested model is loaded. 25 s is past the old 20 s limit.
+    server.on('request', (req, res) => {
+      req.resume();
+      setTimeout(() => { res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.end('data: ready\n\n'); }, 25_000);
+    });
+    const body = await new Promise<string>((resolve, reject) => {
+      const parts: string[] = [];
+      startLoopback({
+        id: ID, method: 'POST', url: `http://127.0.0.1:${port}/v1/chat/completions`,
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }, {
+        onStatus: () => undefined,
+        onChunk: (chunk) => parts.push(Buffer.from(chunk).toString('utf8')),
+        onDone: () => resolve(parts.join('')),
+        onError: (message) => reject(new Error(message)),
+      });
+    });
+    expect(body).toBe('data: ready\n\n');
+  }, 40_000);
+
+  it('says a refused connection is not answering', () => {
+    expect(connectError(new Error('connect ECONNREFUSED 127.0.0.1:9930'), 9930)).toBe('Nothing is answering on port 9930.');
   });
 
   it('rejects anything that is not http://127.0.0.1', () => {
