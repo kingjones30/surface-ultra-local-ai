@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">Surface Laptop Ultra: Local AI Recipes</title>
+  <desc id="hero-desc">Private chat, vision and speech models tuned and measured on the RTX Spark N1X and served to GitHub Copilot through one local router. 285.8 tokens per second code edit, 3,230 tokens per second prompt reading, 17 ready-made recipes.</desc>
+  <defs>
+    <clipPath id="card"><rect width="1280" height="420" rx="28"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#080C1F"/>
+      <stop offset="0.55" stop-color="#10163A"/>
+      <stop offset="1" stop-color="#0B1230"/>
+    </linearGradient>
+    <radialGradient id="glow-violet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7C3AED" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7C3AED" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-cyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#06B6D4" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-magenta" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#E935C1" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#E935C1" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.2" fill="#FFFFFF" fill-opacity="0.07"/>
+    </pattern>
+    <linearGradient id="dots-fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.25"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+    <mask id="dots-mask"><rect width="1280" height="420" fill="url(#dots-fade)"/></mask>
+    <linearGradient id="m-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A78BFA"/>
+      <stop offset="1" stop-color="#5B21B6"/>
+    </linearGradient>
+    <linearGradient id="m-right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A5F3FC"/>
+      <stop offset="1" stop-color="#0891B2"/>
+    </linearGradient>
+    <linearGradient id="m-base" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#E935C1"/>
+    </linearGradient>
+    <linearGradient id="stream" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#22D3EE" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#A78BFA" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="title-ink" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E0E7FF"/>
+    </linearGradient>
+    <filter id="blur-lg" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="blur-sm" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3.2"/></filter>
+    <style>
+      .flow { stroke-dasharray: 3 15; animation: flow 3.2s linear infinite; }
+      .flow.slow { animation-duration: 5.4s; }
+      .orbit-a { transform-origin: 1062px 206px; animation: spin 60s linear infinite; }
+      .orbit-b { transform-origin: 1062px 206px; animation: spin 90s linear infinite reverse; }
+      .pulse { animation: pulse 4s ease-in-out infinite; }
+      @keyframes flow { to { stroke-dashoffset: -72; } }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }
+      @media (prefers-reduced-motion: reduce) { .flow, .orbit-a, .orbit-b, .pulse { animation: none; } }
+    </style>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="1280" height="420" fill="url(#bg)"/>
+    <rect width="1280" height="420" fill="url(#dots)" mask="url(#dots-mask)"/>
+    <circle cx="1010" cy="140" r="420" fill="url(#glow-violet)"/>
+    <circle cx="1230" cy="420" r="360" fill="url(#glow-cyan)"/>
+    <circle cx="90" cy="470" r="420" fill="url(#glow-magenta)"/>
+
+    <!-- token streams flowing into the router -->
+    <g fill="none" stroke="url(#stream)" stroke-width="2" stroke-linecap="round">
+      <path class="flow" d="M -20 380 C 300 380, 620 330, 900 250"/>
+      <path class="flow slow" d="M -20 408 C 340 404, 660 360, 930 278" stroke-opacity="0.7"/>
+      <path class="flow" d="M 520 440 C 700 400, 820 340, 960 300" stroke-opacity="0.6"/>
+    </g>
+
+    <!-- orbits: many models, one router -->
+    <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+      <ellipse cx="1062" cy="206" rx="196" ry="70" stroke-opacity="0.13" stroke-width="1.2" transform="rotate(-14 1062 206)"/>
+      <ellipse cx="1062" cy="206" rx="146" ry="50" stroke-opacity="0.18" stroke-width="1.2" transform="rotate(-14 1062 206)"/>
+      <ellipse cx="1062" cy="206" rx="196" ry="70" stroke="#67E8F9" stroke-opacity="0.45" stroke-width="2" class="flow slow" transform="rotate(-14 1062 206)"/>
+    </g>
+    <g class="orbit-a">
+      <g transform="rotate(-14 1062 206)">
+        <circle cx="1258" cy="206" r="9" fill="#67E8F9" filter="url(#blur-sm)" opacity="0.8"/>
+        <circle cx="1258" cy="206" r="5" fill="#CFFAFE"/>
+        <circle cx="866" cy="206" r="8" fill="#A78BFA" filter="url(#blur-sm)" opacity="0.8"/>
+        <circle cx="866" cy="206" r="4.5" fill="#EDE9FE"/>
+        <circle cx="1062" cy="276" r="7" fill="#F0ABFC" filter="url(#blur-sm)" opacity="0.8"/>
+        <circle cx="1062" cy="276" r="4" fill="#FDF4FF"/>
+      </g>
+    </g>
+    <g class="orbit-b">
+      <g transform="rotate(-14 1062 206)">
+        <circle cx="1208" cy="206" r="4" fill="#C4B5FD"/>
+        <circle cx="916" cy="206" r="3.5" fill="#A5F3FC"/>
+        <circle cx="1062" cy="156" r="3.5" fill="#F5D0FE"/>
+      </g>
+    </g>
+
+    <!-- the Super Ultra mark, glowing -->
+    <g fill="none" stroke="#C4B5FD">
+      <circle cx="1062" cy="206" r="96" stroke-opacity="0.10"/>
+      <circle cx="1062" cy="206" r="128" stroke-opacity="0.06"/>
+    </g>
+    <g fill="#FFFFFF">
+      <circle cx="884" cy="62" r="1.6" fill-opacity="0.7"/>
+      <circle cx="1182" cy="52" r="1.3" fill-opacity="0.6"/>
+      <circle cx="1236" cy="128" r="1.8" fill-opacity="0.5"/>
+      <circle cx="930" cy="352" r="1.4" fill-opacity="0.5"/>
+      <circle cx="1150" cy="356" r="1.5" fill-opacity="0.6"/>
+      <circle cx="1010" cy="40" r="1.1" fill-opacity="0.5"/>
+    </g>
+    <g transform="translate(954.5 98.5) scale(0.42)">
+      <g class="pulse" filter="url(#blur-lg)">
+        <polygon points="248,78 78,256 248,248" fill="#8B5CF6"/>
+        <polygon points="264,78 434,256 264,248" fill="#22D3EE"/>
+        <polygon points="86,272 426,272 256,434" fill="#C026D3"/>
+      </g>
+      <polygon points="248,78 78,256 248,248" fill="url(#m-left)"/>
+      <polygon points="264,78 434,256 264,248" fill="url(#m-right)"/>
+      <polygon points="86,272 426,272 256,434" fill="url(#m-base)"/>
+    </g>
+
+    <!-- words -->
+    <g font-family="'Segoe UI Variable Display','Segoe UI',Inter,-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
+      <text x="64" y="108" font-size="16" font-weight="600" letter-spacing="4.2" fill="#A5B4FC">SURFACE LAPTOP ULTRA  ·  RTX SPARK N1X</text>
+      <text x="62" y="182" font-size="64" font-weight="700" letter-spacing="-0.5" fill="url(#title-ink)">Local AI Recipes</text>
+      <text x="64" y="228" font-size="21" fill="#C7D2FE" fill-opacity="0.9">Private chat, vision and speech models, tuned and measured on the</text>
+      <text x="64" y="258" font-size="21" fill="#C7D2FE" fill-opacity="0.9">laptop and served to GitHub Copilot through one local router.</text>
+
+      <g font-size="17">
+        <rect x="64" y="300" width="226" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
+        <circle cx="86" cy="322" r="5" fill="#A78BFA"/>
+        <text x="100" y="328" fill="#FFFFFF"><tspan font-weight="700">285.8 tok/s</tspan><tspan fill="#C7D2FE"> code edit</tspan></text>
+
+        <rect x="304" y="300" width="282" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
+        <circle cx="326" cy="322" r="5" fill="#67E8F9"/>
+        <text x="340" y="328" fill="#FFFFFF"><tspan font-weight="700">3,230 tok/s</tspan><tspan fill="#C7D2FE"> prompt reading</tspan></text>
+
+        <rect x="600" y="300" width="232" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
+        <circle cx="622" cy="322" r="5" fill="#F0ABFC"/>
+        <text x="636" y="328" fill="#FFFFFF"><tspan font-weight="700">17 recipes</tspan><tspan fill="#C7D2FE"> ready to run</tspan></text>
+      </g>
+    </g>
+  </g>
+</svg>

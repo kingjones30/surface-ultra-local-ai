@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 700" width="1280" height="700" role="img" aria-labelledby="sw-title sw-desc">
+  <title id="sw-title">How model swapping works</title>
+  <desc id="sw-desc">Apps such as the GitHub Copilot app send OpenAI-style requests that name a model to one local router on 127.0.0.1 port 9930. The router keeps one chat model loaded on the RTX Spark GPU. When a request names a different model, the router stops the loaded model's server, which frees its memory, starts the named model's server, and then streams the reply. Measured swaps on this PC took 12.8 to 54 seconds, median 28.9 seconds. A reply that is still streaming finishes before the swap.</desc>
+  <defs>
+    <clipPath id="sw-card"><rect width="1280" height="700" rx="28"/></clipPath>
+    <linearGradient id="sw-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C1130"/>
+      <stop offset="1" stop-color="#0F1638"/>
+    </linearGradient>
+    <radialGradient id="sw-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7C3AED" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#7C3AED" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sw-glow2" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#06B6D4" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sw-step" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="sw-model" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#A855F7"/>
+    </linearGradient>
+    <marker id="sw-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#A5B4FC"/>
+    </marker>
+    <style>
+      .flow { stroke-dasharray: 6 8; animation: flow 1.6s linear infinite; }
+      @keyframes flow { to { stroke-dashoffset: -28; } }
+      @media (prefers-reduced-motion: reduce) { .flow { animation: none; } }
+    </style>
+  </defs>
+  <g clip-path="url(#sw-card)">
+    <rect width="1280" height="700" fill="url(#sw-bg)"/>
+    <circle cx="640" cy="200" r="380" fill="url(#sw-glow)"/>
+    <circle cx="1180" cy="650" r="320" fill="url(#sw-glow2)"/>
+
+    <g font-family="'Segoe UI Variable Text','Segoe UI',Inter,-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
+      <text x="56" y="70" font-size="30" font-weight="700" fill="#F1F3FF">How model swapping works</text>
+      <text x="56" y="102" font-size="18" fill="#C7CDF5">One router, one chat model on the GPU at a time. Pick a model anywhere and the router swaps it in.</text>
+
+      <!-- Panel A: apps -->
+      <rect x="56" y="140" width="300" height="236" rx="18" fill="#FFFFFF" fill-opacity="0.04" stroke="#FFFFFF" stroke-opacity="0.12"/>
+      <text x="80" y="178" font-size="14" font-weight="600" letter-spacing="2.4" fill="#A5B4FC">YOUR APPS</text>
+      <g font-size="18" fill="#F1F3FF">
+        <rect x="80" y="198" width="252" height="44" rx="12" fill="#FFFFFF" fill-opacity="0.07"/>
+        <text x="100" y="226">GitHub Copilot app</text>
+        <rect x="80" y="252" width="252" height="44" rx="12" fill="#FFFFFF" fill-opacity="0.07"/>
+        <text x="100" y="280">Super Ultra app</text>
+        <rect x="80" y="306" width="252" height="44" rx="12" fill="#FFFFFF" fill-opacity="0.07"/>
+        <text x="100" y="334">Any OpenAI client</text>
+      </g>
+
+      <!-- arrow A to B -->
+      <line x1="364" y1="258" x2="430" y2="258" stroke="#A5B4FC" stroke-width="2.5" class="flow" marker-end="url(#sw-arrow)"/>
+
+      <!-- Panel B: router -->
+      <rect x="440" y="140" width="400" height="236" rx="18" fill="#FFFFFF" fill-opacity="0.05" stroke="#8B5CF6" stroke-opacity="0.55"/>
+      <text x="464" y="178" font-size="14" font-weight="600" letter-spacing="2.4" fill="#C4B5FD">LOCAL ROUTER  ·  127.0.0.1:9930</text>
+      <rect x="464" y="194" width="352" height="66" rx="10" fill="#060A1E" fill-opacity="0.7"/>
+      <g font-family="'Cascadia Code','Cascadia Mono',Consolas,'SF Mono',Menlo,monospace" font-size="15">
+        <text x="480" y="222" fill="#67E8F9">POST /v1/chat/completions</text>
+        <text x="480" y="246" fill="#E0E7FF">{ "model": "qwen3.6-35b-a3b-fast" }</text>
+      </g>
+      <g font-size="17" fill="#C7CDF5">
+        <text x="464" y="296">llama-server in router mode</text>
+        <text x="464" y="324">Presets from local-models.ini</text>
+        <text x="464" y="352"><tspan fill="#F1F3FF" font-weight="600">--models-max 1</tspan>: one model loaded</text>
+      </g>
+
+      <!-- arrow B to C -->
+      <line x1="848" y1="258" x2="914" y2="258" stroke="#A5B4FC" stroke-width="2.5" class="flow" marker-end="url(#sw-arrow)"/>
+
+      <!-- Panel C: GPU -->
+      <rect x="924" y="140" width="300" height="236" rx="18" fill="#FFFFFF" fill-opacity="0.04" stroke="#22D3EE" stroke-opacity="0.45"/>
+      <text x="948" y="178" font-size="14" font-weight="600" letter-spacing="2.4" fill="#A5F3FC">RTX SPARK GPU</text>
+      <text x="948" y="206" font-size="16" fill="#C7CDF5">51.8 GB usable memory</text>
+      <rect x="948" y="222" width="252" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.08"/>
+      <rect x="948" y="222" width="152" height="40" rx="10" fill="url(#sw-model)"/>
+      <text x="960" y="248" font-size="15" font-weight="600" fill="#FFFFFF">qwen3.6 · 31.3 GB</text>
+      <text x="1110" y="248" font-size="15" fill="#C7CDF5">free</text>
+      <g font-size="16" fill="#C7CDF5">
+        <text x="948" y="296">Each model runs as its own</text>
+        <text x="948" y="320">llama-server on a private</text>
+        <text x="948" y="344">loopback port</text>
+      </g>
+
+      <!-- Steps -->
+      <text x="56" y="438" font-size="14" font-weight="600" letter-spacing="2.4" fill="#A5B4FC">WHEN THE NEXT REQUEST NAMES A DIFFERENT MODEL</text>
+      <line x1="96" y1="490" x2="1104" y2="490" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+      <line x1="96" y1="490" x2="1104" y2="490" stroke="url(#sw-step)" stroke-opacity="0.8" stroke-width="2" class="flow"/>
+
+      <g>
+        <circle cx="96" cy="490" r="22" fill="url(#sw-step)"/>
+        <text x="96" y="497" font-size="19" font-weight="700" fill="#0B1026" text-anchor="middle">1</text>
+        <text x="56" y="550" font-size="19" font-weight="700" fill="#F1F3FF">A request names model B</text>
+        <text x="56" y="578" font-size="16" fill="#C7CDF5">Copilot or the app sends the</text>
+        <text x="56" y="600" font-size="16" fill="#C7CDF5">model id with every request.</text>
+      </g>
+      <g>
+        <circle cx="432" cy="490" r="22" fill="url(#sw-step)"/>
+        <text x="432" y="497" font-size="19" font-weight="700" fill="#0B1026" text-anchor="middle">2</text>
+        <text x="392" y="550" font-size="19" font-weight="700" fill="#F1F3FF">Model A unloads</text>
+        <text x="392" y="578" font-size="16" fill="#C7CDF5">After any reply in flight ends,</text>
+        <text x="392" y="600" font-size="16" fill="#C7CDF5">A's server stops; memory frees.</text>
+      </g>
+      <g>
+        <circle cx="768" cy="490" r="22" fill="url(#sw-step)"/>
+        <text x="768" y="497" font-size="19" font-weight="700" fill="#0B1026" text-anchor="middle">3</text>
+        <text x="728" y="550" font-size="19" font-weight="700" fill="#F1F3FF">Model B loads</text>
+        <text x="728" y="578" font-size="16" fill="#C7CDF5">12.8–54 s on this PC,</text>
+        <text x="728" y="600" font-size="16" fill="#C7CDF5">median 28.9 s.</text>
+      </g>
+      <g>
+        <circle cx="1104" cy="490" r="22" fill="url(#sw-step)"/>
+        <text x="1104" y="497" font-size="19" font-weight="700" fill="#0B1026" text-anchor="middle">4</text>
+        <text x="1000" y="550" font-size="19" font-weight="700" fill="#F1F3FF">The reply streams</text>
+        <text x="1000" y="578" font-size="16" fill="#C7CDF5">Later requests for B</text>
+        <text x="1000" y="600" font-size="16" fill="#C7CDF5">answer right away.</text>
+      </g>
+
+      <text x="56" y="660" font-size="15" fill="#8D95C7">Swap times measured on this PC with the router's own load endpoint; the full table is in docs/model-swapping.md.</text>
+    </g>
+  </g>
+</svg>

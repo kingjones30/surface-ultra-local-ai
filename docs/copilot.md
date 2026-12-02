@@ -19,7 +19,7 @@ Copilot can connect to a custom provider, but it cannot start that provider's se
 - Only one chat model fits in memory at a time (each needs 25–35 GB of the roughly 51.8 GB the GPU can use), so the other models' servers cannot stay running.
 - Picking a model whose server was never started gives "Could not connect to local model provider", with no way for Copilot to fix it.
 
-The router solves both: it is the only server, it loads whichever model a request names, and it unloads the previous one first (`--models-max 1`). Checked end to end: each model loaded on its first request in about 28 s, a request for one model while another was loaded swapped them automatically, and streaming worked throughout. The first reply after a switch starts about 28 s later; later replies run at the recipe's usual speed.
+The router solves both: it is the only server, it loads whichever model a request names, and it unloads the previous one first (`--models-max 1`). Checked end to end: each model loaded on its first request in about 28 s, a request for one model while another was loaded swapped them automatically, and streaming worked throughout. The first reply after a switch starts about 28 s later; later replies run at the recipe's usual speed. [model-swapping.md](model-swapping.md) has the measured swap time of every recipe, what a swap does to replies in flight and to the prompt cache, and how to preload or unload a model by hand.
 
 Two router details worth knowing:
 

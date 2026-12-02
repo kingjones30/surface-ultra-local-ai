@@ -1,12 +1,65 @@
-# Surface Laptop Ultra: Local AI Recipes
+<p align="center">
+  <img src="docs/images/hero.svg" alt="Surface Laptop Ultra: Local AI Recipes. Private chat, vision and speech models tuned and measured on the RTX Spark N1X and served to GitHub Copilot through one local router." width="100%">
+</p>
 
-The Surface Laptop Ultra runs capable chat, vision and speech models entirely on the laptop: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at 126.4 tok/s (MiniCPM-V 4.7 with its DSpark draft) and prompts are read at up to 3,230 tok/s (Flint on the CUDA build), all through one local router that the GitHub Copilot app talks to like any other model provider.
+<p align="center">
+  <a href="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/nightly.yml"><img alt="Nightly build" src="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/nightly.yml/badge.svg"></a>
+</p>
 
-Every speed and size below was measured on this hardware (RTX Spark N1X, driver 621.24) with llama.cpp's own timings. This page is the map; the detail lives in [docs/hardware.md](docs/hardware.md), [docs/copilot.md](docs/copilot.md) and [docs/npu.md](docs/npu.md).
+<p align="center">
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#how-model-swapping-works"><b>Model swapping</b></a> ·
+  <a href="#what-runs-on-it"><b>Models and speeds</b></a> ·
+  <a href="docs/copilot.md"><b>Copilot wiring</b></a> ·
+  <a href="docs/npu.md"><b>NPU</b></a> ·
+  <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases"><b>Download the app</b></a>
+</p>
+
+The Surface Laptop Ultra runs capable chat, vision and speech models entirely on the laptop: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
+
+Every speed and size below was measured on this hardware (RTX Spark N1X, driver 621.24) with llama.cpp's own timings. This page is the map; the detail lives in [docs/model-swapping.md](docs/model-swapping.md), [docs/hardware.md](docs/hardware.md), [docs/copilot.md](docs/copilot.md) and [docs/npu.md](docs/npu.md).
+
+## See it
+
+The **Super Ultra** app does everything on this page with buttons: download recipes, start the router, connect Copilot, chat, and watch the GPU. These are screenshots of the real app on this laptop.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/screens/home.png" alt="Super Ultra Home screen: the model router is running with a model loaded, Start with Windows, GitHub Copilot shortcuts and Voice and Search running on the NPU."><br><sub><b>Home.</b> Start or stop the router, start it with Windows, and see which model is loaded.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/chat.png" alt="Super Ultra Chat screen: a streamed reply from qwen3.6-35b-a3b-fast with its generation speed."><br><sub><b>Chat.</b> A live reply from Qwen3.6-35B-A3B on this laptop, with the speed the model reported.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/screens/swap.png" alt="Super Ultra Chat screen while the router swaps models: qwen3.6-35b-a3b-fast shows Loading and the reply says the first reply waits while this model loads."><br><sub><b>A swap in progress.</b> Picking another model loads it; the first reply waits, then streams.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/models.png" alt="Super Ultra Models gallery: recipe cards with measured speeds, download size, memory when loaded and a Download button."><br><sub><b>Models.</b> Every recipe with its measured speed, download size and memory, one click to download.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/screens/copilot.png" alt="Super Ultra Connect to Copilot screen: Connect my models, and three steps to pick the local model in GitHub Copilot."><br><sub><b>Connect to Copilot.</b> One button registers every downloaded model in the GitHub Copilot app.</sub></td>
+    <td width="50%" valign="top"><img src="docs/images/screens/monitor.png" alt="Super Ultra Monitor screen: live GPU utilization, GPU memory, temperature, power, the loaded router model and the NPU speech and search models."><br><sub><b>Monitor.</b> Live GPU load, memory (as the driver reports it), temperature and power, plus what the router and the NPU are running.</sub></td>
+  </tr>
+</table>
+
+Nightly installers (Windows on Arm64) are on the [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases) page. They are not code-signed yet, so Windows SmartScreen warns before the first run. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
+
+## How model swapping works
+
+<p align="center"><img src="docs/images/model-swapping.svg" alt="Apps send requests that name a model to one local router on 127.0.0.1:9930. The router keeps one model loaded on the GPU; when a request names a different model it stops the loaded model's server, starts the named one, and streams the reply." width="100%"></p>
+
+One chat model fits on the GPU at a time (8.6–41 GB each of about 51.8 GB), so a single router serves them all and swaps on demand:
+
+- **You pick, it swaps.** Choose a model in GitHub Copilot's model picker or the app's chat. The request carries the model id; if a different model is loaded, the router stops it, frees its memory and loads yours. Measured here, a swap takes 12.8–54.0 s (median 28.9 s); after that every reply runs at full speed.
+- **Nothing is cut off.** A reply that is still streaming finishes before the router swaps; the request for the other model waits its turn.
+- **Nothing to start per model.** The router (`llama-server` in router mode on `127.0.0.1:9930`) is the only server Copilot ever talks to. It starts with no model loaded, so it costs no GPU memory until the first request.
+- **Turn it on in four steps:** download a recipe, start the router, register the model in Copilot, pick it. In the app that is **Models**, **Home › Start**, **Connect to Copilot › Connect my models**, then the Copilot picker.
+
+The full guide covers what happens inside a swap, the measured swap time of every recipe, what a swap costs (the prompt cache, replies in flight), swapping by hand and over HTTP, and fixes: **[docs/model-swapping.md](docs/model-swapping.md)**.
 
 ## What runs on it
 
-One chat model is loaded on the GPU at a time (25–35 GB each; see [docs/hardware.md](docs/hardware.md)). The router loads whichever model a request names and unloads the previous one. Speeds are generation speeds for the chosen configuration of each recipe.
+<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model: Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, GLM-4.7-Flash 83.0, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
+
+Speeds are generation speeds for the chosen configuration of each recipe.
 
 | Model | Good at | Generation speed (measured) | Memory | Vision | Recipe |
 |---|---|---|---|---|---|
@@ -46,18 +99,7 @@ From the repo root in PowerShell (the example uses MiniCPM-V 4.7 fast; swap the 
 # then pick "MiniCPM-V 4.7 fast" in the GitHub Copilot app
 ```
 
-List the recipes with `.\scripts\Get-Model.ps1 -List`. Stop the router with `.\scripts\Stop-Local-Models.ps1` (it stops only the PID it saved). Full wiring detail: [docs/copilot.md](docs/copilot.md).
-
-## How it fits together
-
-```mermaid
-flowchart LR
-    A["GitHub Copilot app"] -->|"OpenAI-compatible requests"| B["Local router<br/>127.0.0.1:9930"]
-    B -->|"loads one at a time"| C["RTX Spark GPU<br/>one chat model loaded"]
-    D["NVIDIA NPU (DLA)"] --> E["Speech + search services<br/>run beside the GPU model"]
-```
-
-Copilot sends requests to one router. The router loads the named model on the GPU, unloads it when another is picked, and answers over an OpenAI-compatible API. Speech and search run on the NPU at the same time, so they never take GPU memory from the chat model.
+List the recipes with `.\scripts\Get-Model.ps1 -List`. Stop the router with `.\scripts\Stop-Local-Models.ps1` (it stops only the PID it saved). Full wiring detail: [docs/copilot.md](docs/copilot.md); swapping, preloading and unloading: [docs/model-swapping.md](docs/model-swapping.md).
 
 ## Copilot, supercharged
 
@@ -67,7 +109,7 @@ Local models handle tool calls too (a live `get_weather` call, correct image rea
 
 ## Beyond the GPU: the NPU
 
-The laptop's NVIDIA NPU (a Deep Learning Accelerator) runs speech and search while the GPU is busy chatting. Headlines: speech-to-text at 1.59% word error rate on LibriSpeech test-clean at 69× real time (IBM Granite Speech 5.0 470M, encoder on the NPU), text-to-speech with a 0.66% round-trip word error rate (Supertonic-3), and NVIDIA's Nemotron-3-Embed-1B retrieving best of the tested embedders on BEIR SciFact (nDCG@10 0.846). How each model was fitted onto the NPU, with the full tables: [docs/npu.md](docs/npu.md).
+The laptop's NVIDIA NPU (a Deep Learning Accelerator) runs speech and search while the GPU is busy chatting, so they never take memory from the chat model. Headlines: speech-to-text at 1.59% word error rate on LibriSpeech test-clean at 69× real time (IBM Granite Speech 5.0 470M, encoder on the NPU), text-to-speech with a 0.66% round-trip word error rate (Supertonic-3), and NVIDIA's Nemotron-3-Embed-1B retrieving best of the tested embedders on BEIR SciFact (nDCG@10 0.846). How each model was fitted onto the NPU, with the full tables: [docs/npu.md](docs/npu.md).
 
 ## Requirements
 

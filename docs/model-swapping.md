@@ -1,0 +1,133 @@
+# How model swapping works
+
+The laptop's GPU holds one chat model at a time, so every local model in this repo is served by **one router** that swaps models on demand. You never start or stop a model server yourself: pick a model in GitHub Copilot's model picker (or in the Super Ultra app's chat), and the router unloads whatever is loaded, loads the model you picked, and answers. This page explains how that works, how to turn it on, what a swap costs, and how to control it by hand.
+
+<p align="center"><img src="images/model-swapping.svg" alt="Apps send requests that name a model to one local router on 127.0.0.1:9930. The router keeps one model loaded on the GPU; when a request names a different model it stops the loaded model's server, starts the named one, and streams the reply." width="100%"></p>
+
+## The short version
+
+- **One router serves every recipe.** It is a single `llama-server` in router mode, listening on `http://127.0.0.1:9930/v1`, the only address Copilot and the app ever talk to.
+- **The request picks the model.** Every OpenAI-style request carries a `model` id, such as `qwen3.6-35b-a3b-fast`. If that model is loaded, the router answers at once.
+- **A different id triggers a swap.** The router stops the loaded model's server, which frees its GPU memory, starts the requested model, and then answers. Measured on this PC, a swap takes 12.8–54.0 s (median 28.9 s), and the first reply follows within about 2 s.
+- **After the swap, full speed.** Later requests for the same model go straight to it, at the speeds in the [README](../README.md#what-runs-on-it).
+
+## Turn it on
+
+You need a recipe's files on disk, the router running, and (for Copilot) the model registered as a provider. The router starts with no model loaded, so it costs no GPU memory until the first request.
+
+### With the Super Ultra app
+
+1. **Models:** press **Download** on a recipe. Files are resumed if interrupted and checked against their SHA-256.
+2. **Home:** under **Model router**, press **Start**. The card then reads "Running · no local model loaded yet". Turn on **Start with Windows** to have the router start at sign-in.
+3. **Connect to Copilot:** press **Connect my models**. GitHub Copilot must be closed while this runs ("Close Copilot for me" asks it to close), and Copilot's database is backed up first.
+4. **In GitHub Copilot:** open the model picker at the top of a new chat and pick your local model by name. To swap, pick a different one. That is all a swap takes.
+
+You can also chat without Copilot: the app's **Chat** screen lists the router's models, and choosing one there swaps the same way. While a model loads, the chat shows "The first reply waits while this model loads."
+
+### With PowerShell
+
+From the repo root:
+
+```powershell
+.\scripts\Get-Model.ps1 -Recipe qwen3.6-35b-a3b-fast            # download the files (resumed, SHA-256 checked)
+.\scripts\Get-Model.ps1 -Recipe ornith-1.5-35b-fast             # download as many recipes as you have disk for
+.\scripts\Start-Local-Models.ps1                                # write the presets and start the router (no model loaded)
+.\scripts\Add-Copilot-Provider.ps1 -Recipe qwen3.6-35b-a3b-fast # register each one in Copilot (close Copilot first)
+.\scripts\Add-Copilot-Provider.ps1 -Recipe ornith-1.5-35b-fast
+```
+
+Then pick either model in Copilot; switching between them in the picker swaps them. `.\scripts\Install-Startup.ps1` starts the router at sign-in (`-Remove` undoes it).
+
+> The router reads its presets when it starts. After downloading a new recipe, run `.\scripts\Stop-Local-Models.ps1` and then `.\scripts\Start-Local-Models.ps1` so the new model appears.
+
+## What happens during a swap
+
+1. **Presets.** `Start-Local-Models.ps1` writes `config\local-models.ini` with one section per recipe whose files are all on disk. It builds them from `recipes\catalog.json`, your own `config\custom-recipes.json` and `config\overrides.json`. Each section holds that recipe's full `llama-server` settings: model file, draft model, context size, KV cache type, sampling and reasoning on or off.
+2. **The router.** It starts one `llama-server` with `--models-preset config\local-models.ini --models-max 1`. It has no model of its own: it lists the presets at `GET /models` (each `unloaded`, `loading`, `loaded` or `failed`) and passes `/v1/...` requests on to the model they name. Loading on request is on by default.
+3. **A request for a model that is not loaded.** `--models-max 1` allows one loaded model, so the router first stops the loaded model's server, which frees its GPU memory. If that model is still streaming a reply, the router waits for the reply to finish first. It then starts a new `llama-server` for the requested preset, as its own process on a private loopback port, and waits until it is ready.
+4. **The reply.** The router forwards the request to the new server and streams the reply back. Every later request for that model goes straight through.
+
+**Why one model at a time:** the GPU can use about 51.8 GB, and each recipe needs 8.6–41 GB with its full context (the Memory column in the [README](../README.md#what-runs-on-it)). Two of the larger models cannot fit together, and a model that does not fit would fail to load or crowd the other out.
+
+## Measured swap times
+
+Each swap below was timed on this PC with the router's own load endpoint: `POST /models/load` and then polling `GET /models` until the model read `loaded`. Each time includes unloading the model in the "Swapped from" column. "First reply" is a short request sent right after the swap.
+
+| Preset | Swapped from | Swap time | First reply |
+|---|---|---|---|
+| `gemma-4-12b-fast` | `gemma-4-31b-fast` | 13.5 s | 0.44 s |
+| `gemma-4-26b-a4b-fast` | `gemma-4-12b-fast` | 25.2 s | 0.53 s |
+| `gemma-4-31b-fast` | `qwen3.8-27b-fast` | 31.8 s | 0.71 s |
+| `gemma-4-e4b-fast` | `gemma-4-26b-a4b-fast` | 12.8 s | 0.38 s |
+| `glm-4.7-flash-fast` | `gemma-4-e4b-fast` | 30.1 s | 0.27 s |
+| `glm-4.7-flash-thinking` | `glm-4.7-flash-fast` | 36.8 s | 0.57 s |
+| `inkling-2-mini-fast` | `glm-4.7-flash-thinking` | 25.0 s | 2.23 s |
+| `inkling-2-mini-lossless` | `inkling-2-mini-fast` | 34.7 s | 1.88 s |
+| `minicpm-v-4.7-fast` | `inkling-2-mini-lossless` | 39.6 s | 1.59 s |
+| `minicpm-v-4.7-thinking` | `minicpm-v-4.7-fast` | 54.0 s | 1.25 s |
+| `muse-glimmer-30b-fast` | `minicpm-v-4.7-thinking` | 45.9 s | 1.04 s |
+| `nemotron-3.5-lightning-fast` | `muse-glimmer-30b-fast` | 21.4 s | 0.85 s |
+| `ornith-1.5-35b-fast` | `nemotron-3.5-lightning-fast` | 30.2 s | 1.55 s |
+| `ornith-1.5-35b-thinking` | `ornith-1.5-35b-fast` | 31.2 s | 0.96 s |
+| `ornith-1.5-9b-fast` | `ornith-1.5-35b-thinking` | 21.2 s | 0.61 s |
+| `ornith-1.5-9b-thinking` | `ornith-1.5-9b-fast` | 22.6 s | 0.68 s |
+| `qwen3.6-35b-a3b-fast` | `ornith-1.5-9b-thinking` | 27.7 s | 1.06 s |
+| `qwen3.6-35b-a3b-thinking` | `qwen3.6-35b-a3b-fast` | 28.9 s | 1.21 s |
+| `qwen3.8-27b-fast` | `qwen3.6-35b-a3b-thinking` | 27.1 s | 1.77 s |
+
+Measured on 2026-12-02 with the pinned router build (b12613), one run per preset, so expect a few seconds either way.
+
+What the numbers show:
+
+- **Small models swap fastest.** Gemma 4 E4B and 12B took 12.8 and 13.5 s. Most of the 24–38 GB presets took 21–37 s. MiniCPM-V 4.7 and Muse Glimmer 30B were the slowest, at 40–54 s.
+- **A twin is no quicker.** Switching between a `-fast` preset and its `-thinking` twin reloads the same file, because each preset is its own server: GLM-4.7-Flash took 30.1 s and then 36.8 s, Qwen3.6 27.7 s and then 28.9 s.
+- **The first reply is quick once loaded.** A short reply right after each swap took 0.27–2.23 s.
+- The 4 model ids with a `/` that the router also lists (for example `ggml-org/gemma-4-26B-A4B-it-GGUF:Q4_0`) are GGUF files it found in the Hugging Face cache. Asking for one loads it with default settings rather than a recipe, so they are not in the table.
+
+## What a swap costs you
+
+- **The wait.** The first reply after a switch waits for the load (the table above). Every reply after that runs at the recipe's normal speed.
+- **The prompt cache.** The cache that makes agent turns fast lives in the model's own server, so a swap drops it. The first turn after switching back re-reads the whole conversation, at the recipe's prompt speed (about 900–3,200 tok/s here). From turn 2 the cache is warm again; `.\scripts\Test-Prompt-Cache.ps1 -Model <id>` checks it.
+- **A reply that is still streaming finishes first.** Tested here: Gemma 4 31B was 6 s into a long streamed answer when a request for Gemma 4 E4B arrived. The router let the answer finish (all 1,002 chunks, normal stop at 49.8 s), then swapped, and E4B answered 14 s after that. The second request waits; nothing is cut off.
+- **Two apps on two models.** If Copilot uses one local model and another app uses a different one, every request swaps the GPU back and forth. Point both at the same model, or use Copilot's own Flint for one of them (it runs inside Copilot, not the router).
+
+## Swap by hand
+
+Most of the time you just pick a model. To preload one before a session, free the GPU, or script it:
+
+| Task | PowerShell | In the app |
+|---|---|---|
+| Preload a model (waits up to 5 minutes, prints the load time) | `.\scripts\Start-Local-Models.ps1 -Model gemma-4-31b-fast` | Pick it in **Chat** and send a message |
+| See what is loaded | `Invoke-RestMethod http://127.0.0.1:9930/models` | **Home** shows "Running · loaded: …"; **Monitor** shows GPU memory |
+| Unload the model, keep the router running | `.\scripts\Stop-Local-Models.ps1 -Model gemma-4-31b-fast` | — |
+| Stop the router and its model | `.\scripts\Stop-Local-Models.ps1` | **Home**, **Stop** |
+
+The same endpoints work from any HTTP client on this PC:
+
+```powershell
+# What the router has, and the state of each model (unloaded / loading / loaded / failed)
+(Invoke-RestMethod http://127.0.0.1:9930/models).data | Select-Object id, @{ n = 'state'; e = { $_.status.value } }
+
+# Load one model (the router unloads the current one first), then unload it
+Invoke-RestMethod http://127.0.0.1:9930/models/load   -Method Post -ContentType 'application/json' -Body '{"model":"gemma-4-31b-fast"}'
+Invoke-RestMethod http://127.0.0.1:9930/models/unload -Method Post -ContentType 'application/json' -Body '{"model":"gemma-4-31b-fast"}'
+```
+
+`Stop-Local-Models.ps1` stops only the router whose PID it saved, and only after checking that the process really is this repo's router with this repo's presets file. It never stops other `llama-server` processes.
+
+## Safety
+
+- **Loopback only.** The router listens on `127.0.0.1`, so other machines cannot reach it. Setting `ListenAddress` to `0.0.0.0` in `config\settings.json` prints a warning first, because anyone on the network could then load models.
+- **No browser access.** `--cors-origins localhost` stops web pages open in a browser from calling the router. Desktop apps call it directly, which CORS does not affect.
+- **No conversation listing.** `--no-slots` turns off `/slots`, which would show the text of the conversation in each slot.
+
+## When a swap goes wrong
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Copilot: "Could not connect to local model provider" | The router is not running | Start it (**Home**, **Start**, or `Start-Local-Models.ps1`), or turn on start at sign-in |
+| A model shows `failed` | Usually another `llama-server` (started by hand or by another tool) holding the GPU memory the model needs | The reason is in `logs\local-models.log`. Stop the other server yourself (`Start-Local-Models.ps1` lists their PIDs when it starts) and pick the model again |
+| A downloaded model is missing from the picker | The router was started before the files finished, or the model was never registered in Copilot | Restart the router, then run `Add-Copilot-Provider.ps1 -Recipe <id>` (or **Connect my models**) |
+| Every first reply is slow | Two apps are using two different local models | Use the same model in both |
+
+See also: [copilot.md](copilot.md) for exactly what the Copilot setup writes and how to undo it, and [troubleshooting.md](troubleshooting.md) for install and download problems.
