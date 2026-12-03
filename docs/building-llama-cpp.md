@@ -48,7 +48,9 @@ Then copy `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll` next to t
 
 Three build details matter:
 
-- **MSVC on Arm requires `GGML_NATIVE=ON`.**
+- **MSVC on Arm requires `GGML_NATIVE=ON`.** ggml then probes the build machine's CPU. `-Portable` (used by the GitHub
+  engine workflow) pins those probes to the RTX Spark N1X's features (dot product, int8 matrix multiply, FMA; no SVE or
+  SME), so the released engine does not depend on the build machine; `GGML_NATIVE=OFF` is refused with MSVC on Arm.
 - **`121a-real` enables Blackwell's FP4 tensor-core instructions.**
 - **A source zip has no git history**, so pass the build number and commit explicitly; without them the web-UI download looks for a release called `b0` and fails.
 

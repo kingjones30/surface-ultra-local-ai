@@ -10,8 +10,8 @@ param(
     [string]$SourceDir = '',
     [string]$CudaRoot = '',
     [int]$Jobs = 16,
-    # -Portable: build CPU code for a baseline every recent Arm64 Windows laptop has, instead of tuning it to the
-    # machine doing the build. Use it for builds made on another computer (the GitHub engine workflow does).
+    # -Portable: build CPU code for the features every RTX Spark N1X has, instead of whatever the machine doing the
+    # build has. Use it for builds made on another computer (the GitHub engine workflow does).
     [switch]$Portable,
     # -WithDory: add NVIDIA Nemotron Labs Dory support (llama.cpp pull request #30306, not merged upstream yet), adapted
     # to the pinned commit. The released engine is built without it; the Dory recipe needs this build.
@@ -120,14 +120,21 @@ try {
         '-DCMAKE_CUDA_ARCHITECTURES=121a-real',
         "-DCUDAToolkit_ROOT=$CudaRoot",
         "-DCMAKE_CUDA_COMPILER=$nvcc",
-        # Portable: the compiler's baseline Arm64 target (the GPU does the heavy work either way).
-        $(if ($Portable) { '-DGGML_NATIVE=OFF' } else { '-DGGML_NATIVE=ON' }),
+        # MSVC on Arm64 accepts only GGML_NATIVE=ON: it has no -mcpu, so ggml probes the build machine's CPU features.
+        '-DGGML_NATIVE=ON',
         '-DLLAMA_CURL=OFF',
         '-DLLAMA_BUILD_TESTS=OFF',
         '-DLLAMA_BUILD_EXAMPLES=OFF',
         "-DLLAMA_BUILD_NUMBER=$buildNumber",
         "-DLLAMA_BUILD_COMMIT=$commitLabel"
     )
+    if ($Portable) {
+        # Portable: pin the CPU feature probes to what every RTX Spark N1X has (dot product, int8 matrix multiply,
+        # FMA; no SVE or SME), so the engine is the same whichever machine builds it. GGML_NATIVE=OFF cannot be used:
+        # ggml refuses it with MSVC on Arm64. The GPU does the heavy work either way.
+        $configureArgs += @('-DGGML_MACHINE_SUPPORTS_dotprod=1', '-DGGML_MACHINE_SUPPORTS_i8mm=1', '-DGGML_MACHINE_SUPPORTS_fma=1',
+            '-DGGML_MACHINE_SUPPORTS_sve=0', '-DGGML_MACHINE_SUPPORTS_nosve=1', '-DGGML_MACHINE_SUPPORTS_sme=0', '-DGGML_MACHINE_SUPPORTS_nosme=1')
+    }
     $buildScript = Join-Path $SourceDir 'build-run.cmd'
     # cmd.exe reads this file. Every path is quoted, and % and ! are escaped, so a path cannot start another command.
     $quotedConfigure = ($configureArgs | ForEach-Object { Format-CmdExeArg $_ }) -join ' '
