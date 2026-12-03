@@ -1,0 +1,989 @@
+diff --git a/common/fit.cpp b/common/fit.cpp
+index 7ab89cc..44eb098 100644
+--- a/common/fit.cpp
++++ b/common/fit.cpp
+@@ -149,7 +149,7 @@ static std::vector<llama_device_memory_data> common_get_device_memory_data_impl(
+         devs.push_back(llama_model_get_device(model, i));
+     }
+ 
+-    hp_ngl         = llama_model_n_layer(model);
++    hp_ngl         = llama_model_n_layer_physical(model);
+     if (mparams->load_mtp) {
+         hp_ngl    += llama_model_n_layer_nextn(model);
+     }
+diff --git a/conversion/__init__.py b/conversion/__init__.py
+index 146c309..b710fc4 100644
+--- a/conversion/__init__.py
++++ b/conversion/__init__.py
+@@ -17,6 +17,7 @@ __all__ = [
+ 
+ 
+ TEXT_MODEL_MAP: dict[str, str] = {
++    "DoryForCausalLM": "dory",
+     "NEOChatModel": "sensenova_u1",
+     "AfmoeForCausalLM": "afmoe",
+     "LagunaForCausalLM": "laguna",
+diff --git a/conversion/base.py b/conversion/base.py
+index 540a66b..8ad1d57 100644
+--- a/conversion/base.py
++++ b/conversion/base.py
+@@ -1591,7 +1591,11 @@ class ModelBase:
+                 data_qtype: gguf.GGMLQuantizationType | bool = self.tensor_force_quant(name, new_name, bid, n_dims)
+ 
+                 # Most of the codebase that takes in 1D tensors or norms only handles F32 tensors
+-                if n_dims <= 1 or new_name.endswith("_norm.weight"):
++                # These scale roles are cast to F32 by the graph before arithmetic.
++                if n_dims <= 1 and not (
++                    data_qtype in (gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.BF16)
++                    and any(self.match_model_tensor_name(new_name, key, bid) for key in gguf.DORY_SCALE_TENSORS)
++                ) or new_name.endswith("_norm.weight"):
+                     data_qtype = gguf.GGMLQuantizationType.F32
+ 
+                 if data_qtype is False and self._tensor_requires_f32(new_name, bid, n_dims):
+diff --git a/conversion/dory.py b/conversion/dory.py
+new file mode 100644
+index 0000000..a06135a
+--- /dev/null
++++ b/conversion/dory.py
+@@ -0,0 +1,120 @@
++from __future__ import annotations
++
++import math
++
++from .base import ModelBase, TextModel, gguf
++
++
++@ModelBase.register("DoryForCausalLM")
++@ModelBase.example("nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16")
++class DoryModel(TextModel):
++    model_arch = gguf.MODEL_ARCH.DORY
++
++    def tensor_force_quant(self, name, new_name, bid, n_dims):
++        if n_dims == 1 and any(self.match_model_tensor_name(new_name, key, bid) for key in gguf.DORY_SCALE_TENSORS):
++            return {
++                gguf.LlamaFileType.MOSTLY_BF16: gguf.GGMLQuantizationType.BF16,
++                gguf.LlamaFileType.MOSTLY_F16: gguf.GGMLQuantizationType.F16,
++            }.get(self.ftype, gguf.GGMLQuantizationType.F32)
++        return super().tensor_force_quant(name, new_name, bid, n_dims)
++
++    def set_vocab(self):
++        self._set_vocab_gpt2()
++
++    def set_gguf_parameters(self):
++        h = self.hparams.copy()
++        counts = ("n_input_layers", "n_recurrent_layers", "n_output_layers", "n_recurrent_loops")
++        for key in counts:
++            if not isinstance(h.get(key), int) or isinstance(h[key], bool) or h[key] <= 0:
++                raise ValueError(f"Dory requires a positive integer {key}")
++        if h["n_recurrent_loops"] > 4:
++            raise ValueError("Dory supports 1-4 recurrent loops")
++        gate_init = h.get("attention_output_gate_logit_scale_init")
++        if gate_init is None:
++            gate_init = h["hidden_size"]**0.5
++        if not isinstance(gate_init, (int, float)) or not math.isfinite(gate_init) or gate_init <= 0:
++            raise ValueError("Dory requires a finite, positive attention_output_gate_logit_scale_init")
++        public_config = "layer_types" in h
++        if public_config:
++            layer_types = h["layer_types"]
++            patterns = {"sliding_attention": "S", "full_attention": "*", "mlp": "-"}
++            if not isinstance(layer_types, list) or len(layer_types) != h["num_hidden_layers"] or any(not isinstance(t, str) or t not in patterns for t in layer_types):
++                raise ValueError("Invalid Dory layer_types")
++            rope = h["rope_parameters"]
++            for kind in ("full_attention", "sliding_attention"):
++                if rope[kind].get("rope_type") != "default" or rope[kind].get("partial_rotary_factor", 1.0) != 1.0:
++                    raise ValueError("Dory port requires default, full-head RoPE")
++            # Public configs use shared attention dimensions and per-type RoPE settings.
++            converted = {
++                "attention_head_dim": h["head_dim"],
++                "swa_head_dim": h["head_dim"],
++                "swa_num_attention_heads": h["num_attention_heads"],
++                "swa_num_key_value_heads": h["num_key_value_heads"],
++                "init_method_std": h["initializer_range"],
++                "mlp_hidden_act": h["hidden_act"],
++                "swa_window_size": h["sliding_window"],
++                "hybrid_layer_pattern": "".join(patterns[t] for t in layer_types),
++                "rope_profile_layers": [2 if t == "sliding_attention" else 1 for t in layer_types],
++                "no_rope_layers": [0] * len(layer_types),
++                "rope_theta": rope["full_attention"]["rope_theta"],
++                "rope_theta_2": rope["sliding_attention"]["rope_theta"],
++            }
++            for key, value in converted.items():
++                if key in h and h[key] != value:
++                    raise ValueError(f"Conflicting Dory configuration for {key}")
++            h.update(converted)
++        required = {
++            "dory_format_version": 1,
++            "ngpt": True, "fngpt": True, "ngpt_enable_final_norm": False,
++            "attention_output_gate": True, "mlp_hidden_act": "silu",
++            "attention_bias": False, "mlp_bias": False, "initial_state": "input_copy",
++            "input_transform": "residual", "output_transform": "replace",
++            "partial_rotary_factor": 1.0, "partial_rotary_factor_2": 1.0,
++            "mixer_type": None,
++        }
++        for key, value in required.items():
++            if (key in h and h[key] != value) or (not public_config and key not in h):
++                raise ValueError(f"Dory port requires {key}={value!r}")
++        cache_mode = h.get("recurrent_kv_cache_mode", "per_loop")
++        if cache_mode not in ("per_loop", "last_loop"):
++            raise ValueError("Dory recurrent_kv_cache_mode must be per_loop or last_loop")
++        if h.get("tie_word_embeddings", False):
++            raise ValueError("Dory requires untied embeddings")
++        n = h["num_hidden_layers"]
++        pattern = h["hybrid_layer_pattern"]
++        if len(pattern) != n or set(pattern) - set("S*-"):
++            raise ValueError("Unsupported Dory layer pattern")
++        if sum(h[k] for k in ("n_input_layers", "n_recurrent_layers", "n_output_layers")) != n:
++            raise ValueError("Dory physical layer counts disagree")
++        if h["swa_num_attention_heads"] != h["num_attention_heads"] or h["swa_num_key_value_heads"] != h["num_key_value_heads"] or h["swa_head_dim"] != h["attention_head_dim"]:
++            raise ValueError("Dory port requires equal SWA/global head dimensions")
++        profiles, no_rope = h["rope_profile_layers"], h["no_rope_layers"]
++        if len(profiles) != n or len(no_rope) != n or any(p not in (1, 2) for p in profiles) or any(no_rope):
++            raise ValueError("Invalid Dory RoPE profile")
++        if self.fuse_qkv:
++            raise ValueError("Dory requires separate Q/K/V tensor roles; omit --fuse-qkv")
++        super().set_gguf_parameters()
++        w = self.gguf_writer
++        w.add_key_length(h["attention_head_dim"])
++        w.add_value_length(h["attention_head_dim"])
++        w.add_rope_dimension_count(h["attention_head_dim"])
++        w.add_rope_freq_base(h["rope_theta"])
++        w.add_sliding_window(h["swa_window_size"])
++        w.add_input_layer_count(h["n_input_layers"])
++        w.add_recurrent_layer_count(h["n_recurrent_layers"])
++        w.add_output_layer_count(h["n_output_layers"])
++        w.add_num_loops(h["n_recurrent_loops"])
++        w.add_layer_pattern(pattern)
++        w.add_recurrent_kv_cache_mode(cache_mode)
++        w.add_rope_profile(profiles)
++        w.add_rope_freq_base_2(h["rope_theta_2"])
++        w.add_init_std(h["init_method_std"])
++        w.add_alpha_init(h["ngpt_alpha_init"])
++        w.add_gate_init(gate_init)
++
++    def modify_tensors(self, data_torch, name, bid):
++        # Scale vectors have no suffix in the HF export.
++        mapped = self.map_tensor_name(name)
++        if not mapped.endswith(".weight"):
++            mapped += ".weight"
++        yield mapped, data_torch
+diff --git a/gguf-py/gguf/constants.py b/gguf-py/gguf/constants.py
+index 0592f5e..439e49d 100644
+--- a/gguf-py/gguf/constants.py
++++ b/gguf-py/gguf/constants.py
+@@ -156,6 +156,14 @@ class Keys:
+         INTERLEAVE_MOE_LAYER_STEP         = "{arch}.interleave_moe_layer_step"
+         FULL_ATTENTION_INTERVAL           = "{arch}.full_attention_interval"
+         NUM_LOOPS                         = "{arch}.num_loops"
++        INPUT_LAYER_COUNT                 = "{arch}.input_layer_count"
++        RECURRENT_LAYER_COUNT             = "{arch}.recurrent_layer_count"
++        OUTPUT_LAYER_COUNT                = "{arch}.output_layer_count"
++        RECURRENT_KV_CACHE_MODE            = "{arch}.recurrent_kv_cache_mode"
++        LAYER_PATTERN                     = "{arch}.layer_pattern"
++        INIT_STD                          = "{arch}.init_std"
++        ALPHA_INIT                        = "{arch}.alpha_init"
++        GATE_INIT                         = "{arch}.gate_init"
+         SKIP_LOOP_FINAL_NORM              = "{arch}.skip_loop_final_norm"
+         HASH_LAYER_COUNT                  = "{arch}.hash_layer_count"
+         ACTIVATION_SPARSITY_SCALE         = "{arch}.activation_sparsity_scale"
+@@ -288,6 +296,8 @@ class Keys:
+         DIMENSION_SECTIONS        = "{arch}.rope.dimension_sections"
+         SECTION_ORDER             = "{arch}.rope.section_order"
+         FREQ_BASE                 = "{arch}.rope.freq_base"
++        FREQ_BASE_2               = "{arch}.rope.freq_base_2"
++        PROFILE                   = "{arch}.rope.profile"
+         FREQ_BASE_SPATIAL         = "{arch}.rope.freq_base_spatial"
+         FREQ_BASE_SWA             = "{arch}.rope.freq_base_swa"
+         SCALING_TYPE              = "{arch}.rope.scaling.type"
+@@ -608,6 +618,7 @@ class GGUFType:
+ 
+ 
+ class MODEL_ARCH(IntEnum):
++    DORY             = auto()
+     MMPROJ           = auto() # dummy arch for mmproj
+     LLAMA            = auto()
+     LLAMA4           = auto()
+@@ -806,6 +817,12 @@ class VISION_PROJECTOR_TYPE(IntEnum):
+ 
+ 
+ class MODEL_TENSOR(IntEnum):
++    RESIDUAL_ALPHA       = auto()
++    ATTN_QK_SCALE        = auto()
++    ATTN_GATE_SCALE      = auto()
++    FFN_GATE_SCALE       = auto()
++    FFN_UP_SCALE         = auto()
++    OUTPUT_SCALE         = auto()
+     TOKEN_EMBD           = auto()
+     TOKEN_EMBD_NORM      = auto()
+     TOKEN_EMBD_PROJ      = auto()
+@@ -1624,6 +1641,7 @@ class MODEL_TENSOR(IntEnum):
+ 
+ 
+ MODEL_ARCH_NAMES: dict[MODEL_ARCH, str] = {
++    MODEL_ARCH.DORY:             "dory",
+     MODEL_ARCH.MMPROJ:           "clip", # dummy arch for mmproj files (tools/mtmd)
+     MODEL_ARCH.LLAMA:            "llama",
+     MODEL_ARCH.LLAMA4:           "llama4",
+@@ -1820,6 +1838,12 @@ VISION_PROJECTOR_TYPE_NAMES: dict[VISION_PROJECTOR_TYPE, str] = {
+ }
+ 
+ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
++    MODEL_TENSOR.RESIDUAL_ALPHA:            "blk.{bid}.residual_alpha",
++    MODEL_TENSOR.ATTN_QK_SCALE:             "blk.{bid}.attn_qk_scale",
++    MODEL_TENSOR.ATTN_GATE_SCALE:           "blk.{bid}.attn_gate_scale",
++    MODEL_TENSOR.FFN_GATE_SCALE:            "blk.{bid}.ffn_gate_scale",
++    MODEL_TENSOR.FFN_UP_SCALE:              "blk.{bid}.ffn_up_scale",
++    MODEL_TENSOR.OUTPUT_SCALE:              "output_scale",
+     MODEL_TENSOR.TOKEN_EMBD:                "token_embd",
+     MODEL_TENSOR.TOKEN_EMBD_NORM:           "token_embd_norm",
+     MODEL_TENSOR.TOKEN_EMBD_PROJ:           "token_embd_proj",
+@@ -2628,6 +2652,14 @@ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
+ }
+ 
+ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
++    MODEL_ARCH.DORY: [
++        MODEL_TENSOR.TOKEN_EMBD, MODEL_TENSOR.OUTPUT,
++        MODEL_TENSOR.ATTN_Q, MODEL_TENSOR.ATTN_K, MODEL_TENSOR.ATTN_V,
++        MODEL_TENSOR.ATTN_OUT, MODEL_TENSOR.ATTN_GATE,
++        MODEL_TENSOR.FFN_GATE, MODEL_TENSOR.FFN_UP, MODEL_TENSOR.FFN_DOWN,
++        MODEL_TENSOR.RESIDUAL_ALPHA, MODEL_TENSOR.ATTN_QK_SCALE, MODEL_TENSOR.ATTN_GATE_SCALE,
++        MODEL_TENSOR.FFN_GATE_SCALE, MODEL_TENSOR.FFN_UP_SCALE, MODEL_TENSOR.OUTPUT_SCALE,
++    ],
+     MODEL_ARCH.MMPROJ: [
+         MODEL_TENSOR.V_MMPROJ,
+         MODEL_TENSOR.V_MMPROJ_FC,
+@@ -7690,3 +7722,13 @@ KEY_TOKENIZER_FIM_SEP_ID = Keys.Tokenizer.FIM_SEP_ID
+ KEY_TOKENIZER_PREFIX_ID  = Keys.Tokenizer.PREFIX_ID
+ KEY_TOKENIZER_SUFFIX_ID  = Keys.Tokenizer.SUFFIX_ID
+ KEY_TOKENIZER_MIDDLE_ID  = Keys.Tokenizer.MIDDLE_ID
++
++# These Dory scale vectors are cast to F32 by the graph before arithmetic.
++DORY_SCALE_TENSORS = (
++    MODEL_TENSOR.RESIDUAL_ALPHA,
++    MODEL_TENSOR.ATTN_QK_SCALE,
++    MODEL_TENSOR.ATTN_GATE_SCALE,
++    MODEL_TENSOR.FFN_GATE_SCALE,
++    MODEL_TENSOR.FFN_UP_SCALE,
++    MODEL_TENSOR.OUTPUT_SCALE,
++)
+diff --git a/gguf-py/gguf/gguf_writer.py b/gguf-py/gguf/gguf_writer.py
+index 08c8d2f..fb003c6 100644
+--- a/gguf-py/gguf/gguf_writer.py
++++ b/gguf-py/gguf/gguf_writer.py
+@@ -1041,6 +1041,30 @@ class GGUFWriter:
+     def add_num_loops(self, count: int) -> None:
+         self.add_uint32(Keys.LLM.NUM_LOOPS.format(arch=self.arch), count)
+ 
++    def add_input_layer_count(self, count: int) -> None:
++        self.add_uint32(Keys.LLM.INPUT_LAYER_COUNT.format(arch=self.arch), count)
++
++    def add_recurrent_layer_count(self, count: int) -> None:
++        self.add_uint32(Keys.LLM.RECURRENT_LAYER_COUNT.format(arch=self.arch), count)
++
++    def add_output_layer_count(self, count: int) -> None:
++        self.add_uint32(Keys.LLM.OUTPUT_LAYER_COUNT.format(arch=self.arch), count)
++
++    def add_recurrent_kv_cache_mode(self, value: str) -> None:
++        self.add_string(Keys.LLM.RECURRENT_KV_CACHE_MODE.format(arch=self.arch), value)
++
++    def add_layer_pattern(self, value: str) -> None:
++        self.add_string(Keys.LLM.LAYER_PATTERN.format(arch=self.arch), value)
++
++    def add_init_std(self, value: float) -> None:
++        self.add_float32(Keys.LLM.INIT_STD.format(arch=self.arch), value)
++
++    def add_alpha_init(self, value: float) -> None:
++        self.add_float32(Keys.LLM.ALPHA_INIT.format(arch=self.arch), value)
++
++    def add_gate_init(self, value: float) -> None:
++        self.add_float32(Keys.LLM.GATE_INIT.format(arch=self.arch), value)
++
+     def add_skip_loop_final_norm(self, value: bool) -> None:
+         self.add_bool(Keys.LLM.SKIP_LOOP_FINAL_NORM.format(arch=self.arch), value)
+ 
+@@ -1276,6 +1300,12 @@ class GGUFWriter:
+     def add_rope_freq_base(self, value: float) -> None:
+         self.add_float32(Keys.Rope.FREQ_BASE.format(arch=self.arch), value)
+ 
++    def add_rope_freq_base_2(self, value: float) -> None:
++        self.add_float32(Keys.Rope.FREQ_BASE_2.format(arch=self.arch), value)
++
++    def add_rope_profile(self, value: Sequence[int]) -> None:
++        self.add_array(Keys.Rope.PROFILE.format(arch=self.arch), value)
++
+     def add_rope_freq_base_spatial(self, value: float) -> None:
+         self.add_float32(Keys.Rope.FREQ_BASE_SPATIAL.format(arch=self.arch), value)
+ 
+diff --git a/gguf-py/gguf/tensor_mapping.py b/gguf-py/gguf/tensor_mapping.py
+index c0bbfde..72f7b53 100644
+--- a/gguf-py/gguf/tensor_mapping.py
++++ b/gguf-py/gguf/tensor_mapping.py
+@@ -7,6 +7,7 @@ from .constants import MODEL_ARCH, MODEL_TENSOR, MODEL_TENSORS, TENSOR_NAMES
+ 
+ class TensorNameMap:
+     mappings_cfg: dict[MODEL_TENSOR, tuple[str, ...]] = {
++        MODEL_TENSOR.OUTPUT_SCALE: ("lm_head.logit_scale",),
+         # Token embeddings
+         MODEL_TENSOR.TOKEN_EMBD: (
+             "gpt_neox.embed_in",                         # gptneox
+@@ -234,6 +235,11 @@ class TensorNameMap:
+     }
+ 
+     block_mappings_cfg: dict[MODEL_TENSOR, tuple[str, ...]] = {
++        MODEL_TENSOR.RESIDUAL_ALPHA: ("backbone.layers.{bid}.attn_alpha", "backbone.layers.{bid}.mlp_alpha"),
++        MODEL_TENSOR.ATTN_QK_SCALE: ("backbone.layers.{bid}.mixer.sqk",),
++        MODEL_TENSOR.ATTN_GATE_SCALE: ("backbone.layers.{bid}.mixer.s_gate",),
++        MODEL_TENSOR.FFN_GATE_SCALE: ("backbone.layers.{bid}.mixer.suv_gate",),
++        MODEL_TENSOR.FFN_UP_SCALE: ("backbone.layers.{bid}.mixer.suv_up",),
+         # Attention norm
+         MODEL_TENSOR.ATTN_NORM: (
+             "layers.{bid}.mixer_connection.norm",                   # metis16
+@@ -314,6 +320,7 @@ class TensorNameMap:
+ 
+         # Attention query
+         MODEL_TENSOR.ATTN_Q: (
++            "backbone.layers.{bid}.mixer.q_proj",  # dory
+             "model.layers.{bid}.self_attn.q_proj",                       # llama-hf nemotron olmoe olmo2 phimoe
+             "model.layers.{bid}.attention.q_proj",                       # bailingmoe3
+             "layers.{bid}.self_attn.q_proj",                             # embeddinggemma
+@@ -336,6 +343,7 @@ class TensorNameMap:
+ 
+         # Attention key
+         MODEL_TENSOR.ATTN_K: (
++            "backbone.layers.{bid}.mixer.k_proj",  # dory
+             "model.layers.{bid}.self_attn.k_proj",                     # llama-hf nemotron olmoe olmo2 phimoe
+             "model.layers.{bid}.attention.k_proj",                     # bailingmoe3
+             "layers.{bid}.self_attn.k_proj",                           # embeddinggemma
+@@ -359,6 +367,7 @@ class TensorNameMap:
+ 
+         # Attention value
+         MODEL_TENSOR.ATTN_V: (
++            "backbone.layers.{bid}.mixer.v_proj",  # dory
+             "model.layers.{bid}.self_attn.v_proj",                       # llama-hf nemotron olmoe olmo2 phimoe
+             "model.layers.{bid}.attention.v_proj",                       # bailingmoe3
+             "layers.{bid}.self_attn.v_proj",                             # embeddinggemma
+@@ -381,6 +390,7 @@ class TensorNameMap:
+ 
+         # Attention output
+         MODEL_TENSOR.ATTN_OUT: (
++            "backbone.layers.{bid}.mixer.o_proj",  # dory
+             "model.lilicorr.layers.{bid}.attn.out_proj",                    # lilicorr
+             "gpt_neox.layers.{bid}.attention.dense",                        # gptneox
+             "transformer.h.{bid}.attn.c_proj",                              # gpt2 refact qwen jais
+@@ -460,6 +470,7 @@ class TensorNameMap:
+         ),
+ 
+         MODEL_TENSOR.ATTN_GATE: (
++            "backbone.layers.{bid}.mixer.g_proj",  # dory
+             "model.layers.{bid}.self_attn.gate_proj", # afmoe muse-glimmer
+             "model.layers.{bid}.linear_attn.in_proj_z",  # qwen3.5
+             "layers.{bid}.linear_attn.in_proj_z",        # qwen3.5 text
+@@ -722,6 +733,7 @@ class TensorNameMap:
+ 
+         # Feed-forward up
+         MODEL_TENSOR.FFN_UP: (
++            "backbone.layers.{bid}.mixer.up_proj",  # dory
+             "model.lilicorr.layers.{bid}.mlp.up_proj",                # lilicorr
+             "model.lilicorr.feature_mlp.{bid}.up_proj",               # lilicorr
+             "gpt_neox.layers.{bid}.mlp.dense_h_to_4h",                # gptneox
+@@ -803,6 +815,7 @@ class TensorNameMap:
+ 
+         # Feed-forward gate
+         MODEL_TENSOR.FFN_GATE: (
++            "backbone.layers.{bid}.mixer.gate_proj",  # dory
+             "model.layers.{bid}.mlp.gate_proj",               # llama-hf refact olmo2
+             "layers.{bid}.mlp.gate_proj",                     # embeddinggemma
+             "layers.{bid}.feed_forward.w1",                   # llama-pth
+@@ -960,6 +973,7 @@ class TensorNameMap:
+ 
+         # Feed-forward down
+         MODEL_TENSOR.FFN_DOWN: (
++            "backbone.layers.{bid}.mixer.down_proj",  # dory
+             "model.lilicorr.layers.{bid}.mlp.down_proj",              # lilicorr
+             "model.lilicorr.feature_mlp.{bid}.down_proj",             # lilicorr
+             "gpt_neox.layers.{bid}.mlp.dense_4h_to_h",                # gptneox
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index 6d87396..37ce54c 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -7,6 +7,7 @@
+ #include <vector>
+ 
+ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
++    { LLM_ARCH_DORY,             "dory"             },
+     { LLM_ARCH_CLIP,             "clip"             }, // dummy, only used by llama-quantize
+     { LLM_ARCH_LLAMA,            "llama"            },
+     { LLM_ARCH_LLAMA4,           "llama4"           },
+@@ -282,6 +283,16 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_INTERLEAVE_MOE_LAYER_STEP,         "%s.interleave_moe_layer_step"         },
+     { LLM_KV_FULL_ATTENTION_INTERVAL,           "%s.full_attention_interval"           },
+     { LLM_KV_NUM_LOOPS,                         "%s.num_loops"                         },
++    { LLM_KV_INPUT_LAYER_COUNT,                 "%s.input_layer_count"                 },
++    { LLM_KV_RECURRENT_LAYER_COUNT,             "%s.recurrent_layer_count"             },
++    { LLM_KV_OUTPUT_LAYER_COUNT,                "%s.output_layer_count"                },
++    { LLM_KV_RECURRENT_KV_CACHE_MODE,           "%s.recurrent_kv_cache_mode"           },
++    { LLM_KV_LAYER_PATTERN,                     "%s.layer_pattern"                     },
++    { LLM_KV_ROPE_PROFILE,                      "%s.rope.profile"                      },
++    { LLM_KV_ROPE_FREQ_BASE_2,                  "%s.rope.freq_base_2"                  },
++    { LLM_KV_INIT_STD,                          "%s.init_std"                          },
++    { LLM_KV_ALPHA_INIT,                        "%s.alpha_init"                        },
++    { LLM_KV_GATE_INIT,                         "%s.gate_init"                         },
+     { LLM_KV_SKIP_LOOP_FINAL_NORM,              "%s.skip_loop_final_norm"              },
+     { LLM_KV_HRM_LAYERS_PER_STACK,              "%s.hrm.layers_per_stack"              },
+     { LLM_KV_HRM_H_CYCLES,                      "%s.hrm.h_cycles"                      },
+@@ -538,6 +549,12 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+ };
+ 
+ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
++    { LLM_TENSOR_RESIDUAL_ALPHA,                         "blk.%d.residual_alpha" },
++    { LLM_TENSOR_ATTN_QK_SCALE,                          "blk.%d.attn_qk_scale" },
++    { LLM_TENSOR_ATTN_GATE_SCALE,                        "blk.%d.attn_gate_scale" },
++    { LLM_TENSOR_FFN_GATE_SCALE,                         "blk.%d.ffn_gate_scale" },
++    { LLM_TENSOR_FFN_UP_SCALE,                           "blk.%d.ffn_up_scale" },
++    { LLM_TENSOR_OUTPUT_SCALE,                           "output_scale" },
+     { LLM_TENSOR_TOKEN_EMBD,                             "token_embd" },
+     { LLM_TENSOR_OUTPUT_NORM,                            "output_norm" },
+     { LLM_TENSOR_OUTPUT_NORM_LFM2,                       "token_embd_norm" }, // fix for wrong tensor name
+@@ -967,6 +984,12 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+ // example: https://github.com/ggml-org/llama.cpp/pull/17548
+ //
+ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
++    {LLM_TENSOR_RESIDUAL_ALPHA,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_CPY}},
++    {LLM_TENSOR_ATTN_QK_SCALE,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_CPY}},
++    {LLM_TENSOR_ATTN_GATE_SCALE,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_CPY}},
++    {LLM_TENSOR_FFN_GATE_SCALE,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_CPY}},
++    {LLM_TENSOR_FFN_UP_SCALE,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_CPY}},
++    {LLM_TENSOR_OUTPUT_SCALE,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_CPY}},
+     {LLM_TENSOR_TOKEN_EMBD,                 {LLM_TENSOR_LAYER_INPUT,     GGML_OP_GET_ROWS}},
+     {LLM_TENSOR_POS_EMBD,                   {LLM_TENSOR_LAYER_INPUT,     GGML_OP_GET_ROWS}},
+     {LLM_TENSOR_TOKEN_TYPES,                {LLM_TENSOR_LAYER_INPUT,     GGML_OP_GET_ROWS}},
+@@ -1560,6 +1583,7 @@ bool llm_arch_supports_mixed_batch(const llm_arch & arch) {
+ 
+ bool llm_arch_supports_sm_tensor(const llm_arch & arch) {
+     switch (arch) {
++        case LLM_ARCH_DORY:
+         case LLM_ARCH_CLOVER_MOE:
+         case LLM_ARCH_ZAYA1:
+         case LLM_ARCH_GROK:
+@@ -1608,6 +1632,7 @@ bool llm_arch_supports_sm_tensor(const llm_arch & arch) {
+ 
+ bool llama_arch_supports_save(llm_arch arch) {
+     switch (arch) {
++        case LLM_ARCH_DORY: // physical weights and virtual cache slots use different counts
+         case LLM_ARCH_SENSENOVA_U1:
+         case LLM_ARCH_GEMMA3N:
+         case LLM_ARCH_BITNET:
+diff --git a/src/llama-arch.h b/src/llama-arch.h
+index 6a97842..0fe7ad5 100644
+--- a/src/llama-arch.h
++++ b/src/llama-arch.h
+@@ -11,6 +11,7 @@
+ //
+ 
+ enum llm_arch {
++    LLM_ARCH_DORY,
+     LLM_ARCH_CLIP,
+     LLM_ARCH_LLAMA,
+     LLM_ARCH_LLAMA4,
+@@ -286,6 +287,16 @@ enum llm_kv {
+     LLM_KV_INTERLEAVE_MOE_LAYER_STEP,
+     LLM_KV_FULL_ATTENTION_INTERVAL,
+     LLM_KV_NUM_LOOPS,
++    LLM_KV_INPUT_LAYER_COUNT,
++    LLM_KV_RECURRENT_LAYER_COUNT,
++    LLM_KV_OUTPUT_LAYER_COUNT,
++    LLM_KV_RECURRENT_KV_CACHE_MODE,
++    LLM_KV_LAYER_PATTERN,
++    LLM_KV_ROPE_PROFILE,
++    LLM_KV_ROPE_FREQ_BASE_2,
++    LLM_KV_INIT_STD,
++    LLM_KV_ALPHA_INIT,
++    LLM_KV_GATE_INIT,
+     LLM_KV_SKIP_LOOP_FINAL_NORM,
+     LLM_KV_HRM_LAYERS_PER_STACK,
+     LLM_KV_HRM_H_CYCLES,
+@@ -541,6 +552,12 @@ enum llm_kv {
+ };
+ 
+ enum llm_tensor {
++    LLM_TENSOR_RESIDUAL_ALPHA,
++    LLM_TENSOR_ATTN_QK_SCALE,
++    LLM_TENSOR_ATTN_GATE_SCALE,
++    LLM_TENSOR_FFN_GATE_SCALE,
++    LLM_TENSOR_FFN_UP_SCALE,
++    LLM_TENSOR_OUTPUT_SCALE,
+     LLM_TENSOR_TOKEN_EMBD,
+     LLM_TENSOR_TOKEN_EMBD_NORM,
+     LLM_TENSOR_TOKEN_EMBD_PROJ,
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 90df5ca..4e7e7ae 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -574,7 +574,7 @@ llama_context::llama_context(
+         // enabling pipeline parallelism in the scheduler increases memory usage, so it is only done when necessary
+         bool pipeline_parallel =
+             model.n_devices() > 1 &&
+-            model.n_gpu_layers() > model.hparams.n_layer_all &&
++            model.n_gpu_layers() > model.n_layer_physical() &&
+             model.split_mode() == LLAMA_SPLIT_MODE_LAYER &&
+             cparams.offload_kqv &&
+             !model.has_tensor_overrides() &&
+@@ -3258,7 +3258,7 @@ llm_graph_cb llama_context::graph_get_cb() const {
+         // - norm may be automatically assigned to the backend of the previous layer, increasing data transfer between backends
+         // - force the last op of the layer on the specified backend to avoid running it on the backend of the next layer due to scheduling
+         // FIXME: fix in ggml_backend_sched
+-        const bool full_offload = model.n_gpu_layers() > model.hparams.n_layer_all;
++        const bool full_offload = model.n_gpu_layers() > model.n_layer_physical();
+         if (ubatch.n_tokens < 32 || full_offload) {
+             if (il != -1 && (strcmp(name, "norm") == 0 || strcmp(name, "l_last") == 0)) {
+                 const auto & dev_layer = model.dev_layer(il);
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index b8b7fba..b27a2b8 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -12,6 +12,9 @@
+ #include <string>
+ #include <vector>
+ 
++// Physical weight blocks, excluding MTP, for offload fitting. Repeated executions do not add weights.
++LLAMA_API int32_t llama_model_n_layer_physical(const struct llama_model * model);
++
+ //
+ // llama architecture queries
+ //
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index fbe422a..a8dd1f0 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1223,6 +1223,10 @@ void llama_kv_cache::apply_ubatch(const slot_info & sinfo, const llama_ubatch &
+ }
+ 
+ bool llama_kv_cache::get_can_shift() const {
++    // Dory's learned query scales follow RoPE, so cached hidden states depend on absolute positions.
++    if (model.arch == LLM_ARCH_DORY) {
++        return false;
++    }
+     // Step35 uses per-layer RoPE dims; K-shift assumes a single global n_rot.
+     if (model.arch == LLM_ARCH_STEP35) {
+         return false;
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index 808fb44..33eb3e1 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -416,6 +416,7 @@ namespace GGUFMeta {
+     template bool llama_model_loader::get_arr<std::vector<int32_t>>(enum llm_kv kid, std::vector<int32_t> & result, bool required);
+     template bool llama_model_loader::get_arr<std::array<uint32_t, LLAMA_MAX_LAYERS>>(enum llm_kv kid, std::array<uint32_t, LLAMA_MAX_LAYERS> & result, bool required);
+     template bool llama_model_loader::get_arr<std::vector<uint32_t>>(enum llm_kv kid, std::vector<uint32_t> & result, bool required);
++    template bool llama_model_loader::get_arr<uint32_t>(const std::string & key, std::vector<uint32_t> & result, bool required);
+     template bool llama_model_loader::get_arr<std::vector<uint64_t>>(enum llm_kv kid, std::vector<uint64_t> & result, bool required);
+     template bool llama_model_loader::get_arr<std::array<uint64_t, LLAMA_MAX_PLE_NGRAM>>(enum llm_kv kid, std::array<uint64_t, LLAMA_MAX_PLE_NGRAM> & result, bool required);
+     template bool llama_model_loader::get_arr<std::array<uint64_t, LLAMA_MAX_PLE_HEADS>>(enum llm_kv kid, std::array<uint64_t, LLAMA_MAX_PLE_HEADS> & result, bool required);
+@@ -1140,6 +1141,10 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
+                 ggml_tensor * b = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, n_embd_inp, w->ne[1], 1, 1);
+                 op_tensor = ggml_im2col(ctx, w, b, 1, 0, 0, 0, 1, 0, false, GGML_TYPE_F16);
+             } break;
++        case GGML_OP_CPY:
++            {
++                op_tensor = ggml_cast(ctx, w, GGML_TYPE_F32);
++            } break;
+         case GGML_OP_SCALE:
+             {
+                 op_tensor = ggml_scale(ctx, w, 1.0f);
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 1a9cb17..8253bfe 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -44,6 +44,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
+     switch (arch) {
+         case LLM_ARCH_CLIP:
+             return new llama_model_clip(params);
++        case LLM_ARCH_DORY:
++            return new llama_model_dory(params);
+         case LLM_ARCH_LLAMA:
+             return new llama_model_llama(params);
+         case LLM_ARCH_LLAMA4:
+@@ -1730,6 +1732,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     const auto & tensor_split = params.tensor_split;
+ 
+     const int n_layer_all = hparams.n_layer_all;
++    const int n_layer_physical = this->n_layer_physical();
+     const int n_gpu_layers = this->n_gpu_layers();
+ 
+     const bool use_mmap_buffer = true;
+@@ -1813,8 +1816,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         splits[i] = split_sum != 0.0f ? splits[i] / split_sum : float(i + 1) / n_devices();
+     }
+ 
+-    const int i_gpu_start = std::max(n_layer_all + 1 - n_gpu_layers, 0);
+-    const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_all + 1);
++    const int i_gpu_start = std::max(n_layer_physical + 1 - n_gpu_layers, 0);
++    const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_physical + 1);
+     auto get_layer_buft_list = [&](int il) -> llama_model::impl::layer_dev {
+         const bool is_swa = il < n_layer_all && hparams.is_swa(il);
+         if (il < i_gpu_start || (il - i_gpu_start) >= act_gpu_layers) {
+@@ -1832,13 +1835,13 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     pimpl->dev_input = { cpu_dev, &pimpl->cpu_buft_list };
+ 
+     // assign the repeating layers to the devices according to the splits
+-    pimpl->dev_layer.resize(n_layer_all);
+-    for (int il = 0; il < n_layer_all; ++il) {
++    pimpl->dev_layer.resize(n_layer_physical);
++    for (int il = 0; il < n_layer_physical; ++il) {
+         pimpl->dev_layer[il] = get_layer_buft_list(il);
+     }
+ 
+     // assign the output layer
+-    pimpl->dev_output = get_layer_buft_list(n_layer_all);
++    pimpl->dev_output = get_layer_buft_list(n_layer_physical);
+ 
+     const auto TENSOR_NOT_REQUIRED = llama_model_loader::TENSOR_NOT_REQUIRED;
+ 
+@@ -2199,7 +2202,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     }
+ 
+     if (llama_supports_gpu_offload()) {
+-        const int n_gpu = std::min(n_gpu_layers, n_layer_all);
++        const int n_gpu = std::min(n_gpu_layers, n_layer_physical);
+ 
+         int n_repeating = n_gpu;
+         if (n_repeating > 0) {
+@@ -2208,8 +2211,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         }
+         LLAMA_LOG_INFO("%s: offloading %d repeating layers to GPU\n", __func__, n_repeating);
+ 
+-        const int max_backend_supported_layers = n_layer_all + 1;
+-        const int max_offloadable_layers       = n_layer_all + 1;
++        const int max_backend_supported_layers = n_layer_physical + 1;
++        const int max_offloadable_layers       = n_layer_physical + 1;
+ 
+         LLAMA_LOG_INFO("%s: offloaded %d/%d layers to GPU\n", __func__, std::min(n_gpu_layers, max_offloadable_layers), max_backend_supported_layers);
+     }
+@@ -2637,7 +2640,7 @@ const float * llama_model::tensor_split() const {
+ 
+ uint32_t llama_model::n_gpu_layers() const {
+     // note: plus 1 for the "output" layer
+-    return params.n_gpu_layers >= 0 ? params.n_gpu_layers : hparams.n_layer_all + 1;
++    return params.n_gpu_layers >= 0 ? params.n_gpu_layers : n_layer_physical() + 1;
+ }
+ 
+ llama_split_mode llama_model::split_mode() const {
+@@ -2898,7 +2901,7 @@ void llama_model::print_info() const {
+ }
+ 
+ ggml_backend_dev_t llama_model::dev_layer(int il) const {
+-    return pimpl->dev_layer.at(il).dev;
++    return pimpl->dev_layer.at(layer_physical(il)).dev;
+ }
+ 
+ ggml_backend_dev_t llama_model::dev_output() const {
+@@ -2947,7 +2950,7 @@ static ggml_backend_buffer_type_t select_buft(const buft_list_t & buft_list, con
+ 
+ ggml_backend_buffer_type_t llama_model::select_buft(int il) const {
+     return ::select_buft(
+-            *pimpl->dev_layer.at(il).buft_list,
++            *pimpl->dev_layer.at(layer_physical(il)).buft_list,
+             [&](ggml_context * ctx) {
+                 ggml_tensor * cur = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, hparams.n_embd);
+                 ggml_tensor * layer_dir = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, hparams.n_embd);
+@@ -3535,6 +3538,13 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                     llama_memory_i::layer_reuse_cb reuse = nullptr;
+                     llama_kv_cache::layer_share_cb share = nullptr;
+ 
++                    if (arch == LLM_ARCH_DORY) {
++                        filter = [&](uint32_t il) {
++                            const auto & dory = static_cast<const llama_model_dory &>(*this);
++                            return hparams.n_head_kv(il) > 0 && dory.cache_layer[il] == (int) il;
++                        };
++                    }
++
+                     if (arch == LLM_ARCH_GEMMA3N || arch == LLM_ARCH_GEMMA4) {
+                         reuse = [&](int32_t il) -> int32_t {
+                             return hparams.has_kv(il) ? -1 : (int32_t) hparams.kv_source(il);
+@@ -3717,6 +3727,10 @@ int32_t llama_model_n_layer(const llama_model * model) {
+     return model->hparams.n_layer();
+ }
+ 
++int32_t llama_model_n_layer_physical(const llama_model * model) {
++    return model->n_layer_physical() - model->hparams.n_layer_nextn;
++}
++
+ int32_t llama_model_n_layer_nextn(const llama_model * model) {
+     return model->hparams.n_layer_nextn;
+ }
+@@ -3877,6 +3891,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
+             return LLAMA_ROPE_TYPE_NORM;
+ 
+         // the pairs of head values are offset by n_rot/2
++        case LLM_ARCH_DORY:
+         case LLM_ARCH_FALCON:
+         case LLM_ARCH_FALCON_H1:
+         case LLM_ARCH_GROK:
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 45d0521..ac1dc61 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1043,6 +1043,10 @@ struct llama_model {
+     llama_split_mode split_mode() const;
+     bool no_alloc() const;
+ 
++    // Weight placement uses physical blocks; graph and KV indices use execution layers.
++    virtual uint32_t n_layer_physical() const { return hparams.n_layer_all; }
++    virtual int layer_physical(int il) const { return il; }
++
+     std::map<ggml_backend_buffer_type_t, size_t> memory_breakdown() const;
+ 
+     // total number of parameters in the model
+diff --git a/src/models/dory.cpp b/src/models/dory.cpp
+new file mode 100644
+index 0000000..e51889a
+--- /dev/null
++++ b/src/models/dory.cpp
+@@ -0,0 +1,207 @@
++#include "models.h"
++
++#include <stdexcept>
++
++void llama_model_dory::load_arch_hparams(llama_model_loader & ml) {
++    ml.get_key(LLM_KV_INPUT_LAYER_COUNT, n_input);
++    ml.get_key(LLM_KV_RECURRENT_LAYER_COUNT, n_recurrent);
++    ml.get_key(LLM_KV_OUTPUT_LAYER_COUNT, n_output);
++    ml.get_key(LLM_KV_NUM_LOOPS, n_loops);
++    ml.get_key(LLM_KV_RECURRENT_KV_CACHE_MODE, recurrent_kv_cache_mode, false);
++    if (recurrent_kv_cache_mode != "per_loop" && recurrent_kv_cache_mode != "last_loop") {
++        throw std::runtime_error("Dory recurrent_kv_cache_mode must be per_loop or last_loop");
++    }
++    ml.get_key(LLM_KV_LAYER_PATTERN, pattern);
++    uint32_t n_profile = 0;
++    ml.get_arr_n(LLM_KV_ROPE_PROFILE, n_profile);
++    if (n_profile > LLAMA_MAX_LAYERS) {
++        throw std::runtime_error("Dory RoPE profile is too large");
++    }
++    ml.get_arr(LLM_KV_ROPE_PROFILE, profile);
++    ml.get_key(LLM_KV_INIT_STD, init_std);
++    ml.get_key(LLM_KV_ALPHA_INIT, alpha_init);
++    ml.get_key(LLM_KV_GATE_INIT, gate_init);
++    ml.get_key(LLM_KV_ROPE_FREQ_BASE, theta_1);
++    ml.get_key(LLM_KV_ROPE_FREQ_BASE_2, theta_2);
++    ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW, hparams.n_swa);
++
++    const uint64_t n_physical = uint64_t(n_input) + n_recurrent + n_output;
++    const uint64_t n_virtual = uint64_t(n_input) + uint64_t(n_recurrent)*n_loops + n_output;
++    if (!n_input || !n_recurrent || !n_output || !n_loops || n_loops > 4 ||
++            n_virtual > LLAMA_MAX_LAYERS || n_physical != hparams.n_layer_all ||
++            pattern.size() != n_physical || profile.size() != n_physical ||
++            pattern.find_first_not_of("S*-") != std::string::npos ||
++            !(init_std > 0 && std::isfinite(init_std)) ||
++            !(alpha_init > 0 && std::isfinite(alpha_init)) ||
++            !(gate_init > 0 && std::isfinite(gate_init)) ||
++            !(theta_1 > 0 && std::isfinite(theta_1)) || !(theta_2 > 0 && std::isfinite(theta_2)) ||
++            !hparams.n_swa || pattern.find('S') == std::string::npos || pattern.find('*') == std::string::npos) {
++        throw std::runtime_error("unsupported or invalid Dory recurrence metadata");
++    }
++    const auto nh = hparams.n_head(0);
++    const auto nk = hparams.n_head_kv(0);
++    if (!nh || !nk || nh % nk || !hparams.n_embd_head_k() ||
++            hparams.n_embd_head_k() != hparams.n_embd_head_v() || hparams.n_rot() != hparams.n_embd_head_k()) {
++        throw std::runtime_error("invalid Dory attention dimensions");
++    }
++    const auto nf = hparams.n_ff(0);
++    if (!nf) {
++        throw std::runtime_error("invalid Dory feed-forward dimension");
++    }
++    for (auto p : profile) {
++        if (p < 1 || p > 2) {
++            throw std::runtime_error("invalid Dory RoPE profile");
++        }
++    }
++    for (uint32_t i = 0; i < n_input; ++i) {
++        physical.push_back(i);
++    }
++    for (uint32_t k = 0; k < n_loops; ++k) {
++        for (uint32_t i = 0; i < n_recurrent; ++i) {
++            physical.push_back(n_input + i);
++        }
++    }
++    for (uint32_t i = 0; i < n_output; ++i) {
++        physical.push_back(n_input + n_recurrent + i);
++    }
++    hparams.n_layer_all = n_virtual;
++    hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
++    hparams.rope_freq_base_train_swa = theta_2;
++    for (uint32_t il = 0; il < n_virtual; ++il) {
++        const uint32_t p = physical[il];
++        const bool recurrent = p >= n_input && p < n_input + n_recurrent;
++        cache_layer.push_back(recurrent && recurrent_kv_cache_mode == "last_loop" ? p : il);
++        hparams.n_head_arr[il] = nh;
++        hparams.n_head_kv_arr[il] = pattern[p] == '-' ? 0 : nk;
++        hparams.n_ff_arr[il] = nf;
++        hparams.is_swa_impl[il] = pattern[p] == 'S';
++        hparams.rope_pattern[il] = profile[p] != 0 && pattern[p] != '-';
++    }
++    type = LLM_TYPE_UNKNOWN;
++}
++
++void llama_model_dory::load_arch_tensors(llama_model_loader &) {
++    LLAMA_LOAD_LOCALS;
++    tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0);
++    output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), {n_embd, n_vocab}, 0);
++    logit_scale = create_tensor(tn(LLM_TENSOR_OUTPUT_SCALE, "weight"), {n_vocab}, 0);
++    scale.resize(n_layer);
++    std::vector<int> first(pattern.size(), -1);
++    for (int il = 0; il < n_layer; ++il) {
++        const int p = physical[il];
++        if (first[p] >= 0) {
++            layers[il] = layers[first[p]];
++            scale[il] = scale[first[p]];
++            continue;
++        }
++        first[p] = il;
++        auto & l = layers[il];
++        auto & s = scale[il];
++        s.alpha = create_tensor(tn(LLM_TENSOR_RESIDUAL_ALPHA, "weight", p), {n_embd}, 0);
++        if (pattern[p] == '-') {
++            l.ffn_gate = create_tensor(tn(LLM_TENSOR_FFN_GATE, "weight", p), {n_embd, n_ff}, 0);
++            l.ffn_up = create_tensor(tn(LLM_TENSOR_FFN_UP, "weight", p), {n_embd, n_ff}, 0);
++            l.ffn_down = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", p), {n_ff, n_embd}, 0);
++            s.suv_gate = create_tensor(tn(LLM_TENSOR_FFN_GATE_SCALE, "weight", p), {n_ff}, 0);
++            s.suv_up = create_tensor(tn(LLM_TENSOR_FFN_UP_SCALE, "weight", p), {n_ff}, 0);
++        } else {
++            const int64_t nq = n_head * n_embd_head_k;
++            const int64_t nkv = hparams.n_head_kv(il) * n_embd_head_k;
++            l.wq = create_tensor(tn(LLM_TENSOR_ATTN_Q, "weight", p), {n_embd, nq}, 0);
++            l.wk = create_tensor(tn(LLM_TENSOR_ATTN_K, "weight", p), {n_embd, nkv}, 0);
++            l.wv = create_tensor(tn(LLM_TENSOR_ATTN_V, "weight", p), {n_embd, nkv}, 0);
++            l.wo = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "weight", p), {nq, n_embd}, 0);
++            l.wqkv_gate = create_tensor(tn(LLM_TENSOR_ATTN_GATE, "weight", p), {n_embd, nq}, 0);
++            s.sqk = create_tensor(tn(LLM_TENSOR_ATTN_QK_SCALE, "weight", p), {nq}, 0);
++            s.gate = create_tensor(tn(LLM_TENSOR_ATTN_GATE_SCALE, "weight", p), {nq}, 0);
++        }
++    }
++    // F32 weights need F32 activation inputs through the recurrent normalization.
++    for (const auto & l : layers) {
++        for (auto * w : {l.wq, l.wk, l.wv, l.wo, l.wqkv_gate, l.ffn_gate, l.ffn_up, l.ffn_down, output}) {
++            if (w && w->type == GGML_TYPE_F32) {
++                prec_policy.prec_src1.emplace(w, GGML_PREC_F32);
++            }
++        }
++    }
++
++}
++
++llama_rope_params llama_model_dory::get_rope_params(const llama_cparams & cparams, int il) const {
++    auto res = llama_model::get_rope_params(cparams, il);
++    // RoPE profiles are independent of the attention window in legacy GGUFs.
++    res.freq_base = profile[physical[il]] == 2 ? theta_2 : cparams.rope_freq_base;
++    res.freq_scale = cparams.rope_freq_scale;
++    return res;
++}
++
++std::unique_ptr<llm_graph_context> llama_model_dory::build_arch_graph(const llm_graph_params & params) const {
++    return std::make_unique<graph>(*this, params);
++}
++
++llama_model_dory::graph::graph(const llama_model_dory & model, const llm_graph_params & params) : llm_graph_context(params) {
++    ggml_tensor * cur = build_inp_embd(model.tok_embd);
++    ggml_tensor * pos = build_inp_pos();
++    ggml_tensor * out_ids = build_inp_out_ids();
++    auto * attn = build_attn_inp_kv_iswa();
++    ggml_tensor * input_h = nullptr;
++    const int recurrent_end = model.n_input + model.n_recurrent * model.n_loops;
++    const auto norm = [&](ggml_tensor * x) { return build_gdn_l2_norm(ctx0, x, 1e-6f); };
++    const auto f32 = [&](ggml_tensor * x) { return x->type == GGML_TYPE_F32 ? x : ggml_cast(ctx0, x, GGML_TYPE_F32); };
++
++    for (int il = 0; il < n_layer; ++il) {
++        const int p = model.physical[il];
++        const auto & l = model.layers[il];
++        const auto & s = model.scale[il];
++        if (il == (int) model.n_input) {
++            input_h = cur;
++        }
++        if (il >= (int) model.n_input && il < recurrent_end && (il - model.n_input) % model.n_recurrent == 0) {
++            cur = norm(ggml_add(ctx0, cur, input_h));
++        }
++        ggml_tensor * residual = cur;
++        if (model.pattern[p] == '-') {
++            auto * g = build_lora_mm(l.ffn_gate, cur);
++            auto * u = build_lora_mm(l.ffn_up, cur);
++            g = ggml_mul(ctx0, g, ggml_scale(ctx0, f32(s.suv_gate), sqrtf(n_embd)));
++            u = ggml_mul(ctx0, u, ggml_scale(ctx0, f32(s.suv_up), sqrtf(n_embd)));
++            cur = norm(ggml_mul(ctx0, ggml_silu(ctx0, g), u));
++            cur = build_lora_mm(l.ffn_down, cur);
++        } else {
++            const auto hd = hparams.n_embd_head_k(il);
++            const auto nh = hparams.n_head(il);
++            const auto nk = hparams.n_head_kv(il);
++            auto [q, k, v] = build_qkv(l, cur, hd, nh, nk, il);
++            q = build_rope(q, pos, il);
++            k = build_rope(k, pos, il);
++            auto * sq = ggml_sqr(ctx0, ggml_scale(ctx0, f32(s.sqk), sqrtf(hd) / model.init_std));
++            q = ggml_mul(ctx0, norm(q), ggml_reshape_3d(ctx0, sq, hd, nh, 1));
++            k = norm(k);
++            auto * gate = build_lora_mm(l.wqkv_gate, cur);
++            auto * sg = ggml_sqr(ctx0, ggml_scale(ctx0, f32(s.gate), sqrtf(model.gate_init) / model.init_std));
++            gate = ggml_sigmoid(ctx0, ggml_mul(ctx0, gate, sg));
++            // Repeated writes replace only the current chunk; older tokens retain final-loop KV.
++            // this tree's build_attn takes an extra wo_s (output-weight scale) after wo_b
++            cur = build_attn(attn, nullptr, nullptr, nullptr, q, k, v, nullptr, nullptr, nullptr, 1.0f / sqrtf(hd), model.cache_layer[il]);
++            cur = norm(ggml_mul(ctx0, cur, gate));
++            cur = build_lora_mm(l.wo, cur);
++        }
++        auto * a = norm(residual);
++        auto * b = norm(cur);
++        auto * alpha = ggml_abs(ctx0, ggml_scale(ctx0, f32(s.alpha), model.alpha_init / model.init_std));
++        cur = norm(ggml_add(ctx0, a, ggml_mul(ctx0, ggml_sub(ctx0, b, a), alpha)));
++        if (il >= (int) model.n_input && il < recurrent_end && (il + 1 - model.n_input) % model.n_recurrent == 0) {
++            cur = norm(cur);
++        }
++        cb(cur, "l_out", il);
++    }
++    if (out_ids) {
++        cur = ggml_get_rows(ctx0, cur, out_ids);
++    }
++    res->t_embd = cur;
++    cb(cur, "result_norm", -1);
++    cur = build_lora_mm(model.output, cur);
++    cur = ggml_mul(ctx0, cur, ggml_scale(ctx0, f32(model.logit_scale), 1.0f / model.init_std));
++    cb(cur, "result_output", -1);
++    res->t_logits = cur;
++}
+diff --git a/src/models/models.h b/src/models/models.h
+index e32d5ec..72ce8f3 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -130,6 +130,37 @@ struct llm_build_rwkv7_base : public llm_graph_context {
+ // models
+ //
+ 
++struct llama_model_dory : public llama_model_base {
++    llama_model_dory(const llama_model_params & params) : llama_model_base(params) {}
++    uint32_t n_input = 0, n_recurrent = 0, n_output = 0, n_loops = 0;
++    float init_std = 0.0f, alpha_init = 0.0f, gate_init = 0.0f;
++    float theta_1 = 0.0f, theta_2 = 0.0f;
++    std::string pattern;
++    std::string recurrent_kv_cache_mode = "per_loop";
++    std::vector<uint32_t> profile;
++    std::vector<int> physical;
++    std::vector<int> cache_layer;
++    uint32_t n_layer_physical() const override { return n_input + n_recurrent + n_output; }
++    int layer_physical(int il) const override { return physical.at(il); }
++    uint32_t graph_nodes_per_tensor() const override { return 32*n_loops; }
++    llama_rope_params get_rope_params(const llama_cparams & cparams, int il) const override;
++    struct scales {
++        ggml_tensor * alpha = nullptr;
++        ggml_tensor * sqk = nullptr;
++        ggml_tensor * gate = nullptr;
++        ggml_tensor * suv_gate = nullptr;
++        ggml_tensor * suv_up = nullptr;
++    };
++    std::vector<scales> scale;
++    ggml_tensor * logit_scale = nullptr;
++    void load_arch_hparams(llama_model_loader & ml) override;
++    void load_arch_tensors(llama_model_loader & ml) override;
++    struct graph : public llm_graph_context {
++        graph(const llama_model_dory & model, const llm_graph_params & params);
++    };
++    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
++};
++
+ struct llama_model_llama : public llama_model_base {
+     llama_model_llama(const struct llama_model_params & params) : llama_model_base(params) {}
+     void load_arch_hparams(llama_model_loader & ml) override;

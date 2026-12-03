@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/kat-coder-v2.5.md speed table, row \"Qwen3.6 DFlash 4 (shipped)\": prose 78.4, code edit 135.8, long prompt 61.5.",
+  "expectedTokS": {
+    "prose": 78.4,
+    "codeEdit": 135.8,
+    "longPrompt": 61.5
+  }
+}

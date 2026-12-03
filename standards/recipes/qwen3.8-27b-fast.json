@@ -1,4 +1,8 @@
 {
-  "source": "docs/recipes/qwen3.8-27b.md speed table (Short chat 46-52, tool call 42, 5.5K-token prompt 52) and README.md recipe table (short chat 46-52 tok/s). Those figures are ranges or other tests, not prose, code edit, and long prompt, so expectedTokS has no kinds.",
-  "expectedTokS": {}
+  "source": "docs/recipes/qwen3.8-27b.md speed table, row \"NVFP4-QAD, DFlash2 7 (shipped)\": prose 27.6, code edit 59.8, long prompt 17.7.",
+  "expectedTokS": {
+    "prose": 27.6,
+    "codeEdit": 59.8,
+    "longPrompt": 17.7
+  }
 }

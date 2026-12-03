@@ -77,9 +77,9 @@ Nightly installers (Windows on Arm64) are on the [Releases](https://github.com/k
 
 <p align="center"><img src="docs/images/model-swapping.svg" alt="Apps send requests that name a model to one local router on 127.0.0.1:9930. The router keeps one model loaded on the GPU; when a request names a different model it stops the loaded model's server, starts the named one, and streams the reply." width="100%"></p>
 
-One chat model fits on the GPU at a time (8.6–41 GB each of about 51.8 GB), so a single router serves them all and swaps on demand:
+One chat model fits on the GPU at a time (4.3–41 GB each of about 51.8 GB), so a single router serves them all and swaps on demand:
 
-- **You pick, it swaps.** Choose a model in GitHub Copilot's model picker or the app's chat. The request carries the model id; if a different model is loaded, the router stops it, frees its memory and loads yours. Measured here, a swap takes 12.8–54.0 s (median 28.9 s); after that every reply runs at full speed.
+- **You pick, it swaps.** Choose a model in GitHub Copilot's model picker or the app's chat. The request carries the model id; if a different model is loaded, the router stops it, frees its memory and loads yours. Measured here, a swap takes 8.4–114.1 s (median 29.5 s over 28 timed swaps; most take 20–40 s); after that every reply runs at full speed.
 - **Nothing is cut off.** A reply that is still streaming finishes before the router swaps; the request for the other model waits its turn.
 - **Nothing to start per model.** The router (`llama-server` in router mode on `127.0.0.1:9930`) is the only server Copilot ever talks to. It starts with no model loaded, so it costs no GPU memory until the first request.
 - **Turn it on in four steps:** download a recipe, start the router, register the model in Copilot, pick it. In the app that is **Models**, **Home › Start**, **Connect to Copilot › Connect my models**, then the Copilot picker.
@@ -88,14 +88,14 @@ The full guide covers what happens inside a swap, the measured swap time of ever
 
 ## What runs on it
 
-<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model: Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, GLM-4.7-Flash 83.0, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
+<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model: Gemma 4 E2B 478.0, Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, LFM3-1.7B 206.2, LFM3-VL-2B 203.0, Nemotron 3.5 Bolt E4B 190.3, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, KAT-Coder-V2.5-Dev 135.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, LFM2.5-24B-A2B 104.4, Nemotron 3.5 Bolt 74B 92.5, GLM-4.7-Flash 83.0, Qwen3.8-27B 59.8, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
 
 Speeds are generation speeds for the chosen configuration of each recipe.
 
 | Model | Good at | Generation speed (measured) | Memory | Vision | Recipe |
 |---|---|---|---|---|---|
 | Flint NVFP4 | Copilot's built-in model, faster (runs in Copilot, not the router) | 87–102 tok/s (CUDA, 2048 batch; 3,435-token prompt test) | ~33 GB at 256K context | No | [Flint](docs/recipes/flint.md) |
-| Qwen3.8-27B fast | Dense general chat and editing | short chat 46–52 tok/s (DFlash2 draft) | 35–36 GB at 128K | No | [Qwen3.8-27B](docs/recipes/qwen3.8-27b.md) |
+| Qwen3.8-27B fast | Dense general chat and editing, NVIDIA's NVFP4-QAD weights | prose 27.6, code edit 59.8 tok/s (DFlash2, 7 drafted tokens) | 30.6 GB at 128K | Yes | [Qwen3.8-27B](docs/recipes/qwen3.8-27b.md) |
 | Nemotron 3.5 Lightning fast | Fastest plain generation (hybrid MoE, ~3B active) | code edit 117 tok/s (MTP, 2 drafted tokens) | 26.5 GB at 256K | No | [Nemotron 3.5 Lightning](docs/recipes/nemotron-3.5-lightning.md) |
 | Muse Glimmer 30B fast | Vision plus fast prompt reading | code edit 56.9 tok/s (NVFP4 + DFlash, 15 tokens) | 28.1 GB at 128K | Yes | [Muse Glimmer 30B](docs/recipes/muse-glimmer-30b.md) |
 | Inkling 2 Mini fast | Compact vision MoE, original NVFP4 experts kept | code edit 36.9 tok/s (n-gram drafting) | 35–36 GB at 128K | Yes | [Inkling 2 Mini](docs/recipes/inkling-2-mini.md) |
@@ -114,6 +114,15 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | Ornith 1.5 9B thinking | Same files, reasoning on | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | GLM-4.7-Flash fast | Agentic coder at Q8_0, text only | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
 | GLM-4.7-Flash thinking | Same file, reasoning on | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
+| Nemotron 3.5 Bolt 74B fast | NVIDIA's agentic 74B MoE (9B active) in 24 GB, native 2-bit, vision | prose 47.9, code edit 92.5 tok/s (LiLiCorr drafter, 7 tokens) | 31.2 GB at 256K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
+| Nemotron 3.5 Bolt E4B fast | NVIDIA's small agent model (Gemma 4 E4B base), vision | prose 67.3, code edit 190.3 tok/s (DFlash 7 + n-gram) | 9.1 GB at 64K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
+| KAT-Coder-V2.5-Dev fast | Kwaipilot's agentic coder (Qwen3.6-based MoE) | prose 78.4, code edit 135.8 tok/s (Qwen3.6 DFlash, 4 tokens) | 30.3 GB at 256K | No | [KAT-Coder-V2.5](docs/recipes/kat-coder-v2.5.md) |
+| Gemma 4 E2B fast | Smallest Gemma 4, vision | prose 99.0, code edit 478.0 tok/s (n-gram + MTP 2) | 5.5 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md#gemma-4-e2b) |
+| LFM2.5-24B-A2B thinking | Liquid AI's largest LFM2.5 (2B active), always reasons, text | prose 109.7, code edit 104.4 tok/s (no drafting) | 16.9 GB at 128K | No | [LFM](docs/recipes/lfm.md) |
+| LFM3-1.7B fast | Liquid AI's newest small model, tool calls | prose 117.3, code edit 206.2 tok/s (n-gram) | 5.4 GB at 256K | No | [LFM](docs/recipes/lfm.md) |
+| LFM3-VL-2B fast | Liquid AI's newest small vision model (no tool calls) | prose 117.4, code edit 203.0 tok/s (n-gram) | 4.3 GB at 128K | Yes | [LFM](docs/recipes/lfm.md) |
+
+NVIDIA Nemotron Labs Dory 1.0 4B (a looped reasoning model, about 40 tok/s) also runs on the router, but only with the engine built with `.\scripts\Build-LlamaCpp.ps1 -WithDory`, so it is not in the app's recipe list: see [Dory 1.0](docs/recipes/dory-1.0.md).
 
 Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page. Each `-thinking` preset (Qwen3.6, Ornith 1.5, GLM-4.7-Flash) uses the same model file as its `-fast` twin with reasoning on; the Qwen3.6 and Ornith 35B thinking presets add n-gram drafting, which is fastest on reasoning text.
 

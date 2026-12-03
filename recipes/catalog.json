@@ -12,17 +12,25 @@
       "id": "qwen3.8-27b-fast",
       "title": "Qwen3.8-27B fast",
       "family": "qwen3.8-27b",
-      "summary": "Qwen3.8-27B Q4_K_M with DFlash2 speculative decoding (7 drafted tokens), 128K context.",
-      "highlight": "short chat 46-52 tok/s",
-      "memoryGB": 36,
+      "summary": "Qwen3.8-27B (dense, vision) with NVIDIA's NVFP4-QAD weights (waseigo's bit-exact GGUF) and ggml-org's DFlash2 draft (7 drafted tokens), 128K context.",
+      "highlight": "prose 27.6, code edit 59.8 tok/s",
+      "memoryGB": 30.6,
       "files": [
         {
           "role": "model",
-          "repo": "ggml-org/Qwen3.8-27B-GGUF",
-          "path": "Qwen3.8-27B-Q4_K_M.gguf",
-          "saveAs": "Qwen3.8-27B-Q4_K_M.gguf",
-          "size": 19403684480,
-          "sha256": "d15d4b6de55f662ac40e867702d31afe738d032fa06b829b2b1a21a49d4a48ee"
+          "repo": "waseigo/Qwen3.8-27B-NVFP4-QAD-MTP-GGUF",
+          "path": "Qwen3.8-27B-NVFP4-QAD-MTP.gguf",
+          "saveAs": "Qwen3.8-27B-NVFP4-QAD-MTP.gguf",
+          "size": 19226568928,
+          "sha256": "69ec4145f6ad46e6e012558b4136c546bee8518a36f270defaa5bf00f7ad44e1"
+        },
+        {
+          "role": "mmproj",
+          "repo": "waseigo/Qwen3.8-27B-NVFP4-QAD-MTP-GGUF",
+          "path": "mmproj-Qwen3.8-27B-QAD-BF16.gguf",
+          "saveAs": "mmproj-Qwen3.8-27B-QAD-BF16.gguf",
+          "size": 931146272,
+          "sha256": "65670aca26ef9cd2da9a24033018ad99d1d14599131950c842e1aa748c487758"
         },
         {
           "role": "draft",
@@ -37,7 +45,9 @@
         "spec-type": "draft-dflash2",
         "spec-draft-n-max": 7,
         "spec-draft-ngl": "all",
+        "fit": "off",
         "ctx-size": 131072,
+        "ubatch-size": 1024,
         "temp": 0.6,
         "top-k": 20,
         "top-p": 0.95,
@@ -45,7 +55,7 @@
       },
       "copilot": {
         "name": "Qwen 27B fast",
-        "vision": false,
+        "vision": true,
         "maxPromptTokens": 122880
       }
     },
@@ -807,6 +817,317 @@
         "name": "Gemma 4 31B fast",
         "vision": true,
         "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "nemotron-3.5-bolt-74b-fast",
+      "title": "Nemotron 3.5 Bolt 74B fast",
+      "family": "nemotron-3.5-bolt",
+      "summary": "NVIDIA Nemotron 3.5 Bolt 74B-A9B 24GB (hybrid Mamba-Transformer MoE, 9B active, vision) in NVIDIA's native 2-bit QAT GGUF, with NVIDIA's LiLiCorr DFlash drafter (7 tokens), thinking off, 256K context.",
+      "highlight": "code edit 92.5 tok/s",
+      "memoryGB": 31.2,
+      "files": [
+        {
+          "role": "model",
+          "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF",
+          "path": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
+          "saveAs": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
+          "size": 22018326528,
+          "sha256": "91d63363e782c8a3d5f4be42816eba8e0d42dd2530bd07a7d0d2dc440599af75"
+        },
+        {
+          "role": "mmproj",
+          "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF",
+          "path": "mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
+          "saveAs": "mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
+          "size": 1733692736,
+          "sha256": "0ee891eadc7bf0cae6289b249c74eb1ef420534351f6ef8b64d49f0ca6a926b0"
+        },
+        {
+          "role": "draft",
+          "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr-GGUF",
+          "path": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr.gguf",
+          "saveAs": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr.gguf",
+          "size": 998242560,
+          "sha256": "080e1ea41c9562a7804dbf30c6fbd4d17e216c6b8ff666f88e6edb1816010194"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 7,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 2048,
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 0,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Nemotron Bolt 74B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "nemotron-3.5-bolt-e4b-fast",
+      "title": "Nemotron 3.5 Bolt E4B fast",
+      "family": "nemotron-3.5-bolt",
+      "summary": "NVIDIA Nemotron 3.5 Bolt E4B (built on Gemma 4 E4B, vision) in NVIDIA's own Q4_K_M, with NVIDIA's DFlash draft (7 tokens) plus n-gram drafting, thinking off, 64K context.",
+      "highlight": "code edit 190.3 tok/s",
+      "memoryGB": 9.1,
+      "files": [
+        {
+          "role": "model",
+          "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
+          "path": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+          "saveAs": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+          "size": 6180446208,
+          "sha256": "c8af2b8aea10a690a1d9491db744a9446660173cb38fc489612b556615a69612"
+        },
+        {
+          "role": "mmproj",
+          "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
+          "path": "Nemotron-3.5-Bolt-E4B-mmproj-BF16.gguf",
+          "saveAs": "Nemotron-3.5-Bolt-E4B-mmproj-BF16.gguf",
+          "size": 991551840,
+          "sha256": "c63a6789192d19d8880b0a63c2d56cbda10a3e8f647ed3fd25deceb0bd00244b"
+        },
+        {
+          "role": "draft",
+          "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-DFlash",
+          "path": "Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf",
+          "saveAs": "Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf",
+          "size": 736812096,
+          "sha256": "8103aa42fd31fb661c3fbe8701d04d698ea2c5d09351dc3e8c9da639958de989"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-dflash",
+        "spec-draft-n-max": 7,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 65536,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 0,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Nemotron Bolt E4B fast",
+        "vision": true,
+        "maxPromptTokens": 57344
+      }
+    },
+    {
+      "id": "kat-coder-v2.5-dev-fast",
+      "title": "KAT-Coder-V2.5-Dev fast",
+      "family": "kat-coder-v2.5",
+      "summary": "KAT-Coder-V2.5-Dev (Kwaipilot's 35B-A3B agentic coder on Qwen3.6) in Myric's APEX i-quality-v2 GGUF, with Qwen3.6's DFlash draft (4 tokens), thinking off, 256K context.",
+      "highlight": "code edit 135.8 tok/s",
+      "memoryGB": 30.3,
+      "files": [
+        {
+          "role": "model",
+          "repo": "Myric/KAT-Coder-V2.5-Dev-MTP-APEX-GGUF",
+          "path": "KAT-Coder-V2.5-Dev-MTP-APEX-i-quality-v2.gguf",
+          "saveAs": "KAT-Coder-V2.5-Dev-MTP-APEX-i-quality-v2.gguf",
+          "size": 20666451296,
+          "sha256": "f4501b4f54577da43a1d088bd3b81ce4df900a553f5407bc5d29bcbe54af66ef"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 421061056,
+          "sha256": "fdc58dc581a1f5826383528660ebe7687fd187d9c18bab87e587661af546155c"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 0.7,
+        "top-k": 20,
+        "top-p": 0.8,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "KAT-Coder V2.5 fast",
+        "vision": false,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "gemma-4-e2b-fast",
+      "title": "Gemma 4 E2B fast",
+      "family": "gemma-4",
+      "summary": "Gemma 4 E2B (smallest Gemma 4, vision) at Q8_0 with Google's MTP draft head (2 tokens) plus n-gram drafting, thinking off, 128K context.",
+      "highlight": "code edit 478.0 tok/s",
+      "memoryGB": 5.5,
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/gemma-4-E2B-it-GGUF",
+          "path": "gemma-4-E2B-it-Q8_0.gguf",
+          "saveAs": "gemma-4-E2B-it-Q8_0.gguf",
+          "size": 5048352864,
+          "sha256": "605d3c2647d7c58c1e4b5375ccb5702acf94c2611b4c8d4877812f8fdd32d053"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/gemma-4-E2B-it-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-gemma-4-E2B-it-F16.gguf",
+          "size": 985654080,
+          "sha256": "140be8d7849741f88c50757d529b84373ee8e27052cc2236855b537f4a8215fa"
+        },
+        {
+          "role": "draft",
+          "repo": "unsloth/gemma-4-E2B-it-GGUF",
+          "path": "MTP/mtp-gemma-4-E2B-it-Q8_0.gguf",
+          "saveAs": "mtp-gemma-4-E2B-it-Q8_0.gguf",
+          "size": 97817664,
+          "sha256": "9eba819938efccfd6044f8af84e3bbfddc639a2bcf32ebc36420e6a649191919"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 131072,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 64,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Gemma 4 E2B fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "lfm2.5-24b-a2b-thinking",
+      "title": "LFM2.5-24B-A2B thinking",
+      "family": "lfm",
+      "summary": "Liquid AI LFM2.5-24B-A2B (24B MoE, 2B active, text, always reasons) in Liquid's QAD Q4_0, no drafting (DSpark and n-gram were slower), 128K context.",
+      "highlight": "prose 109.7 tok/s",
+      "memoryGB": 16.9,
+      "files": [
+        {
+          "role": "model",
+          "repo": "LiquidAI/LFM2.5-24B-A2B-GGUF",
+          "path": "LFM2.5-24B-A2B-QAD-Q4_0.gguf",
+          "saveAs": "LFM2.5-24B-A2B-QAD-Q4_0.gguf",
+          "size": 13578190880,
+          "sha256": "d1c03f73ecaf61017d70419eec9e5dc0b05d50ae26c23d522829b934fbabf8a5"
+        }
+      ],
+      "preset": {
+        "ctx-size": 131072,
+        "ubatch-size": 1024,
+        "reasoning": "on",
+        "temp": 0.1,
+        "top-k": 50,
+        "top-p": 1.0,
+        "min-p": 0.0,
+        "repeat-penalty": 1.05
+      },
+      "copilot": {
+        "name": "LFM2.5 24B thinking",
+        "vision": false,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "lfm3-1.7b-fast",
+      "title": "LFM3-1.7B fast",
+      "family": "lfm",
+      "summary": "Liquid AI LFM3-1.7B (text, tool calling) in Liquid's NVFP4 GGUF with n-gram drafting, thinking off, 256K context.",
+      "highlight": "code edit 206.2 tok/s",
+      "memoryGB": 5.4,
+      "files": [
+        {
+          "role": "model",
+          "repo": "LiquidAI/LFM3-1.7B-GGUF",
+          "path": "LFM3-1.7B-NVFP4.gguf",
+          "saveAs": "LFM3-1.7B-NVFP4.gguf",
+          "size": 1280019776,
+          "sha256": "462c2379586a45b30fe3dbfa30e6ff08cbb440734d6934689e24e4fe59a67bec"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 0.1,
+        "top-k": 50,
+        "top-p": 1.0,
+        "min-p": 0.0,
+        "repeat-penalty": 1.1
+      },
+      "copilot": {
+        "name": "LFM3 1.7B fast",
+        "vision": false,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "lfm3-vl-2b-fast",
+      "title": "LFM3-VL-2B fast",
+      "family": "lfm",
+      "summary": "Liquid AI LFM3-VL-2B (vision: documents, charts, screens) in Liquid's NVFP4 GGUF with the F16 projector and n-gram drafting, thinking off, 128K context.",
+      "highlight": "code edit 203.0 tok/s",
+      "memoryGB": 4.3,
+      "files": [
+        {
+          "role": "model",
+          "repo": "LiquidAI/LFM3-VL-2B-GGUF",
+          "path": "LFM3-VL-2B-NVFP4.gguf",
+          "saveAs": "LFM3-VL-2B-NVFP4.gguf",
+          "size": 1280020064,
+          "sha256": "6101000cf8311ade517f4786ee906dd44f1b9834ebee6acaf37c34c264d4101c"
+        },
+        {
+          "role": "mmproj",
+          "repo": "LiquidAI/LFM3-VL-2B-GGUF",
+          "path": "mmproj-LFM3-VL-2B-F16.gguf",
+          "saveAs": "mmproj-LFM3-VL-2B-F16.gguf",
+          "size": 378996032,
+          "sha256": "1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 128000,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 0.1,
+        "top-k": 50,
+        "top-p": 1.0,
+        "min-p": 0.0,
+        "repeat-penalty": 1.1
+      },
+      "copilot": {
+        "name": "LFM3 VL 2B fast",
+        "vision": true,
+        "maxPromptTokens": 119808
       }
     }
   ]

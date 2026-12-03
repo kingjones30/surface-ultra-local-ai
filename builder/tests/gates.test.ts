@@ -337,7 +337,8 @@ describe('standards', () => {
         expect(found, `${id} ${kind} ${value} in ${cited.join(', ')}`).toBe(true);
       }
     }
-    expect(loadStandard('qwen3.8-27b-fast', REAL_ROOT).expectedTokS).toEqual({});
+    expect(loadStandard('qwen3.8-27b-fast', REAL_ROOT).expectedTokS).toEqual({ prose: 27.6, codeEdit: 59.8, longPrompt: 17.7 });
+    expect(loadStandard('nemotron-3.5-bolt-74b-fast', REAL_ROOT).expectedTokS).toEqual({ prose: 47.9, codeEdit: 92.5, longPrompt: 27 });
     expect(loadStandard('inkling-2-mini-lossless', REAL_ROOT).expectedTokS).toEqual({});
     expect(loadStandard('minicpm-v-4.7-thinking', REAL_ROOT).expectedTokS).toEqual({ codeEdit: 126.4 });
     expect(loadStandard('nemotron-3.5-lightning-fast', REAL_ROOT).expectedTokS).toEqual({ prose: 109, codeEdit: 117, longPrompt: 101 });

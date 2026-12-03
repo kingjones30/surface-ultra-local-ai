@@ -5,13 +5,17 @@
 # Needs Visual Studio Build Tools (Arm64), a CUDA toolkit with nvcc, CMake,
 # Ninja and git; prints what is missing instead of failing obscurely.
 #   .\scripts\Build-LlamaCpp.ps1
+#   .\scripts\Build-LlamaCpp.ps1 -WithDory   # also apply patches\llama.cpp\dory-pr30306-on-e196c75.patch
 param(
     [string]$SourceDir = '',
     [string]$CudaRoot = '',
     [int]$Jobs = 16,
     # -Portable: build CPU code for a baseline every recent Arm64 Windows laptop has, instead of tuning it to the
     # machine doing the build. Use it for builds made on another computer (the GitHub engine workflow does).
-    [switch]$Portable
+    [switch]$Portable,
+    # -WithDory: add NVIDIA Nemotron Labs Dory support (llama.cpp pull request #30306, not merged upstream yet), adapted
+    # to the pinned commit. The released engine is built without it; the Dory recipe needs this build.
+    [switch]$WithDory
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -94,6 +98,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not fetch llama.cpp commit $fullCommit from GitHub." }
     & $git.Source checkout -q --force FETCH_HEAD
     if ($LASTEXITCODE -ne 0) { throw "Could not check out llama.cpp commit $fullCommit." }
+    # Drop files an earlier -WithDory build added (CMake globs src/models/*.cpp), keeping the build folder.
+    & $git.Source clean -fdq -e build-cuda
+    if ($LASTEXITCODE -ne 0) { throw "Could not clean the llama.cpp source folder." }
+    $commitLabel = $pinnedCommit
+    if ($WithDory) {
+        $patch = Join-Path $root 'patches\llama.cpp\dory-pr30306-on-e196c75.patch'
+        if (-not (Test-Path -LiteralPath $patch)) { throw "Patch not found: $patch" }
+        & $git.Source apply --ignore-whitespace --whitespace=nowarn $patch
+        if ($LASTEXITCODE -ne 0) { throw "Could not apply the Dory patch to llama.cpp commit $fullCommit." }
+        $commitLabel = "$pinnedCommit-dory"
+        Write-Host "Applied the Dory patch (llama.cpp pull request #30306)."
+    }
 
     # --- Configure and build (same flags as the original build) ---
     $buildDir = Join-Path $repoDir 'build-cuda'
@@ -110,7 +126,7 @@ try {
         '-DLLAMA_BUILD_TESTS=OFF',
         '-DLLAMA_BUILD_EXAMPLES=OFF',
         "-DLLAMA_BUILD_NUMBER=$buildNumber",
-        "-DLLAMA_BUILD_COMMIT=$pinnedCommit"
+        "-DLLAMA_BUILD_COMMIT=$commitLabel"
     )
     $buildScript = Join-Path $SourceDir 'build-run.cmd'
     # cmd.exe reads this file. Every path is quoted, and % and ! are escaped, so a path cannot start another command.

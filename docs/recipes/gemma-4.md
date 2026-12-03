@@ -1,6 +1,7 @@
-# Gemma 4: 26B-A4B, 12B and E4B (NVFP4 + two kinds of drafting)
+# Gemma 4: 26B-A4B, 12B, E4B and E2B (NVFP4 + two kinds of drafting)
 
-The dense 31B has its own recipe: [Gemma 4 31B](gemma-4-31b.md).
+The dense 31B has its own recipe: [Gemma 4 31B](gemma-4-31b.md). The smallest size, E2B, is at the end of this page
+([Gemma 4 E2B](#gemma-4-e2b)).
 
 Google's Gemma 4 family reads images, uses sliding-window plus global attention and has a 262K-token vocabulary. Three
 sizes run well on the Surface Laptop Ultra: the **26B-A4B** mixture-of-experts model (about 3.8B active parameters per
@@ -98,6 +99,40 @@ repos above, then run `llama-quantize` from the engine build (`.\scripts\Build-L
 Each takes under a minute. Router settings for both: `spec-type = ngram-simple,draft-mtp`, `spec-draft-n-max = 3`,
 `spec-draft-ngl = all`, `fit = off` (MTP needs it), `ubatch-size = 1024`, `reasoning = off`, context 262144 (12B) or
 131072 (E4B).
+
+## Gemma 4 E2B
+
+The smallest Gemma 4 (about 2B effective parameters, per-layer embeddings, vision), added 2026-12-02. It uses a
+published file, unsloth's Q8_0, with Google's MTP draft head and n-gram drafting.
+
+```powershell
+.\scripts\Get-Model.ps1 -Recipe gemma-4-e2b-fast
+.\scripts\Add-Copilot-Provider.ps1 -Recipe gemma-4-e2b-fast
+```
+
+| File | Size | Source |
+|---|---|---|
+| `gemma-4-E2B-it-Q8_0.gguf` | 5.05 GB (5,048,352,864 bytes) | [unsloth/gemma-4-E2B-it-GGUF](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF) |
+| `MTP/mtp-gemma-4-E2B-it-Q8_0.gguf` (draft head), `mmproj-F16.gguf` saved as `mmproj-gemma-4-E2B-it-F16.gguf` (vision) | 0.10 GB, 0.99 GB | same repo |
+
+Speed (same prompts and method as above, 128K context, thinking off):
+
+| Drafting | Prose | Code edit | Long-prompt summary |
+|---|---|---|---|
+| plain | 73.3 | 65.1 | 64.9 |
+| n-gram | 70.7 | 367.4 | 63.1 |
+| MTP 3 | 93.8 | 166.4 | 81.1 |
+| **n-gram + MTP 2 (shipped)** | **99.0** | **478.0** | **85.9** |
+| n-gram + MTP 3 | 93.3 | 500.6 | 83.4 |
+
+Two drafted tokens win on prose and long prompts; three only on code edits. Prompt reading: about 8,500-10,700 tok/s.
+On this machine E2B is not faster than E4B (107.3 / 475.8 with the same drafting): models this small are limited by
+fixed per-token overhead, not by their size, so pick E4B unless memory is tight.
+
+Checks through the router (temperature 0, thinking off): trip length, 47 x 83 and `is_palindrome` correct; "pens at 3
+for $4" answered 12 (wrong without thinking, like the E4B); "HERON 6274" read from an image; `get_weather` tool calls
+plain and streamed; a 1,500-token answer at 101.1 tok/s; prompt cache turn 2 reused 2,211 of 2,230 tokens (PASS). The
+model process uses 5.5 GB of GPU memory plus 3.7 GB shared at 128K; load and first reply took 13 s.
 
 ## Gotchas
 

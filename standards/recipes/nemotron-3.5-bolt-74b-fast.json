@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/nemotron-3.5-bolt.md speed table, row \"74B, LiLiCorr 7 (shipped)\": prose 47.9, code edit 92.5, long prompt 27.0.",
+  "expectedTokS": {
+    "prose": 47.9,
+    "codeEdit": 92.5,
+    "longPrompt": 27.0
+  }
+}

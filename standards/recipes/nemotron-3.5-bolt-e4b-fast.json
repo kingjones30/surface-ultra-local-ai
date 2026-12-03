@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/nemotron-3.5-bolt.md speed table, row \"E4B, n-gram + DFlash 7 (shipped)\": prose 67.3, code edit 190.3, long prompt 59.8.",
+  "expectedTokS": {
+    "prose": 67.3,
+    "codeEdit": 190.3,
+    "longPrompt": 59.8
+  }
+}

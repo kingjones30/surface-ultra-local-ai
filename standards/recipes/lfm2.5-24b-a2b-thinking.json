@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/lfm.md speed table, row \"LFM2.5-24B-A2B, plain, reasoning on (shipped)\": prose 109.7, code edit 104.4, long prompt 98.4.",
+  "expectedTokS": {
+    "prose": 109.7,
+    "codeEdit": 104.4,
+    "longPrompt": 98.4
+  }
+}

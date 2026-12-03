@@ -98,9 +98,10 @@ describe('catalog presets and vision', () => {
       expect(presetDefaults(recipe).maxTokens).toBeNull();
       expect(isVisionRecipe(recipe)).toBe(recipe.files.some((file) => file.role === 'mmproj'));
     }
-    const qwen = catalog.recipes.find((recipe) => recipe.id === 'qwen3.8-27b-fast');
-    expect(qwen).toBeTruthy();
-    expect(isVisionRecipe({ ...qwen!, copilot: { ...qwen!.copilot, vision: true } })).toBe(false);
+    // A recipe with no mmproj file stays text-only even if its Copilot block claims vision.
+    const textOnly = catalog.recipes.find((recipe) => recipe.id === 'nemotron-3.5-lightning-fast');
+    expect(textOnly).toBeTruthy();
+    expect(isVisionRecipe({ ...textOnly!, copilot: { ...textOnly!.copilot, vision: true } })).toBe(false);
     const withProjector = {
       id: 'gemma-4-e4b-fast',
       status: {
@@ -130,9 +131,9 @@ describe('catalog presets and vision', () => {
     ]);
     expect(applyPropsVision([{ id: 'only', status: null, vision: null }], false)).toEqual([{ id: 'only', status: null, vision: false }]);
     const routerUp = { ok: true, error: null, source: '/models' as const, models: [] };
-    expect(modelVision({ routerModel: { vision: true }, recipe: qwen, router: routerUp })).toBe(true);
+    expect(modelVision({ routerModel: { vision: true }, recipe: textOnly, router: routerUp })).toBe(true);
     expect(modelVision({ routerModel: { vision: false }, recipe: catalog.recipes.find((recipe) => recipe.files.some((file) => file.role === 'mmproj')), router: routerUp })).toBe(false);
-    expect(modelVision({ routerModel: { vision: null }, recipe: qwen, router: routerUp })).toBe(false);
+    expect(modelVision({ routerModel: { vision: null }, recipe: textOnly, router: routerUp })).toBe(false);
     expect(modelVision({ routerModel: null, recipe: null, router: null })).toBeNull();
     expect(modelVision({ routerModel: null, recipe: null, router: routerUp })).toBe(false);
     expect(showNoModelsNotice({ live: true, downloadedCount: 0, router: null })).toBe(false);

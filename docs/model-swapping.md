@@ -8,7 +8,7 @@ The laptop's GPU holds one chat model at a time, so every local model in this re
 
 - **One router serves every recipe.** It is a single `llama-server` in router mode, listening on `http://127.0.0.1:9930/v1`, the only address Copilot and the app ever talk to.
 - **The request picks the model.** Every OpenAI-style request carries a `model` id, such as `qwen3.6-35b-a3b-fast`. If that model is loaded, the router answers at once.
-- **A different id triggers a swap.** The router stops the loaded model's server, which frees its GPU memory, starts the requested model, and then answers. Measured on this PC, a swap takes 12.8–54.0 s (median 28.9 s), and the first reply follows within about 2 s.
+- **A different id triggers a swap.** The router stops the loaded model's server, which frees its GPU memory, starts the requested model, and then answers. Measured on this PC, a swap takes 8.4–114.1 s (median 29.5 s over 28 timed swaps; most take 20–40 s), and the first reply follows within about 2 s.
 - **After the swap, full speed.** Later requests for the same model go straight to it, at the speeds in the [README](../README.md#what-runs-on-it).
 
 ## Turn it on
@@ -55,7 +55,7 @@ Then pick either model in Copilot; switching between them in the picker swaps th
 3. **A request for a model that is not loaded.** `--models-max 1` allows one loaded model, so the router first stops the loaded model's server, which frees its GPU memory. If that model is still streaming a reply, the router waits for the reply to finish first. It then starts a new `llama-server` for the requested preset, as its own process on a private loopback port, and waits until it is ready.
 4. **The reply.** The router forwards the request to the new server and streams the reply back. Every later request for that model goes straight through.
 
-**Why one model at a time:** the GPU can use about 51.8 GB, and each recipe needs 8.6–41 GB with its full context (the Memory column in the [README](../README.md#what-runs-on-it)). Two of the larger models cannot fit together, and a model that does not fit would fail to load or crowd the other out.
+**Why one model at a time:** the GPU can use about 51.8 GB, and each recipe needs 4.3–41 GB with its full context (the Memory column in the [README](../README.md#what-runs-on-it)). Two of the larger models cannot fit together, and a model that does not fit would fail to load or crowd the other out.
 
 ## Measured swap times
 
@@ -84,6 +84,26 @@ Each swap below was timed on this PC with the router's own load endpoint: `POST 
 | `qwen3.8-27b-fast` | `qwen3.6-35b-a3b-thinking` | 27.1 s | 1.77 s |
 
 Measured on 2026-12-02 with the pinned router build (b12613), one run per preset, so expect a few seconds either way.
+The `qwen3.8-27b-fast` row is the old Q4_K_M file; the recipe now uses NVIDIA's NVFP4-QAD file (below).
+
+Presets added later on 2026-12-02, timed the same way on the test PC's router (the pinned build plus the Dory patch,
+see [building-llama-cpp.md](building-llama-cpp.md)):
+
+| Preset | Swapped from | Swap time | First reply |
+|---|---|---|---|
+| `gemma-4-e2b-fast` | `gemma-4-e4b-fast` | 32.4 s | 0.56 s |
+| `lfm3-1.7b-fast` | `gemma-4-e2b-fast` | 8.4 s | 0.44 s |
+| `lfm3-vl-2b-fast` | `lfm3-1.7b-fast` | 9.9 s | 0.38 s |
+| `nemotron-3.5-bolt-e4b-fast` | `lfm3-vl-2b-fast` | 31.6 s | 0.92 s |
+| `dory-1.0-4b-thinking` | `nemotron-3.5-bolt-e4b-fast` | 14.1 s | 1.30 s |
+| `lfm2.5-24b-a2b-thinking` | `dory-1.0-4b-thinking` | 26.9 s | 0.52 s |
+| `kat-coder-v2.5-dev-fast` | `lfm2.5-24b-a2b-thinking` | 42.7 s | 1.81 s |
+| `qwen3.8-27b-fast` (NVFP4-QAD) | `kat-coder-v2.5-dev-fast` | 68.4 s | 2.65 s |
+| `nemotron-3.5-bolt-74b-fast` | `qwen3.8-27b-fast` | 114.1 s | 2.57 s |
+
+In this run Gemma 4 E4B took 29.1 s from nothing loaded, against 12.8 s in the first table, so load times on this PC
+vary with what Windows still has cached; one run per preset. Nemotron 3.5 Bolt 74B is the slowest to load on the router
+(72-114 s in two runs).
 
 What the numbers show:
 

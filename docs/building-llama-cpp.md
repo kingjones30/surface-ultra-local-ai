@@ -17,6 +17,17 @@ Each recipe model needs something a stock release does not have:
 
 On the pinned build, Qwen, Nemotron and Muse matched their earlier speeds and loaded faster (11-25 s).
 
+## Optional: Dory support (`-WithDory`)
+
+NVIDIA Nemotron Labs Dory 1.0 (a looped reasoning model) needs NVIDIA's llama.cpp pull request
+[#30306](https://github.com/ggml-org/llama.cpp/pull/30306), which is not merged upstream. `.\scripts\Build-LlamaCpp.ps1
+-WithDory` applies [`patches/llama.cpp/dory-pr30306-on-e196c75.patch`](../patches/llama.cpp/dory-pr30306-on-e196c75.patch):
+that pull request (head `ea9494b8`) adapted to the pinned commit. Three hunks were moved by hand, `build_attn` gets the
+extra output-scale argument this commit has, and the one hunk that only affects quantizing Dory models is left out. The
+build reports its commit as `e196c7593-dory`. Measured on the test PC, the other recipes run at the same speed on it
+(Qwen3.6-35B-A3B fast: 85.9 / 138.9 tok/s prose / code edit, against 84.7 / 140.4 on the plain build the same day). The
+released engine (`engine-12613`) is the plain build. See the [Dory recipe](recipes/dory-1.0.md).
+
 ## Prerequisites
 
 - **Visual Studio 2022 Build Tools** with `Microsoft.VisualStudio.Workload.VCTools`, `Component.VC.Tools.ARM64` and a Windows 11 SDK. Build from a `vcvarsall.bat arm64` environment.
