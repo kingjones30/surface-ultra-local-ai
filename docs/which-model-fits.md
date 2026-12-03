@@ -1,0 +1,104 @@
+# Which models fit your PC
+
+The tool sizes every model to the laptop it runs on, so nobody has to tune anything. When the router starts (the app's
+**Home › Start**, or `.\scripts\Start-Local-Models.ps1`), it reads the PC's GPU memory and:
+
+- gives each downloaded model the largest context that fits: its full context, or 128K, 64K or 32K;
+- leaves out a model that does not fit even at 32K, so Copilot never offers one that would fail to load;
+- caps what Copilot may send to that context when you register the model (`Add-Copilot-Provider.ps1`).
+
+The app's **Models** page uses the same rule. It opens on **Fits this PC** and marks each model "Fits this PC · 256K",
+"Fits at 64K" or "Too big for this PC", with the memory and prompt size it gets on that PC.
+
+<p align="center"><img src="images/screens/models-fit-32gb.png" alt="The Models page as a 32 GB laptop sees it: Fits this PC 8 of 24; Gemma 4 E2B fits at 128K, Gemma 4 26B-A4B fits at 32K with 20.4 GB and a 24K prompt, LFM3-1.7B at 256K, LFM3-VL-2B at 125K, Nemotron 3.5 Bolt E4B at 64K, Ornith 1.5 9B at 64K." width="90%"></p>
+
+At a 32K context Copilot has about 24K tokens for its prompt, which is tight for agent mode (its instructions and tools
+alone take a large share); prefer a model that fits with 64K or more for agent work.
+
+## How much memory a model can use
+
+RTX Spark PCs share one pool of memory between the CPU and the GPU. Windows shows part of it as **Dedicated GPU memory**
+(a carve-out the PC maker sets) and lets the GPU borrow **Shared GPU memory** from the rest. NVIDIA's porting guide sets
+the shared size to what is left after the carve-out minus 16 GB, kept between 50% and 80% of it. A model can use the two
+together, minus about 3 GB for the Windows desktop.
+
+| PC memory | N1X chip | Dedicated GPU memory (default carve-out) | Shared GPU memory | A model can use |
+|---|---|---|---|---|
+| 24 GB | 18-core, 5,120 GPU cores | 8 GiB | 7.9 GB | about 13.5 GB |
+| 32 GB | 18-core, 5,120 GPU cores | 14 GiB | 9.0 GB | about 21.0 GB |
+| 64 GB | 20-core, 6,144 GPU cores | 30 GiB (40 GiB on the test PC) | 19.1 GB (12.2 GB on the test PC) | about 48.3 GB (52.2 GB on the test PC, measured) |
+| 128 GB | 20-core, 6,144 GPU cores | 62 GiB | 53.5 GB | about 117 GB |
+
+The 24, 32 and 128 GB rows are worked out from the published defaults below; a PC maker can set a different carve-out
+(the 64 GB test PC has 40 GiB), and the tool always reads the PC it is on. `Test-Fit.ps1` reports the real values.
+
+## Every recipe, by PC size
+
+Context each recipe gets, by PC size ("no" = left out: too big even at 32K). GPU memory is the model's own, measured.
+
+| Recipe | GPU memory at 32K | GPU memory at full context | 24 GB PC | 32 GB PC | 64 GB PC | 128 GB PC |
+|---|---|---|---|---|---|---|
+| lfm3-1.7b-fast | 2.6 GB | 6.3 GB at 256K | 256K | 256K | 256K | 256K |
+| lfm3-vl-2b-fast | 3.4 GB | 4.9 GB at 125K | 125K | 125K | 125K | 125K |
+| gemma-4-e2b-fast | 7.8 GB | 9.2 GB at 128K | 128K | 128K | 128K | 128K |
+| nemotron-3.5-bolt-e4b-fast | 12.5 GB | 13.2 GB at 64K | 64K | 64K | 64K | 64K |
+| lfm2.5-24b-a2b-thinking | 15.0 GB | 17.5 GB at 128K | no | 128K | 128K | 128K |
+| ornith-1.5-9b-fast / -thinking | 17.0 GB | 26.8 GB at 256K | no | 64K | 256K | 256K |
+| gemma-4-26b-a4b-fast | 20.4 GB | 27.0 GB at 256K | no | 32K | 256K | 256K |
+| nemotron-3.5-lightning-fast | 22.4 GB | 27.8 GB at 256K | no | no | 256K | 256K |
+| kat-coder-v2.5-dev-fast | 24.9 GB | 32.0 GB at 256K | no | no | 256K | 256K |
+| gemma-4-31b-fast | 25.6 GB | 41.2 GB at 256K | no | no | 256K | 256K |
+| qwen3.6-35b-a3b-fast / -thinking | 26.1 GB | 33.1 GB at 256K | no | no | 256K | 256K |
+| qwen3.8-27b-fast | 26.8 GB | 33.7 GB at 128K | no | no | 128K | 128K |
+| ornith-1.5-35b-fast / -thinking | 26.8 GB | 33.9 GB at 256K | no | no | 256K | 256K |
+| minicpm-v-4.7-fast / -thinking | 28.4 GB | 38.3 GB at 256K | no | no | 256K | 256K |
+| nemotron-3.5-bolt-74b-fast | 29.6 GB | 33.4 GB at 256K | no | no | 256K | 256K |
+| muse-glimmer-30b-fast | not measured | 28 GB at 128K | no | no | 128K | 128K |
+| inkling-2-mini-fast | not measured | 35 GB at 128K | no | no | 128K | 128K |
+| inkling-2-mini-lossless | not measured | 40 GB at 128K | no | no | 128K | 128K |
+| glm-4.7-flash-fast / -thinking | not measured | 38.3 GB at 198K | no | no | 198K | 198K |
+
+Outside the app's list: **Dory 1.0 4B** (needs the `-WithDory` engine, [recipe](recipes/dory-1.0.md)) uses 6.4 GB at 32K
+and 12.5 GB at 128K, so it fits every size. **Gemma 4 E4B and 12B** (build the files yourself, [recipe](recipes/gemma-4.md))
+use 8.9 / 11.3 GB (E4B at 32K / 128K) and 12.3 / 18.0 GB (12B at 32K / 256K): E4B fits every size at 128K, and the 12B
+fits a 24 GB PC at 32K and a 32 GB PC at 256K.
+
+**The 32 GB tier has no 35B-class coder yet:** Qwen3.6, Ornith 35B and KAT-Coder need 25-27 GB even at 32K with their
+draft models. Smaller-quant editions for 32 GB laptops are the next recipes to add.
+
+## What you can change
+
+- **Turn auto-fit off:** `"AutoFit": "false"` in `config\settings.json` writes every preset at its catalog context.
+- **Set the GPU memory by hand:** `"GpuMemoryGB": "23"` in `config\settings.json` (dedicated plus shared, as Task
+  Manager's GPU page shows them) when the measured value is wrong for a PC.
+- **Pick a context yourself:** a `ctx-size` in `config\overrides.json` wins over auto-fit, for example
+  `{ "gemma-4-26b-a4b-fast": { "ctx-size": 65536 } }`. Copilot Build Mode's `set_preset_value` tool writes the same file.
+- After any change, start the router again and re-run `.\scripts\Add-Copilot-Provider.ps1 -Recipe <id>` (Copilot
+  closed) so Copilot's prompt limit matches.
+
+## Check a laptop
+
+```powershell
+.\scripts\Test-Fit.ps1            # this PC's GPU memory and the context every recipe gets here
+.\scripts\Test-Fit.ps1 -Measure   # also load each downloaded recipe through the router and check it
+```
+
+`-Measure` loads every downloaded recipe that fits, reads its real GPU memory, checks an answer (47 x 83) and runs the
+two-turn prompt-cache test. It writes `logs\fit-report-<date>.md` (no user or computer names in it), which is how the
+32 GB and 128 GB rows above get confirmed.
+
+## How the numbers were measured
+
+Each recipe's `fitGB` in `recipes\catalog.json` is the GPU memory of its `llama-server` process (Windows' dedicated
+plus shared GPU memory counters for that process) with its draft model and vision projector loaded, after one reply,
+at a 32K context and at its full context, measured on the 64 GB test PC on 2026-12-02. Between the two, memory is
+estimated on a straight line, because the KV cache grows in step with the context. Recipes whose files are no longer on
+the test PC (GLM-4.7-Flash, Muse Glimmer 30B, Inkling 2 Mini) have only their older full-context figure, so they are
+offered only where that fits.
+
+The 24, 32 and 128 GB budgets are worked out from the published carve-out defaults
+([ServeTheHome](https://www.servethehome.com/nvidia-rtx-spark-n1x-launch-overview-nvidia-arms-windows/2/)) and NVIDIA's
+shared-memory formula ([RTX Spark porting guide](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/0.1.0/uma/index.html));
+on the 64 GB test PC (its maker set a 40 GiB carve-out) the formula gives 55.1 GB, exactly what Windows reports there
+(dxdiag: 40,946 MB dedicated plus 11,638 MB shared). Speeds in the recipe pages were measured on the 20-core N1X (6,144 GPU cores); the 18-core N1X in 24 and 32
+GB laptops has 5,120, so expect it to be somewhat slower.

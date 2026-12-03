@@ -25,6 +25,10 @@ function Get-SurfaceUltraSettings {
         HfCacheDir    = ''
         ServicesDir   = '%USERPROFILE%\models\surface-ultra\services'
         ServicesPort  = 9940
+        # Auto-fit: size each model's context to this PC's GPU memory (see Get-RecipeFit). GpuMemoryGB set to a number
+        # replaces the measured GPU memory (dedicated + shared) when the measurement is wrong for a PC.
+        AutoFit       = 'true'
+        GpuMemoryGB   = ''
     }
     $values = @{}
     foreach ($k in $defaults.Keys) { $values[$k] = $defaults[$k] }
@@ -60,6 +64,8 @@ function Get-SurfaceUltraSettings {
         HfCacheDir      = $hfCache
         ServicesDir     = $servicesDir
         ServicesPort    = [int]$values.ServicesPort
+        AutoFit         = ([string]$values.AutoFit -ne 'false')
+        GpuMemoryGB     = [string]$values.GpuMemoryGB
         ServicesPidPath = (Join-Path $root 'config\services.pid')
         ServicesPython  = (Join-Path $root 'services\.venv\Scripts\python.exe')
         TensorRtDir     = (Join-Path $root 'bin\tensorrt')
@@ -356,9 +362,108 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
     return $entries
 }
 
-# Writes config\local-models.ini for recipes whose files all exist. Returns the ready recipe ids.
+# --- Fitting each model to this PC's memory ---
+# RTX Spark PCs share one pool of memory between the CPU and the GPU. Windows reports a fixed carve-out as dedicated GPU
+# memory (nvidia-smi memory.total) and also lets the GPU use shared system memory: NVIDIA's RTX Spark porting guide sets
+# the shared size to the memory left after the carve-out minus 16 GB, clamped to 50-80% of it. A model can use about
+# dedicated + shared, minus what the desktop and apps hold (FitReserveGB). On the 64 GB test PC that is 43.0 + 12.2 GB.
+$script:FitReserveGB = 3.0
+$script:FitContexts = @(262144, 131072, 65536, 32768)
+
+function ConvertTo-InvariantDouble($Value) {
+    $d = 0.0
+    if ($null -ne $Value -and [double]::TryParse([string]$Value, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $d }
+    return $null
+}
+
+# This PC's GPU memory and the part a model may use (BudgetGB), in GB (10^9 bytes, as the catalog's fitGB). $null when
+# it cannot be read (no NVIDIA driver): then nothing is resized or hidden.
+function Get-GpuMemoryBudget($Settings) {
+    $manual = $null
+    if ($Settings.PSObject.Properties['GpuMemoryGB']) { $manual = ConvertTo-InvariantDouble $Settings.GpuMemoryGB }
+    if ($null -ne $manual -and $manual -gt 0) {
+        return [pscustomobject]@{ Source = 'settings (GpuMemoryGB)'; DedicatedGB = $null; SharedGB = $null; UsableGB = [math]::Round($manual, 1); BudgetGB = [math]::Round($manual - $script:FitReserveGB, 1) }
+    }
+    $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
+    if (-not (Test-Path -LiteralPath $smi)) { return $null }
+    $out = $null
+    try { $out = & $smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1 } catch { return $null }
+    $mib = ConvertTo-InvariantDouble ([string]$out).Trim()
+    if ($null -eq $mib -or $mib -le 0) { return $null }
+    try { $os = [double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1e9 } catch { return $null }
+    $dedicated = $mib * 1048576 / 1e9
+    $shared = [math]::Min([math]::Max($os - 16, 0.5 * $os), 0.8 * $os)
+    $usable = $dedicated + $shared
+    [pscustomobject]@{ Source = 'measured'; DedicatedGB = [math]::Round($dedicated, 1); SharedGB = [math]::Round($shared, 1); UsableGB = [math]::Round($usable, 1); BudgetGB = [math]::Round($usable - $script:FitReserveGB, 1) }
+}
+
+function Get-RecipeContext($Recipe) {
+    $c = 0
+    if ($null -ne $Recipe.preset -and $Recipe.preset.PSObject.Properties['ctx-size']) { [void][int]::TryParse([string]$Recipe.preset.'ctx-size', [ref]$c) }
+    return $c
+}
+
+# GPU memory (GB) a recipe needs at a context: the catalog's measured fitGB points (context -> GB, dedicated + shared,
+# with its draft and projector loaded), straight-line between them (the KV cache grows in step with the context). A
+# recipe without fitGB is known only at its catalog context, at memoryGB. $null = unknown.
+function Get-RecipeMemoryAt($Recipe, [int]$Context) {
+    $points = @()
+    if ($Recipe.PSObject.Properties['fitGB'] -and $null -ne $Recipe.fitGB) {
+        foreach ($p in $Recipe.fitGB.PSObject.Properties) {
+            $c = 0; $g = ConvertTo-InvariantDouble $p.Value
+            if ([int]::TryParse($p.Name, [ref]$c) -and $c -gt 0 -and $null -ne $g -and $g -gt 0) { $points += [pscustomobject]@{ Ctx = $c; GB = $g } }
+        }
+    }
+    $points = @($points | Sort-Object Ctx)
+    if ($points.Count -eq 0) {
+        if ($Context -eq (Get-RecipeContext $Recipe)) { return ConvertTo-InvariantDouble $Recipe.memoryGB }
+        return $null
+    }
+    foreach ($p in $points) { if ($p.Ctx -eq $Context) { return $p.GB } }
+    if ($points.Count -eq 1) { return $null }
+    $lo = $points[0]; $hi = $points[1]
+    if ($Context -gt $points[-1].Ctx) { $lo = $points[-2]; $hi = $points[-1] }
+    else { for ($i = 0; $i -lt $points.Count - 1; $i++) { if ($Context -ge $points[$i].Ctx -and $Context -le $points[$i + 1].Ctx) { $lo = $points[$i]; $hi = $points[$i + 1]; break } } }
+    $slope = ($hi.GB - $lo.GB) / ($hi.Ctx - $lo.Ctx)
+    return [math]::Round($lo.GB + $slope * ($Context - $lo.Ctx), 1)
+}
+
+# The largest context (the catalog's, or 128K, 64K, 32K below it) whose memory fits the budget. Status: full (catalog
+# context fits), reduced (a smaller context fits), too-big (not even 32K fits), unknown (no budget or no memory figures).
+function Get-RecipeFit($Recipe, $Budget) {
+    $full = Get-RecipeContext $Recipe
+    if ($null -eq $Budget -or $full -le 0) { return [pscustomobject]@{ Context = $full; NeedGB = $null; Status = 'unknown' } }
+    $last = $null
+    foreach ($c in @(@($full) + @($script:FitContexts | Where-Object { $_ -lt $full }))) {
+        $need = Get-RecipeMemoryAt $Recipe $c
+        if ($null -eq $need) { continue }
+        if ($need -le $Budget.BudgetGB) { return [pscustomobject]@{ Context = $c; NeedGB = $need; Status = $(if ($c -eq $full) { 'full' } else { 'reduced' }) } }
+        $last = $need
+    }
+    if ($null -eq $last) { return [pscustomobject]@{ Context = $full; NeedGB = $null; Status = 'unknown' } }
+    [pscustomobject]@{ Context = 0; NeedGB = $last; Status = 'too-big' }
+}
+
+# The context a recipe runs at on this PC: a ctx-size in config\overrides.json wins; otherwise the auto-fit context.
+function Get-RecipeRunContext($Settings, $Recipe, $Overrides, $Budget) {
+    if ($null -ne $Overrides) {
+        $ov = $Overrides.PSObject.Properties[$Recipe.id]
+        if ($ov -and $null -ne $ov.Value -and $ov.Value.PSObject.Properties['ctx-size']) {
+            $c = 0
+            if ([int]::TryParse([string]$ov.Value.'ctx-size', [ref]$c) -and $c -gt 0) { return [pscustomobject]@{ Context = $c; Status = 'override'; NeedGB = (Get-RecipeMemoryAt $Recipe $c) } }
+        }
+    }
+    if (-not $Settings.AutoFit) { return [pscustomobject]@{ Context = (Get-RecipeContext $Recipe); Status = 'unknown'; NeedGB = $null } }
+    Get-RecipeFit $Recipe $Budget
+}
+
+# Writes config\local-models.ini for recipes whose files all exist. Returns the ready recipe ids. With auto-fit on (the
+# default), a recipe too big for this PC's GPU memory is left out and one that fits only with less context gets it.
 function Write-LocalModelsIni($Settings, $Catalog) {
     $overrides = Get-PresetOverrides $Settings
+    $budget = $null
+    if ($Settings.AutoFit) { $budget = Get-GpuMemoryBudget $Settings }
+    if ($budget) { Write-Host ("Fitting models to this PC: {0} GB of GPU memory, up to {1} GB per model ({2})." -f $budget.UsableGB, $budget.BudgetGB, $budget.Source) }
     New-Item -ItemType Directory -Force $Settings.ConfigDir, $Settings.LogDir | Out-Null
     $lines = @('version = 1', '', '[*]')
     if ($null -ne $Catalog.defaults) {
@@ -374,6 +479,22 @@ function Write-LocalModelsIni($Settings, $Catalog) {
     $roleKey = @{ model = 'model'; mmproj = 'mmproj'; draft = 'spec-draft-model' }
     foreach ($recipe in $Catalog.recipes) {
         if (-not (Test-RecipeFilesPresent $Settings $recipe)) { continue }
+        $recipeOverrides = $overrides
+        $run = Get-RecipeRunContext $Settings $recipe $overrides $budget
+        if ($run.Status -eq 'too-big') {
+            Write-Warning ("Leaving out {0}: it needs about {1} GB of GPU memory even at a 32K context, and this PC allows {2} GB." -f $recipe.id, $run.NeedGB, $budget.BudgetGB)
+            continue
+        }
+        if ($run.Status -eq 'reduced') {
+            # Hand Get-RecipePresetEntries a ctx-size override for this recipe only, keeping its other overrides.
+            $mine = [ordered]@{}
+            if ($null -ne $overrides -and $overrides.PSObject.Properties[$recipe.id] -and $null -ne $overrides.PSObject.Properties[$recipe.id].Value) {
+                foreach ($p in $overrides.PSObject.Properties[$recipe.id].Value.PSObject.Properties) { $mine[$p.Name] = $p.Value }
+            }
+            $mine['ctx-size'] = $run.Context
+            $recipeOverrides = [pscustomobject]@{ $recipe.id = [pscustomobject]$mine }
+            Write-Host ("  {0}: context {1}K so it fits (about {2} GB)." -f $recipe.id, [int]($run.Context / 1024), $run.NeedGB)
+        }
         $ready += $recipe.id
         $lines += ''
         $lines += "[$($recipe.id)]"
@@ -383,7 +504,7 @@ function Write-LocalModelsIni($Settings, $Catalog) {
             $quoted = Format-PresetPath (Get-RecipeFilePath $Settings $file)
             if ($quoted) { $lines += "$key = $quoted" }
         }
-        foreach ($entry in @(Get-RecipePresetEntries $recipe $overrides)) {
+        foreach ($entry in @(Get-RecipePresetEntries $recipe $recipeOverrides)) {
             $lines += "$($entry.Name) = $(ConvertTo-IniValue $entry.Value)"
         }
     }

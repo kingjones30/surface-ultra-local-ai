@@ -306,6 +306,10 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 .mcard-title h3{margin:0;font-size:15px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mcard-ready{color:var(--ok);display:grid;place-items:center}
 .mcard-summary{margin:0;font-size:13px;line-height:1.5;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:39px}
+.fit-chip{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;margin:0;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:1.6}
+.fit-full{color:var(--ok);background:var(--ok-soft)}
+.fit-reduced{color:var(--warn);background:var(--warn-soft)}
+.fit-too-big{color:var(--danger);background:var(--danger-soft)}
 .metric{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .metric-value{font-size:26px;font-weight:600;letter-spacing:-.6px;color:var(--text);line-height:1}
 .metric-value.xl{font-size:40px;letter-spacing:-1px}

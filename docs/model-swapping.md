@@ -55,7 +55,7 @@ Then pick either model in Copilot; switching between them in the picker swaps th
 3. **A request for a model that is not loaded.** `--models-max 1` allows one loaded model, so the router first stops the loaded model's server, which frees its GPU memory. If that model is still streaming a reply, the router waits for the reply to finish first. It then starts a new `llama-server` for the requested preset, as its own process on a private loopback port, and waits until it is ready.
 4. **The reply.** The router forwards the request to the new server and streams the reply back. Every later request for that model goes straight through.
 
-**Why one model at a time:** the GPU can use about 51.8 GB, and each recipe needs 4.3–41 GB with its full context (the Memory column in the [README](../README.md#what-runs-on-it)). Two of the larger models cannot fit together, and a model that does not fit would fail to load or crowd the other out.
+**Why one model at a time:** the GPU on the 64 GB test PC can use about 55 GB (40 GiB dedicated plus 11.4 GiB shared; other PC sizes: [which-model-fits.md](which-model-fits.md)), and each recipe needs 4.3–41 GB with its full context (the Memory column in the [README](../README.md#what-runs-on-it)). Two of the larger models cannot fit together, and a model that does not fit would fail to load or crowd the other out.
 
 ## Measured swap times
 

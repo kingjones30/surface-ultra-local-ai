@@ -28,6 +28,13 @@ export const modelsCopy = {
   filterAll: (n: number) => `All ${n}`,
   filterDownloaded: (n: number) => `Downloaded ${n}`,
   filterThinking: 'Thinking',
+  filterFits: (n: number) => `Fits this PC ${n}`,
+  fitFull: (k: number) => `Fits this PC · ${k}K`,
+  fitReduced: (k: number) => `Fits at ${k}K`,
+  fitTooBig: 'Too big for this PC',
+  fitTitle: (need: number | null, budget: number) => need === null
+    ? `This PC allows about ${budget} GB of GPU memory per model.`
+    : `Needs about ${need} GB of GPU memory here; this PC allows about ${budget} GB per model.`,
   sortLabel: 'Sort models',
   sortSpeed: 'Fastest first',
   sortSize: 'Smallest download',

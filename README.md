@@ -77,7 +77,7 @@ Nightly installers (Windows on Arm64) are on the [Releases](https://github.com/k
 
 <p align="center"><img src="docs/images/model-swapping.svg" alt="Apps send requests that name a model to one local router on 127.0.0.1:9930. The router keeps one model loaded on the GPU; when a request names a different model it stops the loaded model's server, starts the named one, and streams the reply." width="100%"></p>
 
-One chat model fits on the GPU at a time (4.3–41 GB each of about 51.8 GB), so a single router serves them all and swaps on demand:
+One chat model fits on the GPU at a time (4.3–41 GB each of the 55 GB of GPU memory on the 64 GB test PC), so a single router serves them all and swaps on demand:
 
 - **You pick, it swaps.** Choose a model in GitHub Copilot's model picker or the app's chat. The request carries the model id; if a different model is loaded, the router stops it, frees its memory and loads yours. Measured here, a swap takes 8.4–114.1 s (median 29.5 s over 28 timed swaps; most take 20–40 s); after that every reply runs at full speed.
 - **Nothing is cut off.** A reply that is still streaming finishes before the router swaps; the request for the other model waits its turn.
@@ -86,6 +86,18 @@ One chat model fits on the GPU at a time (4.3–41 GB each of about 51.8 GB), so
 
 The full guide covers what happens inside a swap, the measured swap time of every recipe, what a swap costs (the prompt cache, replies in flight), swapping by hand and over HTTP, and fixes: **[docs/model-swapping.md](docs/model-swapping.md)**.
 
+## Which models fit your PC
+
+The tool sizes every model to the laptop it runs on. The router reads the PC's GPU memory and gives each model the largest context that fits (full, 128K, 64K or 32K). It leaves out any model that would not load. The app's **Models** page opens on **Fits this PC**. Nobody on a team has to tune anything.
+
+| PC memory | GPU memory per model | What runs (fastest recipes first) |
+|---|---|---|
+| 24 GB | about 13.5 GB | LFM3-1.7B, LFM3-VL-2B, Gemma 4 E2B, Nemotron 3.5 Bolt E4B |
+| 32 GB | about 21 GB | the above, plus LFM2.5-24B-A2B, Ornith 1.5 9B (64K), Gemma 4 26B-A4B (32K) |
+| 64 GB | about 48 GB (52 GB on the test PC) | every recipe at its full context |
+| 128 GB | about 117 GB | every recipe at its full context |
+
+Every recipe at every size, what you can change, and how to check a laptop (`.\scripts\Test-Fit.ps1`): **[docs/which-model-fits.md](docs/which-model-fits.md)**.
 ## What runs on it
 
 <p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model: Gemma 4 E2B 478.0, Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, LFM3-1.7B 206.2, LFM3-VL-2B 203.0, Nemotron 3.5 Bolt E4B 190.3, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, KAT-Coder-V2.5-Dev 135.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, LFM2.5-24B-A2B 104.4, Nemotron 3.5 Bolt 74B 92.5, GLM-4.7-Flash 83.0, Qwen3.8-27B 59.8, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
@@ -133,6 +145,7 @@ From the repo root in PowerShell (the example uses MiniCPM-V 4.7 fast; swap the 
 ```powershell
 .\scripts\Setup.ps1                                       # check this PC and write config\settings.json
 .\scripts\Build-LlamaCpp.ps1                              # build the pinned CUDA llama.cpp (first run takes a while)
+.\scripts\Get-Model.ps1 -List                             # every recipe and the context it gets on this PC ("Fits")
 .\scripts\Get-Model.ps1 -Recipe minicpm-v-4.7-fast        # download the model files (resumed, SHA-256 checked)
 .\scripts\Start-Local-Models.ps1                          # start the router on 127.0.0.1:9930 (no model loaded yet)
 .\scripts\Add-Copilot-Provider.ps1 -Recipe minicpm-v-4.7-fast  # register it in Copilot (close Copilot first)
@@ -153,7 +166,7 @@ The laptop's NVIDIA NPU (a Deep Learning Accelerator) runs speech and search whi
 
 ## Requirements
 
-- **Hardware:** Surface Laptop Ultra with the NVIDIA RTX Spark N1X (Blackwell RTX GPU, 20-core Arm CPU, NVIDIA NPU). See [docs/hardware.md](docs/hardware.md).
+- **Hardware:** Surface Laptop Ultra with the NVIDIA RTX Spark N1X (Blackwell RTX GPU, 20-core Arm CPU, NVIDIA NPU). See [docs/hardware.md](docs/hardware.md). Measured on a 64 GB PC; 24 GB and 32 GB laptops (18-core N1X) and 128 GB PCs run the recipes that fit their memory, sized automatically ([which-model-fits.md](docs/which-model-fits.md)).
 - **OS:** Windows 11 on Arm64 (measured on Windows 11 Pro ARM64, build 28000).
 - **Driver:** NVIDIA driver 621.24 — the version every number here was measured with.
 - **Disk:** roughly 25–40 GB per recipe in use; `Setup.ps1` warns when free space drops below 45 GB. Download one recipe at a time if space is tight.

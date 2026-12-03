@@ -15,8 +15,20 @@ $settings = Get-SurfaceUltraSettings
 $catalog = Get-RecipeCatalog $settings
 
 if ($List -or -not $Recipe) {
+    $budget = $null
+    if ($settings.AutoFit) { $budget = Get-GpuMemoryBudget $settings }
+    if ($budget) { Write-Host ("This PC: {0} GB of GPU memory, up to {1} GB per model. 'Fits' is the context each recipe gets here." -f $budget.UsableGB, $budget.BudgetGB) }
+    $overrides = Get-PresetOverrides $settings
     $catalog.recipes | ForEach-Object {
-        [pscustomobject]@{ Recipe = $_.id; Title = $_.title; MemoryGB = $_.memoryGB; Summary = $_.summary }
+        $run = Get-RecipeRunContext $settings $_ $overrides $budget
+        $fits = switch ($run.Status) {
+            'full' { "yes, $([int]($run.Context / 1024))K" }
+            'reduced' { "yes, $([int]($run.Context / 1024))K (smaller context)" }
+            'override' { "$([int]($run.Context / 1024))K (overrides.json)" }
+            'too-big' { 'no, too big' }
+            default { '?' }
+        }
+        [pscustomobject]@{ Recipe = $_.id; Fits = $fits; MemoryGB = $_.memoryGB; Summary = $_.summary }
     } | Format-Table -AutoSize
     if (-not $Recipe) { Write-Host "Download one with: .\scripts\Get-Model.ps1 -Recipe <id>" }
     return

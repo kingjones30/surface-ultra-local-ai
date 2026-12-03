@@ -31,6 +31,13 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
     if (!isNonEmptyString(recipe.title)) errors.push(`${at}.title must be a non-empty string`);
     if (!isNonEmptyString(recipe.summary)) errors.push(`${at}.summary must be a non-empty string`);
     if (typeof recipe.memoryGB !== 'number' || !(recipe.memoryGB > 0)) errors.push(`${at}.memoryGB must be a positive number`);
+    if (recipe.fitGB !== undefined) {
+      // Optional: measured GPU memory (GB, dedicated + shared) at each context, used to fit a recipe to a PC.
+      if (!isRecord(recipe.fitGB)) errors.push(`${at}.fitGB must be an object of context -> GB`);
+      else for (const [ctx, gb] of Object.entries(recipe.fitGB)) {
+        if (!/^[1-9]\d{0,6}$/.test(ctx) || typeof gb !== 'number' || !Number.isFinite(gb) || !(gb > 0)) errors.push(`${at}.fitGB[${ctx}] must map a context to a positive number of GB`);
+      }
+    }
     if (!Array.isArray(recipe.files) || recipe.files.length === 0) { errors.push(`${at}.files must be a non-empty array`); return; }
     recipe.files.forEach((file, fileIndex) => {
       const fat = `${at}.files[${fileIndex}]`;

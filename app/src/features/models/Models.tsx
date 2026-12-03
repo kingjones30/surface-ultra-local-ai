@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { invoke, preview, type Progress, type Recipe } from '../../bridge';
 import { fmtEta, fmtGB, fmtSpeed } from '../../lib/format';
+import { gpuBudget, recipeFit, type GpuBudget } from '../../lib/fit';
 import { familyGradient, monogramOf, speedOf, tagsOf } from '../../lib/models';
 import { modelsCopy } from '../../copy/models';
 import { Button } from '../../components/Button';
@@ -10,7 +11,7 @@ import { Icon } from '../../components/Icon';
 import { stagger } from '../../theme/motion';
 
 type FileState = Record<string, { present: boolean; partBytes: number; size: number }>;
-type Filter = 'all' | 'downloaded' | 'vision' | 'thinking';
+type Filter = 'fits' | 'all' | 'downloaded' | 'vision' | 'thinking';
 type Sort = 'speed' | 'size' | 'name';
 
 function speedNumber(recipe: Recipe): number {
@@ -25,15 +26,27 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
 }) {
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [picked, setPicked] = useState<Filter | null>(null);
   const [sort, setSort] = useState<Sort>('speed');
+  const [budget, setBudget] = useState<GpuBudget | null>(null);
   void brand;
+
+  // This PC's GPU memory decides which recipes fit; until it is known (or when it cannot be read) every recipe shows.
+  useEffect(() => {
+    if (preview) return;
+    invoke<{ gpuMem: string | null; totalMemGB: number | null }>('system')
+      .then((info) => setBudget(gpuBudget(info?.gpuMem, info?.totalMemGB)))
+      .catch(() => setBudget(null));
+  }, []);
+  const fitOf = (r: Recipe) => recipeFit(r, budget);
+  const filter: Filter = picked ?? (budget ? 'fits' : 'all');
 
   const isDone = (r: Recipe) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = recipes.filter((r) => {
       if (q && !`${r.title} ${r.summary} ${r.id}`.toLowerCase().includes(q)) return false;
+      if (filter === 'fits') return recipeFit(r, budget).status !== 'too-big';
       if (filter === 'downloaded') return isDone(r);
       if (filter === 'vision') return r.copilot.vision;
       if (filter === 'thinking') return /-thinking$/.test(r.id);
@@ -41,7 +54,7 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
     });
     const size = (r: Recipe) => r.files.reduce((a, f) => a + f.size, 0);
     return [...list].sort((a, b) => sort === 'speed' ? speedNumber(b) - speedNumber(a) : sort === 'size' ? size(a) - size(b) : a.title.localeCompare(b.title));
-  }, [recipes, query, filter, sort, fileState]); // isDone reads fileState, listed here
+  }, [recipes, query, filter, sort, fileState, budget]); // isDone reads fileState, listed here
 
   if (!recipes.length) return (<section><SectionHeader eyebrow={modelsCopy.eyebrow} title={modelsCopy.title} />
     <EmptyState title={modelsCopy.emptyTitle} text={modelsCopy.emptyBody} /></section>);
@@ -57,7 +70,9 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
   };
 
   const downloadedCount = recipes.filter(isDone).length;
+  const fitsCount = recipes.filter((r) => fitOf(r).status !== 'too-big').length;
   const filters: { id: Filter; label: string }[] = [
+    ...(budget ? [{ id: 'fits' as Filter, label: modelsCopy.filterFits(fitsCount) }] : []),
     { id: 'all', label: modelsCopy.filterAll(recipes.length) },
     { id: 'downloaded', label: modelsCopy.filterDownloaded(downloadedCount) },
     { id: 'vision', label: modelsCopy.vision },
@@ -77,7 +92,7 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
         </label>
         <div className="segmented" role="tablist" aria-label={modelsCopy.filterLabel}>
           {filters.map((f) => (
-            <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={filter === f.id ? 'on' : ''} onClick={() => setFilter(f.id)}>
+            <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={filter === f.id ? 'on' : ''} onClick={() => setPicked(f.id)}>
               {filter === f.id && <motion.span layoutId="models-filter" className="seg-active" transition={{ type: 'spring', stiffness: 500, damping: 40 }} />}
               <span className="seg-label">{f.label}</span>
             </button>
@@ -106,6 +121,7 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
                 const live = r.files.map((f) => progress[`${r.id}:${f.saveAs}`]).find((p) => p && (p.state === 'downloading' || p.state === 'verifying'));
                 const [ga, gb] = familyGradient(r);
                 const speed = speedOf(r);
+                const fit = fitOf(r);
                 return (
                   <motion.article key={r.id} layout className={`mcard${done ? ' is-done' : ''}`} {...stagger(i)} exit={{ opacity: 0, scale: 0.98 }} whileHover={{ y: -2 }}>
                     <header className="mcard-head">
@@ -119,14 +135,23 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
 
                     <p className="mcard-summary">{r.summary}</p>
 
+                    {budget && fit.status !== 'unknown' && (
+                      <p className={`fit-chip fit-${fit.status}`} title={modelsCopy.fitTitle(fit.needGB, budget.budgetGB)}>
+                        <Icon name={fit.status === 'too-big' ? 'x' : 'checkmark'} size={12} strokeWidth={2.5} />
+                        {fit.status === 'full' ? modelsCopy.fitFull(Math.round(fit.context / 1024))
+                          : fit.status === 'reduced' ? modelsCopy.fitReduced(Math.round(fit.context / 1024))
+                            : modelsCopy.fitTooBig}
+                      </p>
+                    )}
+
                     {speed.value
                       ? <div className="metric"><span className="metric-value">{speed.value}</span><span className="metric-unit">tok/s</span><span className="metric-label">{speed.label}</span></div>
                       : speed.label && <div className="metric"><span className="metric-label">{speed.label}</span></div>}
 
                     <dl className="specs">
                       <div><dt>{modelsCopy.specDownload}</dt><dd>{fmtGB(total)}</dd></div>
-                      <div><dt>{modelsCopy.specMemory}</dt><dd>{r.memoryGB} GB</dd></div>
-                      <div><dt>{modelsCopy.specContext}</dt><dd>{Math.round(r.copilot.maxPromptTokens / 1024)}K</dd></div>
+                      <div><dt>{modelsCopy.specMemory}</dt><dd>{(fit.status === 'full' || fit.status === 'reduced') && fit.needGB !== null ? fit.needGB : r.memoryGB} GB</dd></div>
+                      <div><dt>{modelsCopy.specContext}</dt><dd>{Math.round((fit.status === 'reduced' ? Math.min(r.copilot.maxPromptTokens, fit.context - 8192) : r.copilot.maxPromptTokens) / 1024)}K</dd></div>
                     </dl>
 
                     {!done && pct > 0 && (

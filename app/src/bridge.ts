@@ -3,7 +3,7 @@ export interface Settings { modelsDir: string; routerPort: number; engineDir: st
 export interface UpdateState { currentVersion: string; channel: 'stable' | 'nightly'; lastCheckedAt: string | null; status: string; availableVersion: string | null; signed: boolean | null; publisherName: string; error: string | null }
 export interface CatalogMeta { source: 'live' | 'bundled'; updatedAt: string | null }
 export interface RecipeFile { role: string; repo: string; path: string; saveAs: string; size: number; sha256: string }
-export interface Recipe { id: string; title: string; family?: string; summary: string; highlight?: string; memoryGB: number; files: RecipeFile[]; copilot: { name: string; vision: boolean; maxPromptTokens: number } }
+export interface Recipe { id: string; title: string; family?: string; summary: string; highlight?: string; memoryGB: number; fitGB?: Record<string, number | undefined>; preset?: Record<string, unknown>; files: RecipeFile[]; copilot: { name: string; vision: boolean; maxPromptTokens: number } }
 export interface Progress { recipeId: string; saveAs: string; received: number; total: number; pct: number; bytesPerSec: number; etaSec: number | null; state: string }
 
 interface Api {

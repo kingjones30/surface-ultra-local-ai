@@ -15,6 +15,10 @@
       "summary": "Qwen3.8-27B (dense, vision) with NVIDIA's NVFP4-QAD weights (waseigo's bit-exact GGUF) and ggml-org's DFlash2 draft (7 drafted tokens), 128K context.",
       "highlight": "prose 27.6, code edit 59.8 tok/s",
       "memoryGB": 30.6,
+      "fitGB": {
+        "32768": 26.8,
+        "131072": 33.7
+      },
       "files": [
         {
           "role": "model",
@@ -66,6 +70,10 @@
       "summary": "NVIDIA Nemotron 3.5 Lightning 30B-A3B NVFP4 with its own MTP head (2 drafted tokens), 256K context.",
       "highlight": "code edit 117 tok/s",
       "memoryGB": 26.5,
+      "fitGB": {
+        "32768": 22.4,
+        "262144": 27.8
+      },
       "files": [
         {
           "role": "model",
@@ -193,6 +201,10 @@
       "summary": "MiniCPM-V 4.7 35B-A3B NVFP4 with DSpark draft (3 drafted tokens), vision, instruct mode, 256K context.",
       "highlight": "code edit 126.4 tok/s",
       "memoryGB": 35,
+      "fitGB": {
+        "32768": 28.4,
+        "262144": 38.3
+      },
       "files": [
         {
           "role": "model",
@@ -244,6 +256,10 @@
       "summary": "MiniCPM-V 4.7 35B-A3B NVFP4 with DSpark draft (3 drafted tokens), vision, thinking on, 256K context.",
       "highlight": "code edit 126.4 tok/s",
       "memoryGB": 35,
+      "fitGB": {
+        "32768": 28.4,
+        "262144": 38.3
+      },
       "files": [
         {
           "role": "model",
@@ -336,6 +352,10 @@
       "summary": "Gemma 4 26B-A4B (MoE, vision) with NVIDIA's calibrated NVFP4 experts and Q8_0 attention, Google's MTP draft head plus n-gram drafting, 256K context.",
       "highlight": "code edit 285.8 tok/s",
       "memoryGB": 24.4,
+      "fitGB": {
+        "32768": 20.4,
+        "262144": 27.0
+      },
       "files": [
         {
           "role": "model",
@@ -388,6 +408,10 @@
       "summary": "Ornith 1.5 35B-A3B (reasoning coder, MoE, vision) with ornith-ai's NVFP4 experts and Q8_0 attention, ornith-ai's DFlash draft (4 tokens), thinking off, 256K context.",
       "highlight": "code edit 153.4 tok/s",
       "memoryGB": 31.6,
+      "fitGB": {
+        "32768": 26.8,
+        "262144": 33.9
+      },
       "files": [
         {
           "role": "model",
@@ -440,6 +464,10 @@
       "summary": "Same files as Ornith 1.5 35B fast with reasoning on, drafting with n-gram plus ornith-ai's DFlash draft (4 tokens), 256K context.",
       "highlight": "prose 87.7 tok/s",
       "memoryGB": 31.6,
+      "fitGB": {
+        "32768": 26.8,
+        "262144": 33.9
+      },
       "files": [
         {
           "role": "model",
@@ -492,6 +520,10 @@
       "summary": "Ornith 1.5 9B (dense reasoning coder, vision) at Q8_0 with n-gram plus ornith-ai's DFlash draft (5 tokens), thinking off, 256K context.",
       "highlight": "code edit 122.0 tok/s",
       "memoryGB": 24.5,
+      "fitGB": {
+        "32768": 17.0,
+        "262144": 26.8
+      },
       "files": [
         {
           "role": "model",
@@ -544,6 +576,10 @@
       "summary": "Same files as Ornith 1.5 9B fast with reasoning on, 256K context.",
       "highlight": "code edit 122.0 tok/s",
       "memoryGB": 24.5,
+      "fitGB": {
+        "32768": 17.0,
+        "262144": 26.8
+      },
       "files": [
         {
           "role": "model",
@@ -596,6 +632,10 @@
       "summary": "Qwen3.6-35B-A3B (hybrid MoE, vision) with NVIDIA's NVFP4 experts and Q8_0 attention, ggml-org's DFlash draft (4 tokens), thinking off, 256K context.",
       "highlight": "code edit 146.3 tok/s",
       "memoryGB": 31.3,
+      "fitGB": {
+        "32768": 26.1,
+        "262144": 33.1
+      },
       "files": [
         {
           "role": "model",
@@ -648,6 +688,10 @@
       "summary": "Same model file as Qwen3.6-35B-A3B fast with reasoning on, ggml-org's MTP head (2 tokens) plus n-gram drafting, 256K context.",
       "highlight": "prose 88.4 tok/s",
       "memoryGB": 30.1,
+      "fitGB": {
+        "32768": 26.1,
+        "262144": 33.1
+      },
       "files": [
         {
           "role": "model",
@@ -772,6 +816,10 @@
       "summary": "Gemma 4 31B (dense, vision) with NVIDIA's calibrated NVFP4 weights, Google's MTP draft head (3 tokens) plus n-gram drafting, q8_0 KV cache, 256K context.",
       "highlight": "code edit 136.8 tok/s",
       "memoryGB": 38.1,
+      "fitGB": {
+        "32768": 25.6,
+        "262144": 41.2
+      },
       "files": [
         {
           "role": "model",
@@ -826,6 +874,10 @@
       "summary": "NVIDIA Nemotron 3.5 Bolt 74B-A9B 24GB (hybrid Mamba-Transformer MoE, 9B active, vision) in NVIDIA's native 2-bit QAT GGUF, with NVIDIA's LiLiCorr DFlash drafter (7 tokens), thinking off, 256K context.",
       "highlight": "code edit 92.5 tok/s",
       "memoryGB": 31.2,
+      "fitGB": {
+        "32768": 29.6,
+        "262144": 33.4
+      },
       "files": [
         {
           "role": "model",
@@ -878,6 +930,10 @@
       "summary": "NVIDIA Nemotron 3.5 Bolt E4B (built on Gemma 4 E4B, vision) in NVIDIA's own Q4_K_M, with NVIDIA's DFlash draft (7 tokens) plus n-gram drafting, thinking off, 64K context.",
       "highlight": "code edit 190.3 tok/s",
       "memoryGB": 9.1,
+      "fitGB": {
+        "32768": 12.5,
+        "65536": 13.2
+      },
       "files": [
         {
           "role": "model",
@@ -930,6 +986,10 @@
       "summary": "KAT-Coder-V2.5-Dev (Kwaipilot's 35B-A3B agentic coder on Qwen3.6) in Myric's APEX i-quality-v2 GGUF, with Qwen3.6's DFlash draft (4 tokens), thinking off, 256K context.",
       "highlight": "code edit 135.8 tok/s",
       "memoryGB": 30.3,
+      "fitGB": {
+        "32768": 24.9,
+        "262144": 32.0
+      },
       "files": [
         {
           "role": "model",
@@ -974,6 +1034,10 @@
       "summary": "Gemma 4 E2B (smallest Gemma 4, vision) at Q8_0 with Google's MTP draft head (2 tokens) plus n-gram drafting, thinking off, 128K context.",
       "highlight": "code edit 478.0 tok/s",
       "memoryGB": 5.5,
+      "fitGB": {
+        "32768": 7.8,
+        "131072": 9.2
+      },
       "files": [
         {
           "role": "model",
@@ -1026,6 +1090,10 @@
       "summary": "Liquid AI LFM2.5-24B-A2B (24B MoE, 2B active, text, always reasons) in Liquid's QAD Q4_0, no drafting (DSpark and n-gram were slower), 128K context.",
       "highlight": "prose 109.7 tok/s",
       "memoryGB": 16.9,
+      "fitGB": {
+        "32768": 15.0,
+        "131072": 17.5
+      },
       "files": [
         {
           "role": "model",
@@ -1059,6 +1127,10 @@
       "summary": "Liquid AI LFM3-1.7B (text, tool calling) in Liquid's NVFP4 GGUF with n-gram drafting, thinking off, 256K context.",
       "highlight": "code edit 206.2 tok/s",
       "memoryGB": 5.4,
+      "fitGB": {
+        "32768": 2.6,
+        "262144": 6.3
+      },
       "files": [
         {
           "role": "model",
@@ -1094,6 +1166,10 @@
       "summary": "Liquid AI LFM3-VL-2B (vision: documents, charts, screens) in Liquid's NVFP4 GGUF with the F16 projector and n-gram drafting, thinking off, 128K context.",
       "highlight": "code edit 203.0 tok/s",
       "memoryGB": 4.3,
+      "fitGB": {
+        "32768": 3.4,
+        "128000": 4.9
+      },
       "files": [
         {
           "role": "model",

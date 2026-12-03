@@ -46,6 +46,22 @@ if (-not $pythonExe) {
 }
 $python = [pscustomobject]@{ Source = $pythonExe }
 $base = Get-RouterBase $settings
+# On a PC with less memory the router runs this recipe with a smaller context (auto-fit, or a ctx-size in
+# config\overrides.json). Copilot must not send more than fits: prompt limit = that context minus the output reserve.
+$maxPrompt = [int]$entry.copilot.maxPromptTokens
+if (-not $Remove) {
+    $budget = $null
+    if ($settings.AutoFit) { $budget = Get-GpuMemoryBudget $settings }
+    $run = Get-RecipeRunContext $settings $entry (Get-PresetOverrides $settings) $budget
+    if ($run.Status -eq 'too-big') {
+        Write-Host ("{0} needs about {1} GB of GPU memory even at a 32K context; this PC allows {2} GB, so the router leaves it out. Pick a smaller model." -f $entry.id, $run.NeedGB, $budget.BudgetGB) -ForegroundColor Red
+        exit 1
+    }
+    if ($run.Context -gt $MaxOutput -and ($run.Context - $MaxOutput) -lt $maxPrompt) {
+        $maxPrompt = $run.Context - $MaxOutput
+        Write-Host ("This PC runs {0} with a {1}K context, so Copilot may send up to {2} prompt tokens." -f $entry.id, [int]($run.Context / 1024), $maxPrompt)
+    }
+}
 if ($Remove) {
     $pyArgs = @(
         "$PSScriptRoot\copilot_provider.py",
@@ -61,7 +77,7 @@ else {
         '--model', $entry.id,
         '--display', $entry.title,
         '--base-url', "$base/v1",
-        '--max-prompt', "$($entry.copilot.maxPromptTokens)",
+        '--max-prompt', "$maxPrompt",
         '--max-output', "$MaxOutput"
     )
     if ($entry.copilot.vision) { $pyArgs += '--vision' }
