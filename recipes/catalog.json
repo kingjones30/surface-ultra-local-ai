@@ -854,6 +854,127 @@
       }
     },
     {
+      "id": "qwen4-35b-a3b-fast",
+      "title": "Qwen4-35B-A3B fast",
+      "family": "qwen4-35b-a3b",
+      "summary": "Qwen4-35B-A3B (hybrid MoE, 20B n-gram memory read from disk, vision) in ggml-org's imatrix Q4_K_M, its MTP head (2 tokens), low reasoning effort (a short think, then the answer; tool calls stay reliable), 256K context.",
+      "highlight": "code edit 87.6 tok/s",
+      "memoryGB": 34.4,
+      "fitGB": {
+        "32768": 26.6,
+        "65536": 27.6,
+        "131072": 30.1,
+        "262144": 34.9
+      },
+      "files": [
+        {
+          "role": "model",
+          "repo": "ggml-org/Qwen4-35B-A3B-GGUF-old",
+          "path": "Qwen4-35B-A3B-Q4_K_M.gguf",
+          "saveAs": "Qwen4-35B-A3B-Q4_K_M.gguf",
+          "size": 36007915136,
+          "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Qwen4-35B-A3B-GGUF-old",
+          "path": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+          "saveAs": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+          "size": 902822368,
+          "sha256": "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen4-35B-A3B-GGUF-old",
+          "path": "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+          "saveAs": "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+          "size": 2018664448,
+          "sha256": "2e991bee633773a690a43043c212d24e92baff78075b1c76254e04e7b45c4f9c"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "load-mode": "mmap",
+        "no-host": true,
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "on",
+        "reasoning-effort": "low",
+        "temp": 1.0,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen4 35B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-thinking",
+      "title": "Qwen4-35B-A3B thinking",
+      "family": "qwen4-35b-a3b",
+      "summary": "Same files as Qwen4-35B-A3B fast with Qwen4's default (high) reasoning effort, MTP head (2 tokens), 256K context.",
+      "highlight": "prose 66.5 tok/s",
+      "memoryGB": 34.4,
+      "fitGB": {
+        "32768": 26.6,
+        "65536": 27.6,
+        "131072": 30.1,
+        "262144": 34.9
+      },
+      "files": [
+        {
+          "role": "model",
+          "repo": "ggml-org/Qwen4-35B-A3B-GGUF-old",
+          "path": "Qwen4-35B-A3B-Q4_K_M.gguf",
+          "saveAs": "Qwen4-35B-A3B-Q4_K_M.gguf",
+          "size": 36007915136,
+          "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Qwen4-35B-A3B-GGUF-old",
+          "path": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+          "saveAs": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+          "size": 902822368,
+          "sha256": "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen4-35B-A3B-GGUF-old",
+          "path": "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+          "saveAs": "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+          "size": 2018664448,
+          "sha256": "2e991bee633773a690a43043c212d24e92baff78075b1c76254e04e7b45c4f9c"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "load-mode": "mmap",
+        "no-host": true,
+        "ctx-size": 262144,
+        "ubatch-size": 1024,
+        "reasoning": "on",
+        "temp": 1.0,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen4 35B thinking",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
       "id": "glm-4.7-flash-fast",
       "title": "GLM-4.7-Flash fast",
       "family": "glm-4.7-flash",

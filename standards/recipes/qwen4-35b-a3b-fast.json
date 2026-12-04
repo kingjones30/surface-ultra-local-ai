@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/qwen4-35b-a3b.md speed table, row Q4_K_M, thinking on, MTP 2 (both presets): prose 66.5, code edit 87.6, long prompt 72.0.",
+  "expectedTokS": {
+    "prose": 66.5,
+    "codeEdit": 87.6,
+    "longPrompt": 72.0
+  }
+}

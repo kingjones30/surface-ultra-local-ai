@@ -1,22 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1164" width="1280" height="1164" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1204" width="1280" height="1204" role="img" aria-labelledby="t d">
   <title id="t">Code-edit generation speed, tokens per second</title>
-  <desc id="d">Gemma 4 E2B 478.0; Gemma 4 E4B 475.8; Gemma 4 12B 298.5; Gemma 4 26B-A4B 285.8; LFM3-1.7B 206.2; LFM3-VL-2B 203.0; Nemotron 3.5 Bolt E4B 190.3; Qwen3.6-35B-A3B (32 GB) 185.7; KAT-Coder-V2.5 (32 GB) 175.3; Ornith 1.5 35B (32 GB) 172.5; Ornith 1.5 35B 153.4; Qwen3.6-35B-A3B 146.3; Gemma 4 31B 136.8; KAT-Coder-V2.5-Dev 135.8; MiniCPM-V 4.7 126.4; Ornith 1.5 9B 122.0; Nemotron 3.5 Lightning 117.0; LFM2.5-24B-A2B 104.4; Nemotron 3.5 Bolt 74B 92.5; GLM-4.7-Flash 83.0; Qwen3.8-27B 59.8; Muse Glimmer 30B 56.9; Inkling 2 Mini 36.9. Fastest recipe per model, plus the 32 GB editions, on the RTX Spark N1X.</desc>
-  <rect width="1280" height="1164" rx="28" fill="#0F1430"/>
+  <desc id="d">Gemma 4 E2B 478.0; Gemma 4 E4B 475.8; Gemma 4 12B 298.5; Gemma 4 26B-A4B 285.8; LFM3-1.7B 206.2; LFM3-VL-2B 203.0; Nemotron 3.5 Bolt E4B 190.3; Qwen3.6-35B-A3B (32 GB) 185.7; KAT-Coder-V2.5 (32 GB) 175.3; Ornith 1.5 35B (32 GB) 172.5; Ornith 1.5 35B 153.4; Qwen3.6-35B-A3B 146.3; Gemma 4 31B 136.8; KAT-Coder-V2.5-Dev 135.8; MiniCPM-V 4.7 126.4; Ornith 1.5 9B 122.0; Nemotron 3.5 Lightning 117.0; LFM2.5-24B-A2B 104.4; Nemotron 3.5 Bolt 74B 92.5; Qwen4-35B-A3B 87.6; GLM-4.7-Flash 83.0; Qwen3.8-27B 59.8; Muse Glimmer 30B 56.9; Inkling 2 Mini 36.9. Fastest recipe per model, plus the 32 GB editions, on the RTX Spark N1X.</desc>
+  <rect width="1280" height="1204" rx="28" fill="#0F1430"/>
   <g font-family="'Segoe UI Variable Text','Segoe UI',Inter,-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
     <text x="64" y="70" font-size="30" font-weight="700" fill="#F1F3FF">Code-edit generation speed</text>
     <text x="64" y="102" font-size="18" fill="#C7CDF5">Tokens per second: fastest recipe per model, plus the 32 GB editions. RTX Spark N1X, llama.cpp's own timings</text>
-    <line x1="340.0" y1="124" x2="340.0" y2="1052" stroke="#252C57" stroke-width="1"/>
-    <text x="340.0" y="1082" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">0</text>
-    <line x1="506.0" y1="124" x2="506.0" y2="1052" stroke="#252C57" stroke-width="1"/>
-    <text x="506.0" y="1082" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">100</text>
-    <line x1="672.0" y1="124" x2="672.0" y2="1052" stroke="#252C57" stroke-width="1"/>
-    <text x="672.0" y="1082" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">200</text>
-    <line x1="838.0" y1="124" x2="838.0" y2="1052" stroke="#252C57" stroke-width="1"/>
-    <text x="838.0" y="1082" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">300</text>
-    <line x1="1004.0" y1="124" x2="1004.0" y2="1052" stroke="#252C57" stroke-width="1"/>
-    <text x="1004.0" y="1082" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">400</text>
-    <line x1="1170.0" y1="124" x2="1170.0" y2="1052" stroke="#252C57" stroke-width="1"/>
-    <text x="1170.0" y="1082" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">500</text>
+    <line x1="340.0" y1="124" x2="340.0" y2="1092" stroke="#252C57" stroke-width="1"/>
+    <text x="340.0" y="1122" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">0</text>
+    <line x1="506.0" y1="124" x2="506.0" y2="1092" stroke="#252C57" stroke-width="1"/>
+    <text x="506.0" y="1122" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">100</text>
+    <line x1="672.0" y1="124" x2="672.0" y2="1092" stroke="#252C57" stroke-width="1"/>
+    <text x="672.0" y="1122" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">200</text>
+    <line x1="838.0" y1="124" x2="838.0" y2="1092" stroke="#252C57" stroke-width="1"/>
+    <text x="838.0" y="1122" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">300</text>
+    <line x1="1004.0" y1="124" x2="1004.0" y2="1092" stroke="#252C57" stroke-width="1"/>
+    <text x="1004.0" y="1122" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">400</text>
+    <line x1="1170.0" y1="124" x2="1170.0" y2="1092" stroke="#252C57" stroke-width="1"/>
+    <text x="1170.0" y="1122" font-size="16" fill="#8D95C7" text-anchor="middle" style="font-variant-numeric: tabular-nums">500</text>
     <text x="322" y="158.0" font-size="18" fill="#C7CDF5" text-anchor="end">Gemma 4 E2B</text>
     <path d="M340 141.0h789.5a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-789.5z" fill="#8B5CF6"/>
     <text x="1143.5" y="158.0" font-size="17" font-weight="600" fill="#F1F3FF">478.0</text>
@@ -74,19 +74,22 @@
     <text x="322" y="878.0" font-size="18" fill="#C7CDF5" text-anchor="end">Nemotron 3.5 Bolt 74B</text>
     <path d="M340 861.0h149.5a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-149.5z" fill="#8B5CF6"/>
     <text x="503.5" y="878.0" font-size="17" font-weight="600" fill="#F1F3FF">92.5</text>
-    <text x="322" y="918.0" font-size="18" fill="#C7CDF5" text-anchor="end">GLM-4.7-Flash</text>
-    <path d="M340 901.0h133.8a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-133.8z" fill="#8B5CF6"/>
-    <text x="487.8" y="918.0" font-size="17" font-weight="600" fill="#F1F3FF">83.0</text>
-    <text x="322" y="958.0" font-size="18" fill="#C7CDF5" text-anchor="end">Qwen3.8-27B</text>
-    <path d="M340 941.0h95.3a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-95.3z" fill="#8B5CF6"/>
-    <text x="449.3" y="958.0" font-size="17" font-weight="600" fill="#F1F3FF">59.8</text>
-    <text x="322" y="998.0" font-size="18" fill="#C7CDF5" text-anchor="end">Muse Glimmer 30B</text>
-    <path d="M340 981.0h90.5a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-90.5z" fill="#8B5CF6"/>
-    <text x="444.5" y="998.0" font-size="17" font-weight="600" fill="#F1F3FF">56.9</text>
-    <text x="322" y="1038.0" font-size="18" fill="#C7CDF5" text-anchor="end">Inkling 2 Mini</text>
-    <path d="M340 1021.0h57.3a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-57.3z" fill="#8B5CF6"/>
-    <text x="411.3" y="1038.0" font-size="17" font-weight="600" fill="#F1F3FF">36.9</text>
-    <line x1="340" y1="124" x2="340" y2="1052" stroke="#8D95C7" stroke-width="1"/>
-    <text x="64" y="1126" font-size="16" fill="#8D95C7">Code edit: rewrite a 2,000-token file (800 tokens out), where speculative drafting helps most. Prose runs slower; every number is in the table below.</text>
+    <text x="322" y="918.0" font-size="18" fill="#C7CDF5" text-anchor="end">Qwen4-35B-A3B</text>
+    <path d="M340 901.0h141.4a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-141.4z" fill="#8B5CF6"/>
+    <text x="495.4" y="918.0" font-size="17" font-weight="600" fill="#F1F3FF">87.6</text>
+    <text x="322" y="958.0" font-size="18" fill="#C7CDF5" text-anchor="end">GLM-4.7-Flash</text>
+    <path d="M340 941.0h133.8a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-133.8z" fill="#8B5CF6"/>
+    <text x="487.8" y="958.0" font-size="17" font-weight="600" fill="#F1F3FF">83.0</text>
+    <text x="322" y="998.0" font-size="18" fill="#C7CDF5" text-anchor="end">Qwen3.8-27B</text>
+    <path d="M340 981.0h95.3a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-95.3z" fill="#8B5CF6"/>
+    <text x="449.3" y="998.0" font-size="17" font-weight="600" fill="#F1F3FF">59.8</text>
+    <text x="322" y="1038.0" font-size="18" fill="#C7CDF5" text-anchor="end">Muse Glimmer 30B</text>
+    <path d="M340 1021.0h90.5a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-90.5z" fill="#8B5CF6"/>
+    <text x="444.5" y="1038.0" font-size="17" font-weight="600" fill="#F1F3FF">56.9</text>
+    <text x="322" y="1078.0" font-size="18" fill="#C7CDF5" text-anchor="end">Inkling 2 Mini</text>
+    <path d="M340 1061.0h57.3a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-57.3z" fill="#8B5CF6"/>
+    <text x="411.3" y="1078.0" font-size="17" font-weight="600" fill="#F1F3FF">36.9</text>
+    <line x1="340" y1="124" x2="340" y2="1092" stroke="#8D95C7" stroke-width="1"/>
+    <text x="64" y="1166" font-size="16" fill="#8D95C7">Code edit: rewrite a 2,000-token file (800 tokens out), where speculative drafting helps most. Prose runs slower; every number is in the table below.</text>
   </g>
 </svg>

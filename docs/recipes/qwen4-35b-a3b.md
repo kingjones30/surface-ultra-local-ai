@@ -6,10 +6,24 @@ experts (35B total, 3B active per token; three Gated DeltaNet linear-attention l
 embedding table**, a 1-layer MTP head, vision, and a native 1,048,576-token context. Its card leads with token
 efficiency: shorter thinking at every effort level.
 
-**It needs llama.cpp b12974 or later** (Qwen 4 support, pull request #33626, merged 2026-12-03); the released engine
-(`engine-12613`) cannot load it. On the test PC it runs on b12974 plus the Dory patch
-([`patches/llama.cpp/dory-pr30306-on-b12974.patch`](../../patches/llama.cpp/dory-pr30306-on-b12974.patch), which
-NVIDIA's pull request applies to cleanly).
+**It needs llama.cpp b12974 or later** (Qwen 4 support, pull request #33626, merged 2026-12-03): the app's engine
+`engine-12974-2` runs it; older engines cannot load it.
+
+| Recipe | Drafting | Reasoning | Sampling (Qwen's) |
+|---|---|---|---|
+| `qwen4-35b-a3b-fast` | ggml-org's MTP head, 2 tokens | on, low effort | temperature 1.0, top-p 0.95, top-k 20 |
+| `qwen4-35b-a3b-thinking` | ggml-org's MTP head, 2 tokens | on, default (high) effort | temperature 1.0, top-p 0.95, top-k 20 |
+
+## Run it
+
+```powershell
+.\scripts\Get-Model.ps1 -Recipe qwen4-35b-a3b-fast
+.\scripts\Start-Local-Models.ps1
+.\scripts\Add-Copilot-Provider.ps1 -Recipe qwen4-35b-a3b-fast
+```
+
+For the default reasoning effort use `qwen4-35b-a3b-thinking` (same files). It needs a PC with 64 GB or more: 26.6 GB
+of GPU memory at 32K, 34.9 GB at 256K ([which model fits](../which-model-fits.md)).
 
 ## Files
 
@@ -22,7 +36,7 @@ NVIDIA's pull request applies to cleanly).
 On 2026-12-04 ggml-org moved these files to `ggml-org/Qwen4-35B-A3B-GGUF-old` and re-made
 [ggml-org/Qwen4-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) with automatically converted files
 (a 3-part `Q4_K` without an imatrix, the n-gram table at IQ4_NL, a Q8_0 projector). The recipe keeps the files measured
-here.
+here; their checksums are in `recipes/catalog.json`.
 
 ## Settings that matter and why
 
@@ -33,7 +47,7 @@ here.
   With both settings the GPU holds about 23 GB of weights at 32K and the model process 34.4 GB at 256K.
 - **MTP head, 2 drafted tokens.** Better than 3 on prose and long prompts in both modes (below).
 - **Two presets, both reasoning:**
-  - `qwen4-35b-a3b-fast` uses Qwen4's own **low reasoning effort** (`chat-template-kwargs = {"reasoning_effort":"low"}`):
+  - `qwen4-35b-a3b-fast` uses Qwen4's own **low reasoning effort** (`reasoning-effort = low`):
     a few tokens of thinking, then the answer. Thinking fully off was tested and dropped: Qwen4 then skips tool calls
     (it answered 3 of 6 weather questions from thin air instead of calling `get_weather`, and ignored the tool with an
     agent system prompt), which breaks Copilot's agent mode. Low effort called the tool 6 of 6 times, 0.7 s each.

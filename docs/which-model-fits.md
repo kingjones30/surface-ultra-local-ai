@@ -52,6 +52,7 @@ Context each recipe gets, by PC size ("no" = left out: too big even at 32K). GPU
 | kat-coder-v2.5-dev-fast | 24.9 GB | 32.0 GB at 256K | no | no | 256K | 256K |
 | gemma-4-31b-fast | 25.6 GB | 41.2 GB at 256K | no | no | 256K | 256K |
 | qwen3.6-35b-a3b-fast / -thinking | 26.1 GB | 33.1 GB at 256K | no | no | 256K | 256K |
+| qwen4-35b-a3b-fast / -thinking | 26.6 GB | 34.9 GB at 256K | no | no | 256K | 256K |
 | qwen3.8-27b-fast | 26.8 GB | 33.7 GB at 128K | no | no | 128K | 128K |
 | ornith-1.5-35b-fast / -thinking | 26.8 GB | 33.9 GB at 256K | no | no | 256K | 256K |
 | minicpm-v-4.7-fast / -thinking | 28.4 GB | 38.3 GB at 256K | no | no | 256K | 256K |
@@ -102,9 +103,8 @@ two-turn prompt-cache test. It writes `logs\fit-report-<date>.md` (no user or co
 Each recipe's `fitGB` in `recipes\catalog.json` is the GPU memory of its `llama-server` process (Windows' dedicated
 plus shared GPU memory counters for that process) with its draft model and vision projector loaded, after one reply,
 at a 32K context and at its full context, measured on the 64 GB test PC on 2026-12-02 (the 32 GB editions on
-2026-12-04, also at 64K; llama.cpp b12974 needs 0.2-0.3 GB less than the previous engine, b12613, for them). Between the points,
-memory is
-estimated on a straight line, because the KV cache grows in step with the context. Recipes whose files are no longer on
+2026-12-04, also at 64K; llama.cpp b12974 needs 0.2-0.3 GB less than the previous engine, b12613, for them; Qwen4-35B-A3B
+on 2026-12-04 on engine 12974, at 32K, 64K, 128K and 256K). Between the points, memory is estimated on a straight line, because the KV cache grows in step with the context. Recipes whose files are no longer on
 the test PC (GLM-4.7-Flash, Muse Glimmer 30B, Inkling 2 Mini) have only their older full-context figure, so they are
 offered only where that fits.
 
