@@ -4,7 +4,7 @@
 
 ## What build is used
 
-The released engine (`engine-12974`) and the router run **llama.cpp release b12974 (commit `72a780e`, 2026-12-04)
+The released engine (`engine-12974-2`) and the router run **llama.cpp release b12974 (commit `72a780e`, 2026-12-04)
 plus one small patch** ([`patches/llama.cpp/nvfp4-unit-scales-b12974.patch`](../patches/llama.cpp/nvfp4-unit-scales-b12974.patch),
 below), built with CUDA 13.5 for Arm64 and reported as build 12974, commit `72a780e-units`. b12974 has Qwen 4 support
 (#33626) and the DSpark speculative-decoding draft PR (#32218) merged.
@@ -70,11 +70,18 @@ its commit as `72a780e-units-dory`. Measured on the test PC, the other recipes r
 The effective configure line (with your own paths):
 
 ```text
-cmake -S . -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=121a-real -DCUDAToolkit_ROOT=<cuda folder> -DGGML_NATIVE=ON -DLLAMA_BUILD_NUMBER=12974 -DLLAMA_BUILD_COMMIT=72a780e-units
+cmake -S . -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=121a-real -DCUDAToolkit_ROOT=<cuda folder> -DGGML_NATIVE=ON -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_NUMBER=12974 -DLLAMA_BUILD_COMMIT=72a780e-units
 cmake --build build-cuda --target llama-server llama-bench
 ```
 
-Then copy `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll` (in the CUDA folder's `bin\arm64`) next to the binaries; `Build-LlamaCpp.ps1` does this. `ggml-cuda.dll` links cuBLAS, so without them the engine does not start on a PC with no CUDA toolkit. The first build takes about 25 minutes; a rebuild on the same tree took 5 minutes, and the script's build from a fresh fetch took 6.6 minutes on the test PC.
+Then copy `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll` (in the CUDA folder's `bin\arm64`) and the
+Visual C++ runtime DLLs (`msvcp140.dll`, `vcruntime140.dll` and the rest of Visual Studio's
+`VC\Redist\MSVC\<version>\arm64\Microsoft.VC143.CRT`, plus `vcomp140.dll` from `Microsoft.VC143.OpenMP`) next to the
+binaries; `Build-LlamaCpp.ps1` does this. `ggml-cuda.dll` links cuBLAS, so without them the engine does not start on a
+PC with no CUDA toolkit or Visual C++ Redistributable. With `-Portable` the script then starts `llama-server
+--version` with only Windows' own folders on PATH and stops if a DLL is missing. The first build takes about 25
+minutes; a rebuild on the same tree took 5 minutes, and the script's build from a fresh fetch took 6.6 minutes on the
+test PC (the whole engine workflow takes about 40 minutes on GitHub's Arm64 runner).
 
 Three build details matter:
 
@@ -82,6 +89,10 @@ Three build details matter:
   engine workflow) pins those probes to the RTX Spark N1X's features (dot product, int8 matrix multiply, FMA; no SVE or
   SME), so the released engine does not depend on the build machine; `GGML_NATIVE=OFF` is refused with MSVC on Arm.
 - **`121a-real` enables Blackwell's FP4 tensor-core instructions.**
+- **`LLAMA_OPENSSL=OFF`.** It defaults to on: a build machine with OpenSSL installed (GitHub's runner has it) links
+  `libssl-3-arm64.dll` and `libcrypto-3-arm64.dll`, which a laptop does not have. The router needs no HTTPS, since the
+  app downloads the model files itself. `engine-12974` was built that way and does not start without them;
+  `engine-12974-2` is the same llama.cpp commit built without OpenSSL.
 - **A source zip has no git history**, so pass the build number and commit explicitly; without them the web-UI download looks for a release called `b0` and fails.
 
 ## Checking the result

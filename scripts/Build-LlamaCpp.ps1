@@ -27,6 +27,10 @@ if (-not $SourceDir) { $SourceDir = Join-Path $root 'build\llama.cpp-b12974' }
 $outDir = Join-Path $root 'bin\llama.cpp'
 $pinnedCommit = '72a780e'
 $buildNumber = '12974'
+# Raised when the released engine is rebuilt from the same llama.cpp commit (build flags or patches changed): the
+# engine workflow then publishes engine-<build>-<revision>, because a published engine release is never replaced.
+# Revision 2: engine-12974 needed OpenSSL DLLs it did not carry.
+$engineRevision = '2'
 
 $missing = @()
 
@@ -131,6 +135,9 @@ try {
         # MSVC on Arm64 accepts only GGML_NATIVE=ON: it has no -mcpu, so ggml probes the build machine's CPU features.
         '-DGGML_NATIVE=ON',
         '-DLLAMA_CURL=OFF',
+        # No HTTPS in the server: the app downloads models itself. Left on, a build machine with OpenSSL installed
+        # (GitHub's runner has it) links libssl and libcrypto, and the engine then fails to start without their DLLs.
+        '-DLLAMA_OPENSSL=OFF',
         '-DLLAMA_BUILD_TESTS=OFF',
         '-DLLAMA_BUILD_EXAMPLES=OFF',
         "-DLLAMA_BUILD_NUMBER=$buildNumber",
@@ -183,8 +190,46 @@ try {
         if ($Portable) { throw "$msg A portable engine must carry them." }
         Write-Host "$msg llama-server will need them on PATH." -ForegroundColor Yellow
     }
+    # The Visual C++ runtime and OpenMP DLLs (Microsoft redistributables, in Visual Studio's VC\Redist\MSVC), so the
+    # engine does not depend on the Visual C++ Redistributable being installed.
+    $vcDir = Split-Path (Split-Path (Split-Path $vcvars -Parent) -Parent) -Parent
+    $redist = Get-ChildItem (Join-Path $vcDir 'Redist\MSVC') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' -and (Test-Path (Join-Path $_.FullName 'arm64')) } |
+        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+    $crt = if ($redist) { Get-ChildItem (Join-Path $redist.FullName 'arm64') -Directory | Where-Object { $_.Name -like 'Microsoft.VC*.CRT' } | Select-Object -First 1 }
+    $omp = if ($redist) { Get-ChildItem (Join-Path $redist.FullName 'arm64') -Directory | Where-Object { $_.Name -like 'Microsoft.VC*.OpenMP' } | Select-Object -First 1 }
+    if ($crt -and $omp -and (Test-Path (Join-Path $omp.FullName 'vcomp140.dll'))) {
+        Get-ChildItem $crt.FullName -Filter '*.dll' | ForEach-Object { Copy-Item -LiteralPath $_.FullName $outDir -Force }
+        Copy-Item -LiteralPath (Join-Path $omp.FullName 'vcomp140.dll') $outDir -Force
+        Write-Host "copied the Visual C++ runtime DLLs from $($redist.FullName)\arm64"
+    }
+    else {
+        $msg = "The Visual C++ Arm64 runtime DLLs were not found under $vcDir\Redist\MSVC."
+        if ($Portable) { throw "$msg A portable engine must carry them." }
+        Write-Host "$msg llama-server will use the installed Visual C++ Redistributable." -ForegroundColor Yellow
+    }
 }
 finally { Pop-Location }
+
+if ($Portable -and (Test-Path (Join-Path $outDir 'llama-server.exe'))) {
+    # Start the engine as on a PC with no build tools: only Windows' own folders on PATH, no CUDA_PATH. A DLL that is
+    # neither in the engine folder nor part of Windows stops it at load (0xC0000135, or 0xC0000139 for a missing export).
+    $psi = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $outDir 'llama-server.exe'), '--version'
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.WorkingDirectory = $outDir
+    $psi.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+    foreach ($name in @($psi.EnvironmentVariables.Keys)) { if ($name -like 'CUDA_PATH*') { $psi.EnvironmentVariables.Remove($name) } }
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEndAsync(); $stderr = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit(120000)) { $proc.Kill(); throw 'llama-server --version did not finish within 2 minutes.' }
+    $code = $proc.ExitCode
+    if ($code -eq -1073741515 -or $code -eq -1073741511) {
+        throw ("llama-server does not start without build tools on PATH (exit 0x{0:X8}): a DLL it needs is not in {1}." -f $code, $outDir)
+    }
+    $versionLine = (($stdout.Result + "`n" + $stderr.Result) -split "`r?`n") | Where-Object { $_ -match '^version:' } | Select-Object -First 1
+    if ($code -ne 0) { Write-Host "llama-server --version exited with $code on a clean PATH." -ForegroundColor Yellow }
+    else { Write-Host "Starts on a clean PATH: $versionLine" }
+}
 
 if (Test-Path (Join-Path $outDir 'llama-server.exe')) {
     Write-Host "Build ok: $(Join-Path $outDir 'llama-server.exe')" -ForegroundColor Green

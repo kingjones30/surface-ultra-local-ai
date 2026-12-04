@@ -1,8 +1,9 @@
 name: Engine
 
-# Builds the pinned llama.cpp CUDA engine and publishes it as release engine-<build>.
-# A published engine release is never replaced: installed apps carry its SHA-256, so new bytes under
-# the same tag would break their engine download. A new pin in scripts/Build-LlamaCpp.ps1 makes a new tag.
+# Builds the pinned llama.cpp CUDA engine and publishes it as release engine-<build> (engine-<build>-<revision>
+# when scripts/Build-LlamaCpp.ps1 sets $engineRevision). A published engine release is never replaced: installed
+# apps carry its SHA-256, so new bytes under the same tag would break their engine download. A new pin or a new
+# revision in scripts/Build-LlamaCpp.ps1 makes a new tag.
 # The build job has a read-only token; only the publish job, which runs no project code, can write.
 
 on:
@@ -27,6 +28,7 @@ jobs:
       contents: read
     outputs:
       build: ${{ steps.pin.outputs.build }}
+      tag: ${{ steps.pin.outputs.tag }}
       exists: ${{ steps.exists.outputs.exists }}
     env:
       AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
@@ -43,15 +45,19 @@ jobs:
           $text = Get-Content scripts/Build-LlamaCpp.ps1 -Raw
           $build = [regex]::Match($text, "\`$buildNumber\s*=\s*'([^']+)'").Groups[1].Value
           $commit = [regex]::Match($text, "\`$fullCommit\s*=\s*'([^']+)'").Groups[1].Value
+          $revision = [regex]::Match($text, "\`$engineRevision\s*=\s*'([^']*)'").Groups[1].Value
           if ($build -notmatch '^[A-Za-z0-9._-]{1,40}$' -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Could not read the pinned build from scripts/Build-LlamaCpp.ps1' }
+          if ($revision -and $revision -notmatch '^[1-9][0-9]{0,2}$') { throw 'engineRevision in scripts/Build-LlamaCpp.ps1 must be empty or a number' }
+          $tag = if ($revision) { "engine-$build-$revision" } else { "engine-$build" }
           "build=$build" >> $env:GITHUB_OUTPUT
           "commit=$commit" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
       - name: Skip when this engine is already released
         id: exists
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: engine-${{ steps.pin.outputs.build }}
+          TAG: ${{ steps.pin.outputs.tag }}
         run: |
           gh release view $env:TAG --json tagName 2>$null | Out-Null
           $exists = if ($LASTEXITCODE -eq 0) { 'true' } else { 'false' }
@@ -131,13 +137,14 @@ jobs:
         env:
           BUILD: ${{ steps.pin.outputs.build }}
           COMMIT: ${{ steps.pin.outputs.commit }}
+          TAG: ${{ steps.pin.outputs.tag }}
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'engine'
           New-Item -ItemType Directory -Force $out | Out-Null
           $zip = Join-Path $out 'super-ultra-engine-win-arm64.zip'
           ./app/scripts/Package-Engine.ps1 -EngineDir bin/llama.cpp -OutFile $zip
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-$env:BUILD/super-ultra-engine-win-arm64.zip"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/super-ultra-engine-win-arm64.zip"
           $json = [ordered]@{ url = $url; sha256 = $sha; build = $env:BUILD; commit = $env:COMMIT } | ConvertTo-Json
           [IO.File]::WriteAllText((Join-Path $out 'engine.json'), $json, [Text.UTF8Encoding]::new($false))
           "ENGINE_DIR=$out" >> $env:GITHUB_ENV
@@ -166,10 +173,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: engine-${{ needs.build.outputs.build }}
+          TAG: ${{ needs.build.outputs.tag }}
           BUILD: ${{ needs.build.outputs.build }}
           SIGNED: ${{ vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $notes = if ($env:SIGNED -eq 'true') { 'Signed with Azure Artifact Signing (publisher: King Jones).' } else { 'unsigned build: Windows may warn' }
-          gh release create $env:TAG engine/super-ultra-engine-win-arm64.zip engine/engine.json --target $env:GITHUB_SHA --title "Engine $env:BUILD" --notes $notes
+          gh release create $env:TAG engine/super-ultra-engine-win-arm64.zip engine/engine.json --target $env:GITHUB_SHA --title "Engine $($env:TAG -replace '^engine-', '')" --notes $notes
