@@ -95,7 +95,7 @@ try {
     $scalarOk = (Test-PresetScalar 'ngram-simple,draft-mtp') -and (Test-PresetScalar 'all') -and (Test-PresetScalar 'on') -and (Test-PresetScalar 4096) -and (Test-PresetScalar 0.6)
     $scalarBad = (Test-PresetScalar "0.6`n--host") -or (Test-PresetScalar '4096 --host 0.0.0.0') -or (Test-PresetScalar 'on;calc')
     $keyBad = (Test-PresetKey 'host') -or (Test-PresetKey 'api-key') -or (Test-PresetKey 'lora')
-    $keyOk = (Test-PresetKey 'ctx-size') -and (Test-PresetKey 'spec-type') -and (Test-PresetKey 'temp')
+    $keyOk = (Test-PresetKey 'ctx-size') -and (Test-PresetKey 'spec-type') -and (Test-PresetKey 'temp') -and (Test-PresetKey 'load-mode') -and (Test-PresetKey 'no-host') -and (Test-PresetKey 'reasoning-effort')
     if ($idOk -and -not $idBad -and $nameOk -and -not $nameBad -and $scalarOk -and -not $scalarBad -and $keyOk -and -not $keyBad) {
         Pass 'ids, names, and preset values'
     } else {

@@ -123,14 +123,14 @@ Speed at a 64K context with the DFlash draft (4 tokens), same method as above:
 
 | Engine, micro-batch | Prose | Code edit | Long-prompt summary |
 |---|---|---|---|
-| **b12613 (released engine), 512 (shipped)** | **88.7** | **172.5** | **84.6** |
+| **b12613 (previous engine), 512 (shipped)** | **88.7** | **172.5** | **84.6** |
 | b12613, 1024 | 94.4 | 178.9 | 73.3 |
 | b12974, 1024 | 108.0 | 199.2 | 76.0 |
 | b12974, 1024, no draft | 100.3 | 96.4 | 87.4 |
 
 It generates faster than the full recipe (82.4 / 153.4 at 256K on b12613), because it reads fewer bytes per token.
 
-- **GPU memory of the model process** (released engine; b12974 needs 0.2-0.3 GB less): 18.1 GB at 32K, 19.0 GB at
+- **GPU memory of the model process** (engine b12613; b12974 needs 0.2-0.3 GB less): 18.1 GB at 32K, 19.0 GB at
   64K, 24.4 GB at 256K, so a 32 GB laptop runs it at 128K where a model gets 20.8 GB or more, else at 64K.
 - **Quality against the full recipe's file** (20 x 512 tokens of chat text): perplexity +11.3% (1.795 vs 1.614), KL
   divergence 0.191, same top token 87.5%. It drifts more than the Qwen3.6 (0.080) and KAT-Coder (0.103) editions; on a

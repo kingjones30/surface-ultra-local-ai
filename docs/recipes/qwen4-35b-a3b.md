@@ -15,9 +15,14 @@ NVIDIA's pull request applies to cleanly).
 
 | File | Size | Hugging Face repo |
 |---|---|---|
-| `Qwen4-35B-A3B-Q4_K_M.gguf` | 36.0 GB (33.53 GiB; imatrix-calibrated, `hc_*` and gate projections kept at BF16) | [ggml-org/Qwen4-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) |
+| `Qwen4-35B-A3B-Q4_K_M.gguf` | 36.0 GB (33.53 GiB; imatrix-calibrated, `hc_*` and gate projections kept at BF16) | [ggml-org/Qwen4-35B-A3B-GGUF-old](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF-old) |
 | `mtp-Qwen4-35B-A3B-Q8_0.gguf` (MTP head) | 2.0 GB | same repo |
 | `mmproj-Qwen4-35B-A3B-BF16.gguf` (vision) | 0.9 GB | same repo |
+
+On 2026-12-04 ggml-org moved these files to `ggml-org/Qwen4-35B-A3B-GGUF-old` and re-made
+[ggml-org/Qwen4-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) with automatically converted files
+(a 3-part `Q4_K` without an imatrix, the n-gram table at IQ4_NL, a Q8_0 projector). The recipe keeps the files measured
+here.
 
 ## Settings that matter and why
 

@@ -6,9 +6,10 @@ recommends 2 loops with a per-loop KV cache for coding agents, reasoning on. It 
 on this GPU: every token runs the looped layers twice, so it decodes at about 40 tok/s, closer to an 8B than a 4B.
 
 **It needs an engine with Dory support.** llama.cpp does not support the architecture yet (NVIDIA's pull request
-[#30306](https://github.com/ggml-org/llama.cpp/pull/30306) is open). This repo carries that pull request adapted to the
-pinned engine commit as [`patches/llama.cpp/dory-pr30306-on-e196c75.patch`](../../patches/llama.cpp/dory-pr30306-on-e196c75.patch);
-the released engine is built without it, so Dory is not in the app's recipe list.
+[#30306](https://github.com/ggml-org/llama.cpp/pull/30306) is open). This repo carries that pull request for the
+pinned engine (b12974) as [`patches/llama.cpp/dory-pr30306-on-b12974.patch`](../../patches/llama.cpp/dory-pr30306-on-b12974.patch)
+(`.\scripts\Build-LlamaCpp.ps1 -WithDory` applies it); the released engine is built without it, so Dory is not in the
+app's recipe list.
 
 ## Run it
 

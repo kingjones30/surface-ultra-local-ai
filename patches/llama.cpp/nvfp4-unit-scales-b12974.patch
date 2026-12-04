@@ -1,0 +1,187 @@
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index ca75d58..103c8e6 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1345,8 +1345,13 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+                 }
+             }
+             if (!scale_meta && ggml_needs_scale(t_meta->type)) {
+-                throw std::runtime_error(format("tensor '%s' of type %s requires a weight scale, but '%s' is missing; re-convert the model",
+-                    tn.str().c_str(), ggml_type_name(t_meta->type), scale_name.c_str()));
++                // a file made before scale tensors were stored: the weight gets a scalar 1.0 scale after loading
++                user_scale_meta.type = GGML_TYPE_F32;
++                for (int i = 0; i < GGML_MAX_DIMS; ++i) {
++                    user_scale_meta.ne[i] = 1;
++                }
++                scale_meta = &user_scale_meta;
++                unit_scale_weights.insert(tn.str());
+             }
+             if (scale_meta && op == GGML_OP_MUL_MAT && !ggml_is_scalar(scale_meta) &&
+                     !(ggml_is_vector(scale_meta) && scale_meta->ne[0] == t_meta->ne[1])) {
+@@ -1564,7 +1569,7 @@ void llama_model_loader::done_getting_tensors(bool partial) const {
+                 scale_name.resize(scale_name.size() - 7);
+             }
+             scale_name += ".scale";
+-            if (!created.count(scale_name)) {
++            if (!created.count(scale_name) && !unit_scale_weights.count(ggml_get_name(t))) {
+                 throw std::runtime_error(format("tensor '%s' of type %s requires a weight scale, but '%s' is missing or not used by this architecture; re-convert the model",
+                     ggml_get_name(t), ggml_type_name(t->type), scale_name.c_str()));
+             }
+diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
+index e2db739..a8c1ece 100644
+--- a/src/llama-model-loader.h
++++ b/src/llama-model-loader.h
+@@ -166,6 +166,10 @@ struct llama_model_loader {
+     // buffer types of the matmul weights, their scales are placed with them
+     std::unordered_map<std::string, ggml_backend_buffer_type_t> matmul_weight_bufts;
+ 
++    // weights whose type needs a scale but whose file has none (files made before scale tensors were stored);
++    // llama_model_base gives each a scalar 1.0 scale after loading, which is what older builds computed
++    std::set<std::string> unit_scale_weights;
++
+     // track tensors that had to be moved for debugging:
+     size_t n_tensors_moved = 0;
+     std::string first_tensor_moved_name;
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 4de6e71..8dc1d47 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2136,6 +2136,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     }
+ 
+     if (ml.no_alloc) {
++        // the memory-fit pass builds graphs from this model too, so it needs the unit scales (in dummy buffers)
++        load_tensors_unit_scales(ml);
+         return true;
+     }
+ 
+@@ -2164,6 +2166,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         ggml_backend_tensor_get(per_layer_tok_embd_s, &per_layer_tok_embd_scale, 0, sizeof(per_layer_tok_embd_scale));
+     }
+ 
++    // after the data load: with mmap, a weight gets its buffer there
++    load_tensors_unit_scales(ml);
+     load_tensors_hadamard();
+ 
+     return true;
+@@ -2563,9 +2567,104 @@ ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM
+         }
+     }
+ 
++    // no scale in the file for a weight type that needs one: load_tensors_unit_scales gives it 1.0
++    if (t != nullptr && ggml_needs_scale(t->type) && w_scales.scale.find(t) == w_scales.scale.end()) {
++        unit_scale_weights.push_back(t);
++    }
++
+     return t;
+ }
+ 
++void llama_model_base::load_tensors_unit_scales(const llama_model_loader & ml) {
++    // every weight the loader let through without a scale must be one this model gives a unit scale
++    if (ml.unit_scale_weights.size() != unit_scale_weights.size()) {
++        std::set<std::string> covered;
++        for (const ggml_tensor * w : unit_scale_weights) {
++            covered.insert(ggml_get_name(w));
++        }
++        for (const std::string & name : ml.unit_scale_weights) {
++            if (!covered.count(name)) {
++                throw std::runtime_error(format("tensor '%s' requires a weight scale, but the file has none and this architecture does not use one; re-convert the model", name.c_str()));
++            }
++        }
++    }
++    if (unit_scale_weights.empty()) {
++        return;
++    }
++
++    // one scalar F32 tensor per weight, in the weight's buffer type, so the matmul reads its scale on the same device
++    std::map<ggml_backend_buffer_type_t, std::vector<ggml_tensor *>> by_buft;
++    for (ggml_tensor * w : unit_scale_weights) {
++        if (w->buffer == nullptr) {
++            throw std::runtime_error(format("weight %s has no buffer for its unit scale", w->name));
++        }
++        ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(w->buffer);
++        ggml_backend_dev_t dev = ggml_backend_buft_get_device(buft);
++        if (dev == nullptr) {
++            buft = ggml_backend_cpu_buffer_type();
++        } else if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
++            // CPU extra buffer types (e.g. CPU_REPACK) only accept tensors they can repack
++            buft = ggml_backend_dev_buffer_type(dev);
++        }
++        by_buft[buft].push_back(w);
++    }
++
++    const float one = 1.0f;
++    for (auto & [buft, weights] : by_buft) {
++        ggml_init_params params = {
++            /*.mem_size   =*/ ggml_tensor_overhead() * weights.size(),
++            /*.mem_buffer =*/ NULL,
++            /*.no_alloc   =*/ true,
++        };
++        ggml_context_ptr ctx { ggml_init(params) };
++        if (!ctx) {
++            throw std::runtime_error("failed to create the unit scale context");
++        }
++
++        std::vector<ggml_tensor *> scales;
++        scales.reserve(weights.size());
++        for (ggml_tensor * w : weights) {
++            std::string name = ggml_get_name(w);
++            if (name.size() > 7 && name.compare(name.size() - 7, 7, ".weight") == 0) {
++                name.resize(name.size() - 7);
++            }
++            name += ".scale";
++            ggml_tensor * s = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, 1);
++            ggml_set_name(s, name.c_str());
++            scales.push_back(s);
++        }
++
++        // the memory-fit pass (no_alloc) gets a dummy buffer, as its weights do
++        ggml_backend_buffer_ptr buffer { ml.no_alloc
++            ? ggml_backend_buft_alloc_buffer(buft, /*size =*/ 0)
++            : ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), buft) };
++        if (!buffer) {
++            throw std::runtime_error(format("unable to allocate %s unit scale buffer", ggml_backend_buft_name(buft)));
++        }
++        if (!ml.no_alloc) {
++            ggml_backend_buffer_set_usage(buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++        }
++
++        for (size_t i = 0; i < weights.size(); ++i) {
++            if (ml.no_alloc) {
++                scales[i]->buffer = buffer.get();
++            } else {
++                ggml_backend_tensor_set(scales[i], &one, 0, sizeof(one));
++            }
++            w_scales.scale[weights[i]] = scales[i];
++        }
++
++        std::vector<ggml_backend_buffer_ptr> buffers;
++        buffers.emplace_back(std::move(buffer));
++        pimpl->ctxs_bufs.emplace_back(std::move(ctx), std::move(buffers));
++    }
++
++    if (!ml.no_alloc) {
++        LLAMA_LOG_WARN("%s: %zu weight(s) need a scale that the file does not have (made before scales were stored); using 1.0\n",
++                __func__, unit_scale_weights.size());
++    }
++}
++
+ std::string llama_model::arch_name() const {
+     return llm_arch_name(arch);
+ }
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 768e513..c838a7f 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1139,6 +1139,11 @@ struct llama_model_base : public llama_model {
+     // helper: make the prism.hadamard rotation and sign tensors for the folded weights
+     void load_tensors_hadamard();
+ 
++    // weights whose type needs a scale but whose file has none, and the helper that gives each a scalar 1.0 scale
++    // (what builds before scale tensors were required computed for these files)
++    std::vector<ggml_tensor *> unit_scale_weights;
++    void load_tensors_unit_scales(const llama_model_loader & ml);
++
+     // helper: read the SWA pattern as one flag per layer, or as a period expanded by set_swa_pattern
+     void load_swa_pattern(llama_model_loader & ml, uint32_t n_pattern, bool dense_first = false);
+ 

@@ -69,7 +69,7 @@ fits a 24 GB PC at 32K and a 32 GB PC at 256K.
 **32 GB editions.** Qwen3.6, Ornith 35B and KAT-Coder need 25-27 GB even at 32K in their full recipes, so each has a
 32 GB edition (`-32gb`): the same model, draft and settings in mudler's APEX I-Mini file (13.5-14.3 GB, MoE-aware mixed
 precision) with micro-batch 512. They fit a 32 GB laptop at 64K (Qwen3.6) and 128K (Ornith, KAT-Coder), generate
-faster than the full recipes (code edits 172.5-185.7 tok/s on the released engine) and score KL divergence 0.080
+faster than the full recipes (code edits 172.5-185.7 tok/s on engine b12613) and score KL divergence 0.080
 (Qwen3.6), 0.103 (KAT-Coder) and 0.191 (Ornith) against their full recipes' files. "Fits this PC" shows an edition only
 where its full recipe does not fit at full context, so a 64 GB PC sees the full recipes and a 32 GB laptop the
 editions. Details are in each recipe page ([Qwen3.6](recipes/qwen3.6-35b-a3b.md#32-gb-edition-qwen36-35b-a3b-32gb),
@@ -102,7 +102,7 @@ two-turn prompt-cache test. It writes `logs\fit-report-<date>.md` (no user or co
 Each recipe's `fitGB` in `recipes\catalog.json` is the GPU memory of its `llama-server` process (Windows' dedicated
 plus shared GPU memory counters for that process) with its draft model and vision projector loaded, after one reply,
 at a 32K context and at its full context, measured on the 64 GB test PC on 2026-12-02 (the 32 GB editions on
-2026-12-04, also at 64K; llama.cpp b12974 needs 0.2-0.3 GB less than the released b12613 for them). Between the points,
+2026-12-04, also at 64K; llama.cpp b12974 needs 0.2-0.3 GB less than the previous engine, b12613, for them). Between the points,
 memory is
 estimated on a straight line, because the KV cache grows in step with the context. Recipes whose files are no longer on
 the test PC (GLM-4.7-Flash, Muse Glimmer 30B, Inkling 2 Mini) have only their older full-context figure, so they are

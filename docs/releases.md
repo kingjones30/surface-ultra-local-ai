@@ -8,7 +8,7 @@ This page explains how the app and the AI engine are built, signed and delivered
 |---|---|---|---|
 | Stable (`latest`) | Everyone, by default | `weekly.yml` | `v<x.y.z>`, for example `v1.0.6` |
 | Nightly | Owners who switch in Settings | `nightly.yml` | `v<next x.y.z>-nightly.<yyyymmdd>.<run>`, for example `v1.0.6-nightly.20261130.57` |
-| Engine (not an app channel) | Downloaded by the app's AI engine screen | `engine.yml` | `engine-<llama build>`, for example `engine-12613` |
+| Engine (not an app channel) | Downloaded by the app's AI engine screen | `engine.yml` | `engine-<llama build>`, for example `engine-12974` |
 
 Stable is the default. Nightly is fresher and may break; switching back to Stable keeps you on the last stable build until the next weekly release is newer.
 
@@ -38,7 +38,7 @@ Runs when started by hand, or when a push to `main` changes `scripts\Build-Llama
 1. Reads the pinned llama.cpp build number and commit from the build script. If release `engine-<build>` already exists, it stops: **an engine release is never replaced**, because installed apps carry its SHA-256 and new bytes under the same tag would make their engine download fail its check. A new pin makes a new tag.
 2. Installs pinned CMake and Ninja wheels with pip.
 3. Reads the CUDA 13.5 `windows-arm64` redistributable components the build needs (among them `cuda_nvcc`, `cuda_cudart`, `cccl` and `libcublas`) from NVIDIA's `redistrib_13.5.*.json` manifest, checks each SHA-256, and merges them into one CUDA folder.
-4. Builds the pinned llama.cpp CUDA engine with `scripts\Build-LlamaCpp.ps1 -Portable`.
+4. Builds the pinned llama.cpp CUDA engine with `scripts\Build-LlamaCpp.ps1 -Portable`, which copies NVIDIA's CUDA runtime DLLs (`cudart64_13.dll`, `cublas64_13.dll`, `cublasLt64_13.dll`, NVIDIA redistributables) next to the binaries and stops if they are missing: `ggml-cuda.dll` links cuBLAS, so a PC without a CUDA toolkit cannot start the engine without them. From `engine-12974` on they are in the zip (about 300 MB); `engine-12613` did not carry them.
 5. Signs `llama-server.exe`, `llama-bench.exe`, `llama-perplexity.exe`, `llama-quantize.exe` and the `llama`, `ggml` and `mtmd` DLLs with the same Azure Artifact Signing account as the app, using a pinned version of the `TrustedSigning` PowerShell module. NVIDIA's CUDA DLLs are already signed by NVIDIA and are left alone.
 6. Zips the engine with `app\scripts\Package-Engine.ps1` and publishes release `engine-<build>` with the zip and an `engine.json` holding `url`, `sha256`, `build` and `commit`.
 

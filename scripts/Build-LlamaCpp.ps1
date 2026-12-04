@@ -1,11 +1,13 @@
 # Builds the llama.cpp CUDA binaries used by the recipes: fetches exactly the
-# pinned DSpark merge (build 12613, commit e196c7593, DSpark
-# draft pull request 32218 on llama.cpp master), builds for the RTX Spark GPU
-# (sm_121a) with CUDA, and copies the binaries into bin\llama.cpp\.
+# pinned release (b12974, commit 72a780e, 2026-12-04: Qwen 4 support, DSpark
+# drafting merged), applies patches\llama.cpp\nvfp4-unit-scales-b12974.patch
+# (NVFP4 files made before scale tensors were stored load as before), builds
+# for the RTX Spark GPU (sm_121a) with CUDA, and copies the binaries into
+# bin\llama.cpp\.
 # Needs Visual Studio Build Tools (Arm64), a CUDA toolkit with nvcc, CMake,
 # Ninja and git; prints what is missing instead of failing obscurely.
 #   .\scripts\Build-LlamaCpp.ps1
-#   .\scripts\Build-LlamaCpp.ps1 -WithDory   # also apply patches\llama.cpp\dory-pr30306-on-e196c75.patch
+#   .\scripts\Build-LlamaCpp.ps1 -WithDory   # also apply patches\llama.cpp\dory-pr30306-on-b12974.patch
 param(
     [string]$SourceDir = '',
     [string]$CudaRoot = '',
@@ -13,18 +15,18 @@ param(
     # -Portable: build CPU code for the features every RTX Spark N1X has, instead of whatever the machine doing the
     # build has. Use it for builds made on another computer (the GitHub engine workflow does).
     [switch]$Portable,
-    # -WithDory: add NVIDIA Nemotron Labs Dory support (llama.cpp pull request #30306, not merged upstream yet), adapted
-    # to the pinned commit. The released engine is built without it; the Dory recipe needs this build.
+    # -WithDory: add NVIDIA Nemotron Labs Dory support (llama.cpp pull request #30306, not merged upstream yet). The
+    # released engine is built without it; the Dory recipe needs this build.
     [switch]$WithDory
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
 $root = $settings.RepoRoot
-if (-not $SourceDir) { $SourceDir = Join-Path $root 'build\llama.cpp-e196c75' }
+if (-not $SourceDir) { $SourceDir = Join-Path $root 'build\llama.cpp-b12974' }
 $outDir = Join-Path $root 'bin\llama.cpp'
-$pinnedCommit = 'e196c7593'
-$buildNumber = '12613'
+$pinnedCommit = '72a780e'
+$buildNumber = '12974'
 
 $missing = @()
 
@@ -83,9 +85,9 @@ if ($missing.Count -gt 0) {
 }
 
 # --- Fetch exactly the pinned commit (shallow) ---
-# e196c7593 is GitHub's test merge of the DSpark draft pull request (#32218) onto llama.cpp master, made on
-# 2026-11-21. GitHub still serves it by its full hash, so fetch just that commit instead of cloning the whole history.
-$fullCommit = 'e196c75939fa002cc635d9ca7d4f60de9a7d0ebd'
+# 72a780e is llama.cpp release b12974 (2026-12-04). Fetch just that commit by its full hash instead of cloning the
+# whole history.
+$fullCommit = '72a780e6a6b5e64aee96379f67765760003d7948'
 $repoDir = Join-Path $SourceDir 'llama.cpp'
 New-Item -ItemType Directory -Force $repoDir | Out-Null
 Push-Location $repoDir
@@ -101,13 +103,19 @@ try {
     # Drop files an earlier -WithDory build added (CMake globs src/models/*.cpp), keeping the build folder.
     & $git.Source clean -fdq -e build-cuda
     if ($LASTEXITCODE -ne 0) { throw "Could not clean the llama.cpp source folder." }
-    $commitLabel = $pinnedCommit
+    # Always: NVFP4 weights whose file has no scale tensor (made before llama.cpp stored them, such as the MiniCPM-V
+    # 4.7 and Gemma 4 31B recipe files) get a 1.0 scale, as older builds computed, instead of being refused.
+    $unitPatch = Join-Path $root 'patches\llama.cpp\nvfp4-unit-scales-b12974.patch'
+    if (-not (Test-Path -LiteralPath $unitPatch)) { throw "Patch not found: $unitPatch" }
+    & $git.Source apply --ignore-whitespace --whitespace=nowarn $unitPatch
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply the NVFP4 unit-scale patch to llama.cpp commit $fullCommit." }
+    $commitLabel = "$pinnedCommit-units"
     if ($WithDory) {
-        $patch = Join-Path $root 'patches\llama.cpp\dory-pr30306-on-e196c75.patch'
+        $patch = Join-Path $root 'patches\llama.cpp\dory-pr30306-on-b12974.patch'
         if (-not (Test-Path -LiteralPath $patch)) { throw "Patch not found: $patch" }
         & $git.Source apply --ignore-whitespace --whitespace=nowarn $patch
         if ($LASTEXITCODE -ne 0) { throw "Could not apply the Dory patch to llama.cpp commit $fullCommit." }
-        $commitLabel = "$pinnedCommit-dory"
+        $commitLabel = "$pinnedCommit-units-dory"
         Write-Host "Applied the Dory patch (llama.cpp pull request #30306)."
     }
 
@@ -162,10 +170,18 @@ try {
         if (Test-Path $src) { Copy-Item $src $outDir -Force; Write-Host "copied $exe" }
     }
     Get-ChildItem $binDir -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName $outDir -Force }
-    # CUDA runtime DLLs, when the toolkit folder carries them.
+    # CUDA runtime DLLs (NVIDIA redistributables): ggml-cuda.dll links cuBLAS, so a PC without a CUDA toolkit needs them
+    # next to the binaries. CUDA 13 keeps them in bin\arm64, older layouts in bin.
+    $missingDlls = @()
     foreach ($dll in 'cudart64_13.dll', 'cublas64_13.dll', 'cublasLt64_13.dll') {
-        $src = Join-Path $CudaRoot "bin\$dll"
-        if (Test-Path $src) { Copy-Item $src $outDir -Force }
+        $src = @((Join-Path $CudaRoot "bin\arm64\$dll"), (Join-Path $CudaRoot "bin\$dll")) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($src) { Copy-Item -LiteralPath $src $outDir -Force; Write-Host "copied $dll" } else { $missingDlls += $dll }
+    }
+    if ($missingDlls.Count -gt 0) {
+        $msg = "CUDA runtime DLLs not found in $CudaRoot\bin\arm64 or $CudaRoot\bin: $($missingDlls -join ', ')."
+        # A portable build is the released engine: it must run on a PC with no CUDA toolkit.
+        if ($Portable) { throw "$msg A portable engine must carry them." }
+        Write-Host "$msg llama-server will need them on PATH." -ForegroundColor Yellow
     }
 }
 finally { Pop-Location }
