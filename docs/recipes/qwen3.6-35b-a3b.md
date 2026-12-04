@@ -78,6 +78,41 @@ That is the closest 4-bit build to its Q8_0 of any router recipe (the shipped Ge
 | Prompt cache, turn 2 reuse | 2,213 of 2,236 tokens (PASS) | 2,173 of 2,200 (PASS) |
 | GPU memory of the model process at 256K | 31.3 GB + 1.8 GB shared | 30.1 GB + 2.3 GB shared |
 
+## 32 GB edition (`qwen3.6-35b-a3b-32gb`)
+
+The `-fast` recipe needs 26.1 GB of GPU memory even at 32K, more than a 32 GB laptop can give a model (about 21 GB;
+see [which models fit](../which-model-fits.md)). The 32 GB edition is the same model, draft and vision projector with
+mudler's **APEX I-Mini** model file: MoE-aware mixed precision (attention, shared experts and the first and last layers
+kept at higher precision, the middle layers' experts smaller), imatrix-calibrated. The app lists it under "Fits this PC"
+only where the full recipe does not fit at its full context.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `Qwen3.6-35B-A3B-APEX-I-Mini.gguf` | 14.32 GB (14,316,566,208 bytes) | [mudler/Qwen3.6-35B-A3B-APEX-GGUF](https://huggingface.co/mudler/Qwen3.6-35B-A3B-APEX-GGUF) |
+| `mmproj-Qwen3.6-35B-A3B-Q8_0.gguf`, `dflash-Qwen3.6-35B-A3B-Q8_0.gguf` | as above | [ggml-org/Qwen3.6-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF) |
+
+Settings are the `-fast` recipe's except **micro-batch 512**: 1.3-1.4 GB less GPU memory than 1024 at every context,
+the same generation speed, prompt reading about 20% slower (about 2,000 tok/s against 2,500-2,760).
+
+Speed at a 64K context with the DFlash draft (4 tokens), same method as above:
+
+| Engine, micro-batch | Prose | Code edit | Long-prompt summary |
+|---|---|---|---|
+| **b12613 (released engine), 512 (shipped)** | **103.3** | **185.7** | **74.6** |
+| b12613, 1024 | 99.3 | 183.7 | 80.5 |
+| b12974, 1024 | 119.1 | 198.5 | 93.2 |
+| b12974, 1024, no draft | 98.0 | 93.7 | 87.5 |
+
+It generates faster than the full recipe (87.9 / 146.3 at 256K on b12613), because it reads fewer bytes per token.
+
+- **GPU memory of the model process** (released engine; b12974 needs 0.2-0.3 GB less): 18.6 GB at 32K, 19.5 GB at
+  64K, 25.0 GB at 256K, so a 32 GB laptop runs it at 64K.
+- **Quality against the full recipe's file** (20 x 512 tokens of chat text): perplexity +3.4% (1.674 vs 1.619), KL
+  divergence 0.080, same top token 91.5%. This is the closest of the three 32 GB editions to its full recipe.
+- **Checks through the router** (test PC, b12974, 256K): 2 hours 35 minutes, 3901 and 36 all right; `is_palindrome`
+  correct; vision read "heron 6274"; tool call plain and streamed (`get_weather` Lisbon, Paris); 1,500-token answer at
+  120.6 tok/s; prompt cache turn 2 reused 2,216 of 2,239 tokens (PASS); load and first reply 11 s.
+
 ## Gotchas
 
 - Thinking is on by default in Qwen's template. The `-fast` preset turns it off; the `-thinking` preset keeps it and returns the reasoning separately (`reasoning_content`).

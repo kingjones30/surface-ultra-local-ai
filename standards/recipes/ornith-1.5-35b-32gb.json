@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/ornith-1.5.md 35B 32 GB edition speed table, row b12613 (released engine), 512 (shipped): prose 88.7, code edit 172.5, long prompt 84.6.",
+  "expectedTokS": {
+    "prose": 88.7,
+    "codeEdit": 172.5,
+    "longPrompt": 84.6
+  }
+}

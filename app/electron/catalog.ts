@@ -32,6 +32,7 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
     if (!isNonEmptyString(recipe.title)) errors.push(`${at}.title must be a non-empty string`);
     if (!isNonEmptyString(recipe.summary)) errors.push(`${at}.summary must be a non-empty string`);
     if (typeof recipe.memoryGB !== 'number' || !(recipe.memoryGB > 0)) errors.push(`${at}.memoryGB must be a positive number`);
+    if (recipe.editionOf !== undefined && !isNonEmptyString(recipe.editionOf)) errors.push(`${at}.editionOf must be the id of the full recipe`);
     if (recipe.fitGB !== undefined) {
       // Optional: measured GPU memory (GB, dedicated + shared) at each context, used to fit a recipe to a PC.
       if (!isRecord(recipe.fitGB)) errors.push(`${at}.fitGB must be an object of context -> GB`);

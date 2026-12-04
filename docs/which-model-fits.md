@@ -43,7 +43,10 @@ Context each recipe gets, by PC size ("no" = left out: too big even at 32K). GPU
 | gemma-4-e2b-fast | 7.8 GB | 9.2 GB at 128K | 128K | 128K | 128K | 128K |
 | nemotron-3.5-bolt-e4b-fast | 12.5 GB | 13.2 GB at 64K | 64K | 64K | 64K | 64K |
 | lfm2.5-24b-a2b-thinking | 15.0 GB | 17.5 GB at 128K | no | 128K | 128K | 128K |
+| kat-coder-v2.5-dev-32gb | 16.9 GB | 23.2 GB at 256K | no | 128K | 256K | 256K |
 | ornith-1.5-9b-fast / -thinking | 17.0 GB | 26.8 GB at 256K | no | 64K | 256K | 256K |
+| ornith-1.5-35b-32gb | 18.1 GB | 24.4 GB at 256K | no | 128K | 256K | 256K |
+| qwen3.6-35b-a3b-32gb | 18.6 GB | 25.0 GB at 256K | no | 64K | 256K | 256K |
 | gemma-4-26b-a4b-fast | 20.4 GB | 27.0 GB at 256K | no | 32K | 256K | 256K |
 | nemotron-3.5-lightning-fast | 22.4 GB | 27.8 GB at 256K | no | no | 256K | 256K |
 | kat-coder-v2.5-dev-fast | 24.9 GB | 32.0 GB at 256K | no | no | 256K | 256K |
@@ -63,8 +66,15 @@ and 12.5 GB at 128K, so it fits every size. **Gemma 4 E4B and 12B** (build the f
 use 8.9 / 11.3 GB (E4B at 32K / 128K) and 12.3 / 18.0 GB (12B at 32K / 256K): E4B fits every size at 128K, and the 12B
 fits a 24 GB PC at 32K and a 32 GB PC at 256K.
 
-**The 32 GB tier has no 35B-class coder yet:** Qwen3.6, Ornith 35B and KAT-Coder need 25-27 GB even at 32K with their
-draft models. Smaller-quant editions for 32 GB laptops are the next recipes to add.
+**32 GB editions.** Qwen3.6, Ornith 35B and KAT-Coder need 25-27 GB even at 32K in their full recipes, so each has a
+32 GB edition (`-32gb`): the same model, draft and settings in mudler's APEX I-Mini file (13.5-14.3 GB, MoE-aware mixed
+precision) with micro-batch 512. They fit a 32 GB laptop at 64K (Qwen3.6) and 128K (Ornith, KAT-Coder), generate
+faster than the full recipes (code edits 172.5-185.7 tok/s on the released engine) and score KL divergence 0.080
+(Qwen3.6), 0.103 (KAT-Coder) and 0.191 (Ornith) against their full recipes' files. "Fits this PC" shows an edition only
+where its full recipe does not fit at full context, so a 64 GB PC sees the full recipes and a 32 GB laptop the
+editions. Details are in each recipe page ([Qwen3.6](recipes/qwen3.6-35b-a3b.md#32-gb-edition-qwen36-35b-a3b-32gb),
+[Ornith 1.5](recipes/ornith-1.5.md#35b-32-gb-edition-ornith-15-35b-32gb),
+[KAT-Coder](recipes/kat-coder-v2.5.md#32-gb-edition-kat-coder-v25-dev-32gb)).
 
 ## What you can change
 
@@ -91,7 +101,9 @@ two-turn prompt-cache test. It writes `logs\fit-report-<date>.md` (no user or co
 
 Each recipe's `fitGB` in `recipes\catalog.json` is the GPU memory of its `llama-server` process (Windows' dedicated
 plus shared GPU memory counters for that process) with its draft model and vision projector loaded, after one reply,
-at a 32K context and at its full context, measured on the 64 GB test PC on 2026-12-02. Between the two, memory is
+at a 32K context and at its full context, measured on the 64 GB test PC on 2026-12-02 (the 32 GB editions on
+2026-12-04, also at 64K; llama.cpp b12974 needs 0.2-0.3 GB less than the released b12613 for them). Between the points,
+memory is
 estimated on a straight line, because the KV cache grows in step with the context. Recipes whose files are no longer on
 the test PC (GLM-4.7-Flash, Muse Glimmer 30B, Inkling 2 Mini) have only their older full-context figure, so they are
 offered only where that fits.

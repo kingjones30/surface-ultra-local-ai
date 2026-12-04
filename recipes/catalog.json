@@ -458,6 +458,64 @@
       }
     },
     {
+      "id": "ornith-1.5-35b-32gb",
+      "title": "Ornith 1.5 35B fast (32 GB edition)",
+      "family": "ornith-1.5",
+      "summary": "Ornith 1.5 35B-A3B for 32 GB laptops: mudler's APEX I-Mini (MoE-aware mixed precision, imatrix) with ornith-ai's DFlash draft (4 tokens), vision, thinking off.",
+      "highlight": "code edit 172.5 tok/s",
+      "memoryGB": 24.4,
+      "fitGB": {
+        "32768": 18.1,
+        "65536": 19.0,
+        "262144": 24.4
+      },
+      "editionOf": "ornith-1.5-35b-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "mudler/Ornith-1.5-35B-A3B-APEX-GGUF",
+          "path": "Ornith-1.5-35B-A3B-APEX-I-Mini.gguf",
+          "saveAs": "Ornith-1.5-35B-A3B-APEX-I-Mini.gguf",
+          "size": 13467210976,
+          "sha256": "fff248f2de2483c2c2a363c697cf8aec5f245baabdabf06679d3eb9f7824d7b8"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+          "path": "mmproj-Ornith-1.5-35B-BF16.gguf",
+          "saveAs": "mmproj-Ornith-1.5-35B-BF16.gguf",
+          "size": 902822240,
+          "sha256": "1921a36a85aee56cd2abd27f46701802c9d85a33474792e600df6c3b282a135d"
+        },
+        {
+          "role": "draft",
+          "repo": "na0x2c6/Ornith-1.5-35B-A3B-DFlash-GGUF",
+          "path": "Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf",
+          "size": 421060960,
+          "sha256": "fe60bd77ad7eb65a1357c8b959d053ef528e38a4b883a8f175afa8698ce83a6a"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 512,
+        "reasoning": "off",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Ornith 1.5 35B fast (32 GB)",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
       "id": "ornith-1.5-35b-thinking",
       "title": "Ornith 1.5 35B thinking",
       "family": "ornith-1.5",
@@ -677,6 +735,64 @@
       },
       "copilot": {
         "name": "Qwen3.6 35B fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "qwen3.6-35b-a3b-32gb",
+      "title": "Qwen3.6-35B-A3B fast (32 GB edition)",
+      "family": "qwen3.6-35b-a3b",
+      "summary": "Qwen3.6-35B-A3B for 32 GB laptops: mudler's APEX I-Mini (MoE-aware mixed precision, imatrix) with ggml-org's DFlash draft (4 tokens), vision, thinking off.",
+      "highlight": "code edit 185.7 tok/s",
+      "memoryGB": 25,
+      "fitGB": {
+        "32768": 18.6,
+        "65536": 19.5,
+        "262144": 25.0
+      },
+      "editionOf": "qwen3.6-35b-a3b-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "mudler/Qwen3.6-35B-A3B-APEX-GGUF",
+          "path": "Qwen3.6-35B-A3B-APEX-I-Mini.gguf",
+          "saveAs": "Qwen3.6-35B-A3B-APEX-I-Mini.gguf",
+          "size": 14316566208,
+          "sha256": "5a9cbafc304f7766ff55be089e066b1d86f4beac3bf45bbdf3d27b07949e1d46"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 614194304,
+          "sha256": "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 421061056,
+          "sha256": "fdc58dc581a1f5826383528660ebe7687fd187d9c18bab87e587661af546155c"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 512,
+        "reasoning": "off",
+        "temp": 0.7,
+        "top-k": 20,
+        "top-p": 0.8,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen3.6 35B fast (32 GB)",
         "vision": true,
         "maxPromptTokens": 253952
       }
@@ -1023,6 +1139,56 @@
       },
       "copilot": {
         "name": "KAT-Coder V2.5 fast",
+        "vision": false,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "kat-coder-v2.5-dev-32gb",
+      "title": "KAT-Coder-V2.5-Dev fast (32 GB edition)",
+      "family": "kat-coder-v2.5",
+      "summary": "KAT-Coder-V2.5-Dev for 32 GB laptops: mudler's APEX I-Mini (MoE-aware mixed precision, imatrix) with Qwen3.6's DFlash draft (4 tokens), thinking off.",
+      "highlight": "code edit 175.3 tok/s",
+      "memoryGB": 23.2,
+      "fitGB": {
+        "32768": 16.9,
+        "65536": 17.8,
+        "262144": 23.2
+      },
+      "editionOf": "kat-coder-v2.5-dev-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "mudler/KAT-Coder-V2.5-Dev-APEX-GGUF",
+          "path": "KAT-Coder-V2.5-Dev-APEX-I-Mini.gguf",
+          "saveAs": "KAT-Coder-V2.5-Dev-APEX-I-Mini.gguf",
+          "size": 13467211136,
+          "sha256": "9d901bf1c44946840e15e6f73a66782f56ae2f1a41d6508995ddcd976e9af878"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF",
+          "path": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "saveAs": "dflash-Qwen3.6-35B-A3B-Q8_0.gguf",
+          "size": 421061056,
+          "sha256": "fdc58dc581a1f5826383528660ebe7687fd187d9c18bab87e587661af546155c"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 4,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 512,
+        "reasoning": "off",
+        "temp": 0.7,
+        "top-k": 20,
+        "top-p": 0.8,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "KAT-Coder V2.5 fast (32 GB)",
         "vision": false,
         "maxPromptTokens": 253952
       }

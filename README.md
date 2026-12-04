@@ -93,14 +93,14 @@ The tool sizes every model to the laptop it runs on. The router reads the PC's G
 | PC memory | GPU memory per model | What runs (fastest recipes first) |
 |---|---|---|
 | 24 GB | about 13.5 GB | LFM3-1.7B, LFM3-VL-2B, Gemma 4 E2B, Nemotron 3.5 Bolt E4B |
-| 32 GB | about 21 GB | the above, plus LFM2.5-24B-A2B, Ornith 1.5 9B (64K), Gemma 4 26B-A4B (32K) |
+| 32 GB | about 21 GB | the above, plus LFM2.5-24B-A2B, Ornith 1.5 9B (64K), Gemma 4 26B-A4B (32K), and the 32 GB editions of Qwen3.6-35B-A3B (64K), Ornith 1.5 35B and KAT-Coder-V2.5-Dev (128K) |
 | 64 GB | about 48 GB (52 GB on the test PC) | every recipe at its full context |
 | 128 GB | about 117 GB | every recipe at its full context |
 
 Every recipe at every size, what you can change, and how to check a laptop (`.\scripts\Test-Fit.ps1`): **[docs/which-model-fits.md](docs/which-model-fits.md)**.
 ## What runs on it
 
-<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model: Gemma 4 E2B 478.0, Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, LFM3-1.7B 206.2, LFM3-VL-2B 203.0, Nemotron 3.5 Bolt E4B 190.3, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, KAT-Coder-V2.5-Dev 135.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, LFM2.5-24B-A2B 104.4, Nemotron 3.5 Bolt 74B 92.5, GLM-4.7-Flash 83.0, Qwen3.8-27B 59.8, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
+<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model plus the 32 GB editions: Gemma 4 E2B 478.0, Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, LFM3-1.7B 206.2, LFM3-VL-2B 203.0, Nemotron 3.5 Bolt E4B 190.3, Qwen3.6-35B-A3B 32 GB edition 185.7, KAT-Coder-V2.5 32 GB edition 175.3, Ornith 1.5 35B 32 GB edition 172.5, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, KAT-Coder-V2.5-Dev 135.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, LFM2.5-24B-A2B 104.4, Nemotron 3.5 Bolt 74B 92.5, GLM-4.7-Flash 83.0, Qwen3.8-27B 59.8, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
 
 Speeds are generation speeds for the chosen configuration of each recipe.
 
@@ -120,8 +120,10 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | Gemma 4 31B fast | Strongest Gemma 4 (dense), vision | prose 31.7, code edit 136.8 tok/s (n-gram + MTP 3) | 38.1 GB at 256K | Yes | [Gemma 4 31B](docs/recipes/gemma-4-31b.md) |
 | Qwen3.6-35B-A3B fast | General coding and chat, NVIDIA NVFP4 experts, vision | prose 87.9, code edit 146.3 tok/s (DFlash, 4 drafted tokens) | 31.3 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
 | Qwen3.6-35B-A3B thinking | Same model file, reasoning on | prose 88.4, code edit 106.2 tok/s (MTP 2 + n-gram) | 30.1 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
+| Qwen3.6-35B-A3B fast (32 GB edition) | The fast recipe for 32 GB laptops (APEX I-Mini file) | prose 103.3, code edit 185.7 tok/s (DFlash 4, at 64K) | 19.5 GB at 64K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md#32-gb-edition-qwen36-35b-a3b-32gb) |
 | Ornith 1.5 35B fast | Reasoning coder (Qwen3.6-based MoE), thinking off, vision | prose 82.4, code edit 153.4 tok/s (DFlash, 4 drafted tokens) | 31.6 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | Ornith 1.5 35B thinking | Same files, reasoning on | prose 87.7, code edit 109.3 tok/s (n-gram + DFlash 4) | 31.6 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
+| Ornith 1.5 35B fast (32 GB edition) | The 35B fast recipe for 32 GB laptops (APEX I-Mini file) | prose 88.7, code edit 172.5 tok/s (DFlash 4, at 64K) | 19.0 GB at 64K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md#35b-32-gb-edition-ornith-15-35b-32gb) |
 | Ornith 1.5 9B fast | Small dense coder at Q8_0, thinking off, vision | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | Ornith 1.5 9B thinking | Same files, reasoning on | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | GLM-4.7-Flash fast | Agentic coder at Q8_0, text only | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
@@ -129,6 +131,7 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | Nemotron 3.5 Bolt 74B fast | NVIDIA's agentic 74B MoE (9B active) in 24 GB, native 2-bit, vision | prose 47.9, code edit 92.5 tok/s (LiLiCorr drafter, 7 tokens) | 31.2 GB at 256K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
 | Nemotron 3.5 Bolt E4B fast | NVIDIA's small agent model (Gemma 4 E4B base), vision | prose 67.3, code edit 190.3 tok/s (DFlash 7 + n-gram) | 9.1 GB at 64K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
 | KAT-Coder-V2.5-Dev fast | Kwaipilot's agentic coder (Qwen3.6-based MoE) | prose 78.4, code edit 135.8 tok/s (Qwen3.6 DFlash, 4 tokens) | 30.3 GB at 256K | No | [KAT-Coder-V2.5](docs/recipes/kat-coder-v2.5.md) |
+| KAT-Coder-V2.5-Dev fast (32 GB edition) | The fast recipe for 32 GB laptops (APEX I-Mini file) | prose 97.6, code edit 175.3 tok/s (Qwen3.6 DFlash 4, at 64K) | 17.8 GB at 64K | No | [KAT-Coder-V2.5](docs/recipes/kat-coder-v2.5.md#32-gb-edition-kat-coder-v25-dev-32gb) |
 | Gemma 4 E2B fast | Smallest Gemma 4, vision | prose 99.0, code edit 478.0 tok/s (n-gram + MTP 2) | 5.5 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md#gemma-4-e2b) |
 | LFM2.5-24B-A2B thinking | Liquid AI's largest LFM2.5 (2B active), always reasons, text | prose 109.7, code edit 104.4 tok/s (no drafting) | 16.9 GB at 128K | No | [LFM](docs/recipes/lfm.md) |
 | LFM3-1.7B fast | Liquid AI's newest small model, tool calls | prose 117.3, code edit 206.2 tok/s (n-gram) | 5.4 GB at 256K | No | [LFM](docs/recipes/lfm.md) |
@@ -138,7 +141,7 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 
 NVIDIA Nemotron Labs Dory 1.0 4B (a looped reasoning model, about 40 tok/s) also runs on the router, but only with the engine built with `.\scripts\Build-LlamaCpp.ps1 -WithDory`, so it is not in the app's recipe list: see [Dory 1.0](docs/recipes/dory-1.0.md).
 
-Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page. Each `-thinking` preset (Qwen3.6, Ornith 1.5, GLM-4.7-Flash) uses the same model file as its `-fast` twin with reasoning on; the Qwen3.6 and Ornith 35B thinking presets add n-gram drafting, which is fastest on reasoning text.
+Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page. Each `-thinking` preset (Qwen3.6, Ornith 1.5, GLM-4.7-Flash) uses the same model file as its `-fast` twin with reasoning on; the Qwen3.6 and Ornith 35B thinking presets add n-gram drafting, which is fastest on reasoning text. The three 32 GB editions keep their full recipe's draft and settings with a smaller model file (mudler's APEX I-Mini) and micro-batch 512; the app's "Fits this PC" shows them only where the full recipe does not fit, and their speeds are at the 64K context a 32 GB laptop gives them.
 
 ## Quick start
 

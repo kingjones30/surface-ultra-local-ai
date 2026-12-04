@@ -60,6 +60,43 @@ Prompt reading: about 1,900-2,000 tok/s. Whole-GPU memory includes the Windows d
 | Load + first reply through the router | 23 s |
 | GPU memory of the model process at 256K | 30.3 GB + 1.6 GB shared |
 
+## 32 GB edition (`kat-coder-v2.5-dev-32gb`)
+
+The recipe above needs 24.9 GB of GPU memory even at 32K, more than a 32 GB laptop can give a model (about 21 GB; see
+[which models fit](../which-model-fits.md)). The 32 GB edition is the same model and draft in mudler's **APEX I-Mini**
+file: MoE-aware mixed precision (attention, shared experts and the first and last layers kept at higher precision, the
+middle layers' experts smaller), imatrix-calibrated. The app lists it under "Fits this PC" only where the full recipe
+does not fit at its full context.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `KAT-Coder-V2.5-Dev-APEX-I-Mini.gguf` | 13.47 GB (13,467,211,136 bytes) | [mudler/KAT-Coder-V2.5-Dev-APEX-GGUF](https://huggingface.co/mudler/KAT-Coder-V2.5-Dev-APEX-GGUF) |
+| `dflash-Qwen3.6-35B-A3B-Q8_0.gguf` | 0.42 GB (the same draft as above) | [ggml-org/Qwen3.6-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF) |
+
+Settings are the full recipe's except **micro-batch 512**: 1.3 GB less GPU memory than 1024 at every context, the same
+generation speed, prompt reading about 20% slower (about 1,750-2,030 tok/s against 2,200-2,400).
+
+Speed at a 64K context with the DFlash draft (4 tokens), same method as above:
+
+| Engine, micro-batch | Prose | Code edit | Long-prompt summary |
+|---|---|---|---|
+| **b12613 (released engine), 512 (shipped)** | **97.6** | **175.3** | **77.7** |
+| b12613, 1024 | 96.8 | 178.7 | 74.6 |
+| b12974, 1024 | 118.7 | 197.7 | 79.1 |
+| b12974, 1024, no draft | 102.4 | 96.9 | 88.4 |
+
+It generates faster than the full recipe (78.4 / 135.8 at 256K on b12613), because it reads fewer bytes per token.
+
+- **GPU memory of the model process** (released engine; b12974 needs 0.2-0.3 GB less): 16.9 GB at 32K, 17.8 GB at
+  64K, 23.2 GB at 256K, so a 32 GB laptop runs it at 128K.
+- **Quality against the full recipe's file** (20 x 512 tokens of chat text): perplexity +7.0% (1.716 vs 1.605), KL
+  divergence 0.103, same top token 91.6%.
+- **Checks through the router** (test PC, b12974, 256K): 2 hours 35 minutes and 3901 right; pens at 3 for $4 answered
+  64 (wrong without thinking; the full recipe answered 36, the Qwen3.6 and Ornith fast recipes also answer 64);
+  `is_palindrome` correct; tool call
+  plain and streamed (`get_weather` Lisbon, Paris); 1,500-token answer at 106.1 tok/s; prompt cache turn 2 reused 2,215
+  of 2,238 tokens (PASS); load and first reply 9 s.
+
 ## Gotchas
 
 - The draft is Qwen3.6's, not KAT-Coder's own; it works because the fine-tune kept Qwen3.6's hidden-state layout. Rank

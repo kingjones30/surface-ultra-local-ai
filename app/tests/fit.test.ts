@@ -3,10 +3,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { spawnSync } from 'child_process';
-import { FIT_RESERVE_GB, gpuBudget, memoryAt, recipeContext, recipeFit } from '../src/lib/fit';
+import { FIT_RESERVE_GB, fitsThisPc, gpuBudget, memoryAt, recipeContext, recipeFit } from '../src/lib/fit';
 
 const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../recipes/catalog.json'), 'utf8')) as {
-  recipes: { id: string; memoryGB: number; preset: Record<string, unknown>; fitGB?: Record<string, number> }[];
+  recipes: { id: string; memoryGB: number; preset: Record<string, unknown>; fitGB?: Record<string, number>; editionOf?: string }[];
 };
 
 describe('GPU memory budget', () => {
@@ -56,6 +56,21 @@ describe('recipe fit', () => {
   it('fits every shipped recipe on the 64 GB test PC at its full context', () => {
     const b = gpuBudget('40960 MiB', 24.4);
     for (const r of catalog.recipes) expect(recipeFit(r, b).status, r.id).toBe('full');
+  });
+
+  it('shows a 32 GB edition only where its full recipe does not fit at full context', () => {
+    const byId = new Map(catalog.recipes.map((r) => [r.id, r]));
+    const editions = catalog.recipes.filter((r) => r.editionOf);
+    expect(editions.length).toBeGreaterThan(0);
+    for (const e of editions) expect(byId.has(e.editionOf!), `${e.id} -> ${e.editionOf}`).toBe(true);
+    const shown = (b: ReturnType<typeof gpuBudget>) => editions.filter((e) => fitsThisPc(e, (id) => byId.get(id), b)).map((e) => e.id);
+    expect(shown(gpuBudget('40960 MiB', 24.4))).toEqual([]); // 64 GB test PC: the full recipes fit, so they are shown instead
+    const pc32 = gpuBudget('14336 MiB', 17.2)!; // 32 GB laptop, default carve-out: 21 GB for a model
+    expect(shown(pc32).sort()).toEqual(editions.map((e) => e.id).sort());
+    for (const e of editions) {
+      expect(recipeFit(byId.get(e.editionOf!)!, pc32).status, e.editionOf).toBe('too-big');
+      expect(recipeFit(e, pc32).context, e.id).toBeGreaterThanOrEqual(65536);
+    }
   });
 
   it('gives the same answer as the scripts that write the router presets (scripts/common.ps1)', () => {

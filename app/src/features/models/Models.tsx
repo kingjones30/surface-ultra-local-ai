@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { invoke, preview, type Progress, type Recipe } from '../../bridge';
 import { fmtEta, fmtGB, fmtSpeed } from '../../lib/format';
-import { gpuBudget, recipeFit, type GpuBudget } from '../../lib/fit';
+import { fitsThisPc, gpuBudget, recipeFit, type GpuBudget } from '../../lib/fit';
 import { familyGradient, monogramOf, speedOf, tagsOf } from '../../lib/models';
 import { modelsCopy } from '../../copy/models';
 import { Button } from '../../components/Button';
@@ -40,13 +40,17 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
   }, []);
   const fitOf = (r: Recipe) => recipeFit(r, budget);
   const filter: Filter = picked ?? (budget ? 'fits' : 'all');
+  // A smaller edition (editionOf = the full recipe's id) is for PCs where the full recipe does not fit at its full
+  // context; where it does, "Fits this PC" shows only the full one. "All" still lists both.
+  const byId = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes]);
+  const showsOnThisPc = (r: Recipe) => fitsThisPc(r, (id) => byId.get(id), budget);
 
   const isDone = (r: Recipe) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = recipes.filter((r) => {
       if (q && !`${r.title} ${r.summary} ${r.id}`.toLowerCase().includes(q)) return false;
-      if (filter === 'fits') return recipeFit(r, budget).status !== 'too-big';
+      if (filter === 'fits') return showsOnThisPc(r);
       if (filter === 'downloaded') return isDone(r);
       if (filter === 'vision') return r.copilot.vision;
       if (filter === 'thinking') return /-thinking$/.test(r.id);
@@ -54,7 +58,7 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
     });
     const size = (r: Recipe) => r.files.reduce((a, f) => a + f.size, 0);
     return [...list].sort((a, b) => sort === 'speed' ? speedNumber(b) - speedNumber(a) : sort === 'size' ? size(a) - size(b) : a.title.localeCompare(b.title));
-  }, [recipes, query, filter, sort, fileState, budget]); // isDone reads fileState, listed here
+  }, [recipes, query, filter, sort, fileState, budget, byId]); // isDone and showsOnThisPc read these, listed here
 
   if (!recipes.length) return (<section><SectionHeader eyebrow={modelsCopy.eyebrow} title={modelsCopy.title} />
     <EmptyState title={modelsCopy.emptyTitle} text={modelsCopy.emptyBody} /></section>);
@@ -70,7 +74,7 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
   };
 
   const downloadedCount = recipes.filter(isDone).length;
-  const fitsCount = recipes.filter((r) => fitOf(r).status !== 'too-big').length;
+  const fitsCount = recipes.filter(showsOnThisPc).length;
   const filters: { id: Filter; label: string }[] = [
     ...(budget ? [{ id: 'fits' as Filter, label: modelsCopy.filterFits(fitsCount) }] : []),
     { id: 'all', label: modelsCopy.filterAll(recipes.length) },

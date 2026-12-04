@@ -102,6 +102,44 @@ The 35B build tracks its Q8_0 closely: ornith-ai's calibrated NVFP4 experts with
 
 With reasoning on, the 35B thought for 75-580 characters on these short questions and the 9B for 70-500; both answered all four correctly.
 
+## 35B 32 GB edition (`ornith-1.5-35b-32gb`)
+
+The 35B fast recipe needs 26.8 GB of GPU memory even at 32K, more than a 32 GB laptop can give a model (about 21 GB;
+see [which models fit](../which-model-fits.md)). The 32 GB edition is the same model, draft and vision projector with
+mudler's **APEX I-Mini** model file: MoE-aware mixed precision (attention, shared experts and the first and last layers
+kept at higher precision, the middle layers' experts smaller), imatrix-calibrated. The app lists it under "Fits this PC"
+only where the full recipe does not fit at its full context. The larger APEX I-Compact file (16.54 GB) would need about
+3 GB more, which a 32 GB laptop does not have.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `Ornith-1.5-35B-A3B-APEX-I-Mini.gguf` | 13.47 GB (13,467,210,976 bytes) | [mudler/Ornith-1.5-35B-A3B-APEX-GGUF](https://huggingface.co/mudler/Ornith-1.5-35B-A3B-APEX-GGUF) |
+| `mmproj-Ornith-1.5-35B-BF16.gguf`, `Ornith-1.5-35B-A3B-DFlash-Q8_0.gguf` | as above | as above |
+
+Settings are the 35B fast recipe's except **micro-batch 512**: 1.3-1.4 GB less GPU memory than 1024 at every context,
+about the same generation speed, prompt reading about 20% slower (about 1,700-1,970 tok/s against 2,290-2,480).
+
+Speed at a 64K context with the DFlash draft (4 tokens), same method as above:
+
+| Engine, micro-batch | Prose | Code edit | Long-prompt summary |
+|---|---|---|---|
+| **b12613 (released engine), 512 (shipped)** | **88.7** | **172.5** | **84.6** |
+| b12613, 1024 | 94.4 | 178.9 | 73.3 |
+| b12974, 1024 | 108.0 | 199.2 | 76.0 |
+| b12974, 1024, no draft | 100.3 | 96.4 | 87.4 |
+
+It generates faster than the full recipe (82.4 / 153.4 at 256K on b12613), because it reads fewer bytes per token.
+
+- **GPU memory of the model process** (released engine; b12974 needs 0.2-0.3 GB less): 18.1 GB at 32K, 19.0 GB at
+  64K, 24.4 GB at 256K, so a 32 GB laptop runs it at 128K where a model gets 20.8 GB or more, else at 64K.
+- **Quality against the full recipe's file** (20 x 512 tokens of chat text): perplexity +11.3% (1.795 vs 1.614), KL
+  divergence 0.191, same top token 87.5%. It drifts more than the Qwen3.6 (0.080) and KAT-Coder (0.103) editions; on a
+  32 GB laptop pick it for Ornith's style, and the Qwen3.6 edition when you want the closest to its full recipe.
+- **Checks through the router** (test PC, b12974, 256K): 2 h 35 min and 3901 right; pens at 3 for $4 answered 48
+  (wrong without thinking, like the full recipe's 64); `is_palindrome` correct; vision read "HERON 6274"; tool call plain
+  and streamed (`get_weather` Lisbon, Paris); 1,500-token answer at 99.0 tok/s; prompt cache turn 2 reused 2,214 of 2,237
+  tokens (PASS); load and first reply 13 s.
+
 ## Gotchas
 
 - These are reasoning models. With reasoning on, give them room: the 35B can think for a few thousand tokens before answering, so small `max_tokens` values return an empty answer.

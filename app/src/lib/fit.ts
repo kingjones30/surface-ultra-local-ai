@@ -68,3 +68,11 @@ export function recipeFit(recipe: FitRecipe, budget: GpuBudget | null): RecipeFi
   }
   return last === null ? { status: 'unknown', context: full, needGB: null } : { status: 'too-big', context: 0, needGB: last };
 }
+
+/** "Fits this PC": the recipe fits, and it is not a smaller edition (editionOf = the full recipe's id) of a recipe that
+ *  already fits here at its full context; editions are for PCs where the full recipe does not. */
+export function fitsThisPc<R extends FitRecipe & { editionOf?: string }>(recipe: R, fullOf: (id: string) => R | undefined, budget: GpuBudget | null): boolean {
+  if (recipeFit(recipe, budget).status === 'too-big') return false;
+  const full = recipe.editionOf ? fullOf(recipe.editionOf) : undefined;
+  return !(full && recipeFit(full, budget).status === 'full');
+}

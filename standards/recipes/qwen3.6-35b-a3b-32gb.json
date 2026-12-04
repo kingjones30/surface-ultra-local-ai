@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/qwen3.6-35b-a3b.md 32 GB edition speed table, row b12613 (released engine), 512 (shipped): prose 103.3, code edit 185.7, long prompt 74.6.",
+  "expectedTokS": {
+    "prose": 103.3,
+    "codeEdit": 185.7,
+    "longPrompt": 74.6
+  }
+}
