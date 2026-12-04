@@ -134,6 +134,8 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | LFM3-1.7B fast | Liquid AI's newest small model, tool calls | prose 117.3, code edit 206.2 tok/s (n-gram) | 5.4 GB at 256K | No | [LFM](docs/recipes/lfm.md) |
 | LFM3-VL-2B fast | Liquid AI's newest small vision model (no tool calls) | prose 117.4, code edit 203.0 tok/s (n-gram) | 4.3 GB at 128K | Yes | [LFM](docs/recipes/lfm.md) |
 
+**Qwen4-35B-A3B** (Qwen, released 2026-12-03: hybrid MoE with 3B active, a 20B n-gram memory table, vision, 1M context) runs on the router at 66.5 tok/s prose and 87.6 tok/s code edits with its MTP head, 34.4 GB of GPU memory at 256K. It needs llama.cpp b12974 or later, newer than the released engine, so it is not in the app's recipe list yet: see [Qwen4-35B-A3B](docs/recipes/qwen4-35b-a3b.md).
+
 NVIDIA Nemotron Labs Dory 1.0 4B (a looped reasoning model, about 40 tok/s) also runs on the router, but only with the engine built with `.\scripts\Build-LlamaCpp.ps1 -WithDory`, so it is not in the app's recipe list: see [Dory 1.0](docs/recipes/dory-1.0.md).
 
 Notes: Flint is served by Copilot itself (play button in Copilot), not by the router. The two MiniCPM-V 4.7 presets share one model file and differ only in reasoning on/off; the two Inkling presets share one recipe page. Each `-thinking` preset (Qwen3.6, Ornith 1.5, GLM-4.7-Flash) uses the same model file as its `-fast` twin with reasoning on; the Qwen3.6 and Ornith 35B thinking presets add n-gram drafting, which is fastest on reasoning text.

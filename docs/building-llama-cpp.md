@@ -28,6 +28,30 @@ build reports its commit as `e196c7593-dory`. Measured on the test PC, the other
 (Qwen3.6-35B-A3B fast: 85.9 / 138.9 tok/s prose / code edit, against 84.7 / 140.4 on the plain build the same day). The
 released engine (`engine-12613`) is the plain build. See the [Dory recipe](recipes/dory-1.0.md).
 
+## Newer engine: llama.cpp b12974 (Qwen 4)
+
+Qwen4-35B-A3B needs llama.cpp b12974 or later (Qwen 4 support, #33626, 2026-12-03). The test PC's router moved to
+b12974 plus the Dory patch on 2026-12-04 ([`patches/llama.cpp/dory-pr30306-on-b12974.patch`](../patches/llama.cpp/dory-pr30306-on-b12974.patch):
+NVIDIA's pull request as published, which applies cleanly there; the DSpark pull request is already merged into
+b12974). Same build flags as above, with `-DLLAMA_BUILD_NUMBER=12974`.
+
+Measured on the same PC the same day, b12974 is faster on every recipe checked: Qwen3.6-35B-A3B fast 97.3 / 182.6 tok/s
+prose / code edit (85.9 / 138.9 on b12613), Gemma 4 26B-A4B 93.8 / 307.3 (87.3 / 285.8), Nemotron 3.5 Bolt 74B 52.5 /
+99.0 (47.9 / 92.5), Dory 1.0 4B 44.7 / 38.1 (39.3 / 40.0). All 24 router presets load and answer on it.
+
+**One incompatibility:** b12974 requires an NVFP4 scale tensor (`<name>.scale`) for every NVFP4 weight and refuses files
+without one ("requires a weight scale ... re-convert the model"); older engines used no scale (1.0) for those weights.
+Four recipe files lack some scales: esatapedico's MiniCPM-V 4.7 and Gemma 4 31B MID-HIGH GGUFs, and the Gemma 4 12B and
+E4B files built with this repo's older `llama-quantize`. [`scripts/add_unit_scales.py`](../scripts/add_unit_scales.py)
+copies such a file and adds a scalar 1.0 scale for each NVFP4 weight that has none, changing no weight byte, so it
+computes what the old engine did: perplexity on the same text matched within the error bars (MiniCPM-V 4.7 2.117 vs
+2.132, Gemma 4 31B 3.198 vs 3.199, Gemma 4 12B 6.459 vs 6.595, Gemma 4 E4B 3.274 vs 3.294; old engine with the original
+file vs b12974 with the scaled file). The released engine is still b12613, so the catalog keeps the original files.
+
+```powershell
+python .\scripts\add_unit_scales.py <llama.cpp>\gguf-py <in.gguf> <out.gguf>
+```
+
 ## Prerequisites
 
 - **Visual Studio 2022 Build Tools** with `Microsoft.VisualStudio.Workload.VCTools`, `Component.VC.Tools.ARM64` and a Windows 11 SDK. Build from a `vcvarsall.bat arm64` environment.
