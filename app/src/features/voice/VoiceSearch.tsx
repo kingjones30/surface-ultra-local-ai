@@ -159,8 +159,8 @@ export function VoiceSearch({ run, busy, settings, downloaded, go }: { run: RunF
             : voiceCopy.stopped(health.error ?? '')}
         </p>
         <div className="row">
-          <Button variant="primary" disabled={preview || running} onClick={() => run('services-start', async () => { await invoke('script:run', 'Start-AI-Services.ps1', []); await refreshHealth(); })}>{voiceCopy.start}</Button>
-          <Button disabled={preview || !running} onClick={() => run('services-stop', async () => { await invoke('script:run', 'Stop-AI-Services.ps1', []); await refreshHealth(); })}>{voiceCopy.stop}</Button>
+          <Button variant="primary" disabled={preview || running} onClick={() => run('services-start', async () => { await invoke('script:run', 'Start-AI-Services.ps1', []); await refreshHealth(); }, { log: true })}>{voiceCopy.start}</Button>
+          <Button disabled={preview || !running} onClick={() => run('services-stop', async () => { await invoke('script:run', 'Stop-AI-Services.ps1', []); await refreshHealth(); }, { log: true })}>{voiceCopy.stop}</Button>
           <Button disabled={preview} onClick={() => void refreshHealth()}>{voiceCopy.refresh}</Button>
         </div>
         <div className="row">

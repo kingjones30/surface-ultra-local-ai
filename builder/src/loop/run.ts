@@ -2,7 +2,7 @@ import path from 'node:path';
 import { buildCopilotArgs, buildHttpMcpConfig, formatCopilotCommand, MCP_CONFIG_FILENAME } from '../copilot/command.js';
 import { localProviderForRecipe } from '../copilot/driver.js';
 import { buildPrompt } from '../copilot/prompt.js';
-import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch } from '../mxc/decision.js';
+import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch, sandboxStartRefused, sandboxStartSummary } from '../mxc/decision.js';
 import { previewIsolation } from '../mxc/runtime.js';
 import { loadStandard } from '../gates/standard.js';
 import { getRecipe, loadSettings } from '../settings.js';
@@ -347,16 +347,25 @@ async function repair(
           toolCalls: result.toolCalls,
         });
         io.log(`agent attempt ${attempt}: ${result.summary}`);
+        if (sandboxStartRefused(result.error ?? result.summary)) return stopForSandbox(io, report, result.error ?? result.summary);
       } catch (err) {
         const summary = err instanceof Error ? err.message : String(err);
         io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
         io.log(`agent attempt ${attempt}: ${summary}`);
+        if (sandboxStartRefused(summary)) return stopForSandbox(io, report, summary);
       }
     }
     report = await measure(io, deps, options.recipe, gates);
     if (report.pass) return { report, gaveUp: false, summary: 'Gates passed' };
   }
   const summary = `Gates still fail after ${options.maxAttempts} Copilot attempts`;
+  io.log(summary);
+  return { report, gaveUp: true, summary };
+}
+
+/** No attempt can start while Windows refuses the container; repeating it only spends the time budget. */
+function stopForSandbox(io: LoopIO, report: GateReport, detail: string): { report: GateReport; gaveUp: boolean; summary: string } {
+  const summary = sandboxStartSummary(detail);
   io.log(summary);
   return { report, gaveUp: true, summary };
 }

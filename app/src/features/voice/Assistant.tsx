@@ -341,10 +341,10 @@ export function Assistant({ run, settings, downloaded, go }: {
         )}
         <div className="row">
           {preview ? null : health && !servicesUp && (
-            <Button variant="primary" onClick={() => run('services-start', async () => { await invoke('script:run', 'Start-AI-Services.ps1', []); refresh(); })}>{voiceCopy.startServices}</Button>
+            <Button variant="primary" onClick={() => run('services-start', async () => { await invoke('script:run', 'Start-AI-Services.ps1', []); refresh(); }, { log: true })}>{voiceCopy.startServices}</Button>
           )}
           {!preview && servicesUp && router && !routerUp && (
-            <Button variant="primary" onClick={() => run('router-start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refresh(); })}>{voiceCopy.startRouter}</Button>
+            <Button variant="primary" onClick={() => run('router-start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refresh(); }, { log: true })}>{voiceCopy.startRouter}</Button>
           )}
           {!preview && servicesUp && routerUp && !modelId && (
             <Button variant="primary" onClick={() => go('models')}>{voiceCopy.noModelAction}</Button>

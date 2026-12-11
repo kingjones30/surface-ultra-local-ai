@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { bridge, invoke, preview, type Brand, type CatalogMeta, type Progress, type Recipe, type Settings, type UpdateState } from './bridge';
-import { shellCopy } from './copy/shell';
+import { busyLabel, shellCopy } from './copy/shell';
 import { computeStepDone } from './lib/setupState';
 import catalogData from '../../recipes/catalog.json';
 import type { Page } from './types';
@@ -113,9 +113,9 @@ export default function App() {
   useEffect(() => { if (!preview) refreshSetup(); }, [page, refreshSetup]);
   useEffect(() => { void refreshCustom(); }, [page, refreshCustom]);
 
-  const run = async (label: string, fn: () => Promise<unknown>) => {
+  const run = async (label: string, fn: () => Promise<unknown>, options?: { log?: boolean }) => {
     setBusy(label);
-    setLogOpen(true);
+    if (options?.log) setLogOpen(true);
     try { await fn(); }
     catch (err) { setLogs((x) => [...x.slice(-400), err instanceof Error ? err.message : String(err)]); }
     finally { setBusy(''); }
@@ -160,7 +160,7 @@ export default function App() {
         <header className="titlebar">
           <div className="tb-brand"><img src="./logo.svg" alt="" /><span>{brand.productName}</span></div>
           <div className="tb-drag" />
-          {busy && <div className="tb-busy" role="status"><Icon name="retry" size={13} className="spin" />{busy}</div>}
+          {busy && <div className="tb-busy" role="status"><Icon name="retry" size={13} className="spin" />{busyLabel(busy)}</div>}
           {!preview && <div className="tb-btns">
             <button onClick={() => bridge!.window('min')} aria-label={shellCopy.minimise}><Icon name="minus" size={16} /></button>
             <button onClick={() => bridge!.window('max')} aria-label={shellCopy.maximise}><Icon name="maximise" size={14} /></button>

@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import type { AddressInfo } from 'net';
-import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine } from '../electron/engineInstall';
+import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineProgress } from '../electron/engineInstall';
 import { packStoredZip } from '../electron/zipSafe';
 
 const exeBytes = Buffer.from('MZ engine test bytes');
@@ -27,7 +27,7 @@ beforeAll(async () => {
     const url = req.url ?? '';
     hits[url] = (hits[url] ?? 0) + 1;
     if (url === '/engine.zip') { res.writeHead(200, { 'Content-Length': goodZip.length }); res.end(goodZip); return; }
-    if (url === '/slow.zip') { setTimeout(() => { res.writeHead(200, { 'Content-Length': goodZip.length }); res.end(goodZip); }, 150); return; }
+    if (url === '/slow.zip' || url === '/slow-shared.zip') { setTimeout(() => { res.writeHead(200, { 'Content-Length': goodZip.length }); res.end(goodZip); }, 150); return; }
     if (url === '/moved.zip') { res.writeHead(302, { Location: '/engine.zip' }); res.end(); return; }
     if (url === '/no-exe.zip') { res.writeHead(200, { 'Content-Length': noExeZip.length }); res.end(noExeZip); return; }
     res.writeHead(404); res.end();
@@ -60,6 +60,33 @@ describe('installing the AI engine before anything starts llama-server', () => {
     const second = await ensureEngine(dir, { url: `${base}/engine.zip`, sha256: sha(goodZip) }, () => undefined);
     expect(second).toEqual({ ok: true, installed: false });
     expect(hits['/engine.zip']).toBe(before);
+  });
+
+  it('reports progress for a progress bar: download percent, check, unpack, done', async () => {
+    const dir = freshDir('progress');
+    const seen: EngineProgress[] = [];
+    const result = await installEngine(dir, { url: `${base}/engine.zip`, sha256: sha(goodZip) }, () => undefined, (p) => seen.push(p));
+    expect(result.ok).toBe(true);
+    const phases = seen.map((p) => p.phase);
+    expect(phases[0]).toBe('download');
+    expect(seen.filter((p) => p.phase === 'download').at(-1)?.percent).toBe(100);
+    expect(phases.slice(-3)).toEqual(['check', 'unpack', 'done']);
+    const failed: EngineProgress[] = [];
+    await installEngine(freshDir('progress-bad'), { url: `${base}/engine.zip`, sha256: '0'.repeat(64) }, () => undefined, (p) => failed.push(p));
+    expect(failed.at(-1)?.phase).toBe('failed');
+  });
+
+  it('gives a second caller the same progress while one install runs', async () => {
+    const dir = freshDir('progress-shared');
+    const source = { url: `${base}/slow-shared.zip`, sha256: sha(goodZip) };
+    const a: string[] = [];
+    const b: string[] = [];
+    await Promise.all([
+      installEngine(dir, source, () => undefined, (p) => a.push(p.phase)),
+      installEngine(dir, source, () => undefined, (p) => b.push(p.phase)),
+    ]);
+    expect(a.at(-1)).toBe('done');
+    expect(b.at(-1)).toBe('done');
   });
 
   it('downloads once when two starts ask for the engine at the same time', async () => {

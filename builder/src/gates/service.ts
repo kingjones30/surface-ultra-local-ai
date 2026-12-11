@@ -13,6 +13,7 @@ const POLL_MS = 250;
 const HEALTH_TIMEOUT_MS = 5_000;
 const MODELS_TIMEOUT_MS = 5_000;
 const CHAT_TIMEOUT_MS = 120_000;
+export const CHAT_MAX_TOKENS = 512;
 const LONG_TIMEOUT_MS = 900_000;
 
 const KIND_KEY: Record<SpeedKind, 'proseTokS' | 'codeEditTokS' | 'longPromptTokS'> = {
@@ -124,7 +125,9 @@ export async function gateChat(ctx: GateCtx): Promise<GateResult> {
     res = await postChat(ctx, {
       model: ctx.recipe.id,
       messages: [{ role: 'user', content: 'Reply with the single word pong.' }],
-      max_tokens: 32,
+      // Room for a model that thinks first (Qwen3.8-27B fast spent all of 32 tokens on reasoning and returned
+      // no text). A model that does not think still stops after a few tokens.
+      max_tokens: CHAT_MAX_TOKENS,
       temperature: 0,
       stream: false,
     }, CHAT_TIMEOUT_MS);

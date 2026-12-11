@@ -17,10 +17,12 @@ import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
 import { acceptUpdate, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
-import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineResult } from './engineInstall';
+import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineProgress, type EngineResult } from './engineInstall';
 import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
+import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
+import { runCaptured } from './features/monitor/proc';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
 interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
@@ -551,9 +553,38 @@ function wingetInstall(id: unknown) {
     c.on('close', (code) => finish(code ?? 1));
   });
 }
-function engineStatus() { const s = loadSettings(); return { engineDir: s.engineDir, present: enginePresent(s.engineDir), published: !!brand.engineUrl }; }
+function engineStatus() {
+  const s = loadSettings();
+  return { engineDir: s.engineDir, present: enginePresent(s.engineDir), published: !!brand.engineUrl, recommendedDir: defaultSettings().engineDir };
+}
+/** Whether Windows Smart App Control is On and stops the engine (smartAppControl.ts). */
+async function engineSmartAppControl(): Promise<SacCheck> {
+  const exe = path.join(loadSettings().engineDir, 'llama-server.exe');
+  return checkSmartAppControl((command, args, ms) => runCaptured(command, args, ms), fs.existsSync(exe) ? exe : null);
+}
+/** Opens Windows Security on the Smart App Control page. Turning it off stays the user's own click there. */
+async function engineOpenSmartAppControl(): Promise<{ ok: boolean; error?: string }> {
+  try { await shell.openExternal(SAC_SETTINGS_URI); return { ok: true }; }
+  catch { return { ok: false, error: 'Windows Security did not open. Open it from Start: Windows Security › App & browser control › Smart App Control.' }; }
+}
+/**
+ * Where the dialog opens: the folder the setting already names, or the recommended one (created first so Windows can
+ * open it). The recommended folders are local to this PC and outside OneDrive: models are 5 to 70 GB each, and a
+ * synced folder would upload them; the engine is per-user, so it needs no admin rights.
+ */
+function dialogStart(current: string, recommended: string): string {
+  for (const dir of [current, recommended]) {
+    try { if (dir && fs.statSync(dir).isDirectory()) return dir; } catch { /* next */ }
+  }
+  try { fs.mkdirSync(recommended, { recursive: true }); return recommended; } catch { return path.dirname(recommended); }
+}
 async function enginePick() {
-  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  const recommended = defaultSettings().engineDir;
+  const r = await dialog.showOpenDialog(win!, {
+    title: `Choose the folder that has llama-server.exe (recommended: ${recommended})`,
+    defaultPath: dialogStart(loadSettings().engineDir, recommended),
+    properties: ['openDirectory', 'createDirectory'],
+  });
   if (r.canceled || !r.filePaths[0]) return { ok: false };
   const dir = r.filePaths[0];
   const problem = settingsFolderProblem(dir, installLimits());
@@ -570,8 +601,17 @@ async function engineDownload() {
   const s = loadSettings();
   const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
   if (folderProblem) return { ok: false, error: folderProblem };
-  const result = await installEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log);
+  const result = await installEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log, engineProgress);
   return { ...result, engineDir: s.engineDir };
+}
+function engineProgress(p: EngineProgress) { send('engine:progress', p); }
+/** Puts the engine back in the recommended folder (%LOCALAPPDATA%\<app>\engine) and installs it there if it is missing. */
+async function engineUseRecommended() {
+  const s = loadSettings();
+  s.engineDir = defaultSettings().engineDir;
+  saveSettings(s);
+  if (enginePresent(s.engineDir)) return { ok: true, engineDir: s.engineDir };
+  return engineDownload();
 }
 /** Before anything starts llama-server: the engine is there, or it is installed now from this build's engine release. */
 async function engineEnsure(): Promise<EngineResult> {
@@ -580,7 +620,7 @@ async function engineEnsure(): Promise<EngineResult> {
   if (!brand.engineUrl) return { ok: false, error: engineNotPublishedMessage(s.engineDir) };
   const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
   if (folderProblem) return { ok: false, error: folderProblem };
-  return ensureEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log);
+  return ensureEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log, engineProgress);
 }
 function modelsState() {
   const s = loadSettings(); const cat = catalog();
@@ -732,7 +772,12 @@ async function copilotOpen() {
   return { ok: false, error: 'Could not find the GitHub Copilot app. Open it from the Start menu.' };
 }
 async function dialogModelsDir() {
-  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  const recommended = defaultSettings().modelsDir;
+  const r = await dialog.showOpenDialog(win!, {
+    title: `Choose the models folder (recommended: ${recommended})`,
+    defaultPath: dialogStart(loadSettings().modelsDir, recommended),
+    properties: ['openDirectory', 'createDirectory'],
+  });
   if (r.canceled || !r.filePaths[0]) return null;
   if (settingsFolderProblem(r.filePaths[0], installLimits())) return null;
   return r.filePaths[0];
@@ -786,7 +831,10 @@ export interface Host {
   enginePick: typeof enginePick;
   engineBuild: typeof engineBuild;
   engineDownload: typeof engineDownload;
+  engineUseRecommended: typeof engineUseRecommended;
   engineEnsure: typeof engineEnsure;
+  engineSmartAppControl: typeof engineSmartAppControl;
+  engineOpenSmartAppControl: typeof engineOpenSmartAppControl;
   modelsState: typeof modelsState;
   modelsDownload: typeof modelsDownload;
   modelsPause: typeof modelsPause;
@@ -821,6 +869,7 @@ export function createHost(): Host {
     settingsGet, settingsSave, catalogRecipes, catalogMeta, catalogRefresh,
     updatesGet, updatesCheck, updatesSetChannel, updatesInstall, systemInfo,
     wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineEnsure,
+    engineSmartAppControl, engineOpenSmartAppControl, engineUseRecommended,
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,

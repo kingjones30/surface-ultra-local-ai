@@ -15,7 +15,7 @@ import { startFilterProxy, type FilterProxy } from './filter-proxy.js';
 import { COPILOT_EGRESS_HOSTS, resolveEgressCidrs } from './hosts.js';
 import { cleanupCopilotDirs, containerEnvironment, githubTokenFromHost, prepareCopilotDirs } from './home.js';
 import { launcherCommand } from './launch.js';
-import { buildIsolationPolicy, describeDryRunIsolation, describeIsolationPolicy, type PathGrant } from './policy.js';
+import { buildIsolationPolicy, describeDryRunIsolation, describeIsolationPolicy, withoutDenies, type PathGrant } from './policy.js';
 
 const STDOUT_CAP = 2_000_000;
 
@@ -125,7 +125,51 @@ function appendCapped(current: string, chunk: Buffer): string {
   return next.length > STDOUT_CAP ? next.slice(0, STDOUT_CAP) : next;
 }
 
-export async function executeContained(input: ContainedCommand): Promise<ContainedOutput> {
+/** Windows refused to build the container from the policy (as opposed to the command failing to start in it). */
+export function containerRefused(err: unknown): boolean {
+  return err instanceof Error && /CreateProcessSecurityEnvironment/i.test(err.message);
+}
+
+type ContainerSpawn = (request: ContainerRequest) => Promise<{ dispose(): void; wait(): Promise<unknown> }>;
+
+/**
+ * Deny rules Windows refuses on this PC, found once per build: each deny is tried on its own around a command that
+ * does nothing (about 0.2 s each), and only when the full container was refused. Measured on Windows build
+ * 28000.3779 elevated: `C:\Users\Default User` alone is refused with 0x80070005 and every other rule is accepted.
+ */
+let refusedDenyCache: string[] | undefined;
+
+export async function findRefusedDenies(
+  denied: readonly string[],
+  agentDir: string,
+  spawn: ContainerSpawn = spawnContainer as unknown as ContainerSpawn,
+): Promise<string[]> {
+  const probe = process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32', 'whoami.exe') : 'whoami.exe';
+  const refused: string[] = [];
+  for (const item of denied) {
+    try {
+      const proc = await spawn({
+        command: probe,
+        containment: { type: 'processcontainer' },
+        filesystem: { readwritePaths: [agentDir], deniedPaths: [item] },
+        ui: { disable: false, clipboard: 'none', allowInputInjection: false },
+        timeoutMs: 15_000,
+        workingDirectory: agentDir,
+      });
+      try { await proc.wait(); } finally { proc.dispose(); }
+    } catch (err) {
+      if (containerRefused(err)) refused.push(item);
+    }
+  }
+  return refused;
+}
+
+/** For tests: forget what an earlier build found. */
+export function resetRefusedDenies(): void {
+  refusedDenyCache = undefined;
+}
+
+export async function executeContained(input: ContainedCommand, spawn: ContainerSpawn = spawnContainer as unknown as ContainerSpawn): Promise<ContainedOutput> {
   const support = readPlatformSupport();
   if (!support.isSupported) {
     throw new Error(support.reason || 'MXC is not supported on this host');
@@ -141,7 +185,7 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
     routerPort: input.routerPort,
     pins: resolved.pins,
   });
-  const isolation = buildIsolationPolicy({
+  let isolation = buildIsolationPolicy({
     agentDir,
     copilotInstallDir: exe ? path.dirname(exe) : agentDir,
     toolPaths: discovered.tools,
@@ -153,6 +197,7 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
     routerPort: input.routerPort,
     timeoutMs: input.timeoutMs,
   });
+  if (refusedDenyCache?.length) isolation = withoutDenies(isolation, refusedDenyCache);
   const environment = input.environment ?? containerEnvironment(
     prepareCopilotDirs(agentDir),
     [
@@ -161,24 +206,39 @@ export async function executeContained(input: ContainedCommand): Promise<Contain
       process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32') : '',
     ],
   );
-  const request: ContainerRequest = {
+  const requestFor = (policy: typeof isolation): ContainerRequest => ({
     command: input.command,
     containment: {
       type: 'processcontainer',
-      config: isolation.enumeratePaths.length > 0
-        ? { filesystem: { enumeratePaths: isolation.enumeratePaths } }
+      config: policy.enumeratePaths.length > 0
+        ? { filesystem: { enumeratePaths: policy.enumeratePaths } }
         : undefined,
     },
-    filesystem: isolation.filesystem,
-    network: isolation.network,
-    ui: isolation.ui,
-    timeoutMs: isolation.timeoutMs,
+    filesystem: policy.filesystem,
+    network: policy.network,
+    ui: policy.ui,
+    timeoutMs: policy.timeoutMs,
     workingDirectory: agentDir,
     environment,
     inheritDefaultEnvironment: false,
-  };
+  });
+  let proc: Awaited<ReturnType<typeof spawnContainer>>;
+  try {
+    try {
+      proc = await spawn(requestFor(isolation)) as Awaited<ReturnType<typeof spawnContainer>>;
+    } catch (err) {
+      // Once per build: find the deny rules this Windows refuses, leave them out, and try once more.
+      if (!containerRefused(err) || refusedDenyCache !== undefined) throw err;
+      refusedDenyCache = await findRefusedDenies(isolation.filesystem.deniedPaths ?? [], agentDir, spawn);
+      if (refusedDenyCache.length === 0) throw err;
+      isolation = withoutDenies(isolation, refusedDenyCache);
+      proc = await spawn(requestFor(isolation)) as Awaited<ReturnType<typeof spawnContainer>>;
+    }
+  } catch (err) {
+    if (ownedProxy) await proxy.close();
+    throw err;
+  }
   const policyText = describeIsolationPolicy(isolation, `http://127.0.0.1:${input.brokerPort}/mcp`);
-  const proc = await spawnContainer(request);
   let stdout = '';
   let stderr = resolved.errors.length > 0 ? `egress resolve: ${resolved.errors.join('; ')}\n` : '';
   proc.standardOutput?.on('data', (chunk: Buffer) => {

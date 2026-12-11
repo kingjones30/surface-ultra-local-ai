@@ -47,6 +47,7 @@ else {
     Write-Host "Starting the local model router on $($settings.ListenAddress):$($settings.RouterPort) ..."
     # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
     $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru
+    $null = $proc.Handle  # without an open handle, Windows PowerShell reports no ExitCode once the process ends
     Set-Content -Path $settings.PidPath -Value $proc.Id -Encoding ascii
     $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $false
     while (-not $proc.HasExited -and $sw.Elapsed.TotalSeconds -lt 60) {
@@ -54,6 +55,11 @@ else {
         Start-Sleep -Milliseconds 500
     }
     if (-not $ok) {
+        # 0xC0E90002: Windows Smart App Control refused the unsigned engine before it printed anything.
+        if ($proc.HasExited -and ($proc.ExitCode -band 0xFFFFFFFFL) -eq 0xC0E90002L) {
+            Write-Host 'Windows Smart App Control is blocking the AI engine, so no model can load. Open Windows Security > App & browser control > Smart App Control, choose Off, then start the router again. Downloading the engine again does not help.' -ForegroundColor Red
+            exit 1
+        }
         Write-Host "The router did not start. Last log lines ($log):" -ForegroundColor Red
         if (Test-Path $log) { Get-Content $log -Tail 25 }
         exit 1

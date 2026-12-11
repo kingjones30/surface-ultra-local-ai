@@ -10,9 +10,11 @@ import { runBuild, type RunOptions } from '../src/loop/run.js';
 import type { AgentRequest, LoopDeps } from '../src/loop/deps.js';
 import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch } from '../src/mxc/decision.js';
 import { quoteWindowsArg } from '../src/mxc/command-line.js';
-import { runContainedCopilot } from '../src/mxc/runtime.js';
+import { containerRefused, findRefusedDenies, runContainedCopilot } from '../src/mxc/runtime.js';
 import { COPILOT_EGRESS_HOSTS } from '../src/mxc/hosts.js';
-import { buildIsolationPolicy, describeDryRunIsolation } from '../src/mxc/policy.js';
+import {
+  CLOSED_TO_USER, REFUSED_BY_WINDOWS, buildIsolationPolicy, describeDryRunIsolation, describeIsolationPolicy, userCanOpen, withoutDenies,
+} from '../src/mxc/policy.js';
 import { createBrokerToken, startHttpBroker } from '../src/server.js';
 import { loadSettings } from '../src/settings.js';
 import type { BuildEvent, GateReport } from '../src/types.js';
@@ -44,6 +46,70 @@ describe('HTTP MCP config', () => {
     const shown = redactSecret(JSON.stringify(config), TOKEN);
     expect(shown).toContain('Bearer <redacted>');
     expect(shown).not.toContain(TOKEN);
+  });
+});
+
+describe('deny paths the user cannot open', () => {
+  const failWith = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+
+  it('keeps a path the user can open, or one that fails for another reason', () => {
+    expect(userCanOpen('C:/Users/Public', () => undefined)).toBe(true);
+    expect(userCanOpen('C:/missing', failWith('ENOENT'))).toBe(true);
+    expect(userCanOpen('C:/busy', failWith('EBUSY'))).toBe(true);
+  });
+
+  it('drops a path Windows refuses to the user (EPERM or EACCES)', () => {
+    expect(userCanOpen('C:/Users/Default User', failWith('EPERM'))).toBe(false);
+    expect(userCanOpen('C:/Users/someone-else', failWith('EACCES'))).toBe(false);
+  });
+
+  it('leaves such paths out of deniedPaths and names them in the policy text', () => {
+    const input = {
+      agentDir: 'C:/agent/run-1', copilotInstallDir: 'C:/copilot',
+      toolPaths: { readonlyPaths: [], readwritePaths: [] }, tempPaths: { readonlyPaths: [], readwritePaths: [] },
+      brokerPort: 1, proxyUrl: 'http://127.0.0.1:9', egressCidrs: [], timeoutMs: 1000,
+    };
+    const all = buildIsolationPolicy(input, () => undefined).filesystem.deniedPaths ?? [];
+    const closed = all[0];
+    expect(closed).toBeTruthy();
+    const policy = buildIsolationPolicy(input, (target) => {
+      if (target === closed) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    });
+    expect(policy.filesystem.deniedPaths).not.toContain(closed);
+    expect(policy.filesystem.deniedPaths).toHaveLength(all.length - 1);
+    expect(policy.leftOutDenies).toEqual([{ path: closed, why: CLOSED_TO_USER }]);
+    expect(describeIsolationPolicy(policy, 'http://127.0.0.1:1/mcp')).toContain(`  ${closed} (${CLOSED_TO_USER})`);
+  });
+
+  it('finds the deny rules Windows refuses, one at a time, and leaves only those out', async () => {
+    const refusedPath = 'C:\\Users\\Default User';
+    const tried: string[][] = [];
+    const spawn = async (request: { filesystem?: { deniedPaths?: string[] } }) => {
+      const denied = request.filesystem?.deniedPaths ?? [];
+      tried.push(denied);
+      if (denied.includes(refusedPath)) {
+        throw new Error('failed to create the process security environment: CreateProcessSecurityEnvironment failed (HRESULT = 0x80070005)');
+      }
+      if (denied.includes('C:\\gone')) throw new Error('the command could not start');
+      return { dispose: () => undefined, wait: async () => ({ exitCode: 0 }) };
+    };
+    const found = await findRefusedDenies(['C:\\Users\\Public', refusedPath, 'C:\\gone'], 'C:\\agent', spawn as never);
+    expect(found).toEqual([refusedPath]);
+    expect(tried).toEqual([['C:\\Users\\Public'], [refusedPath], ['C:\\gone']]);
+
+    const policy = buildIsolationPolicy({
+      agentDir: 'C:/agent/run-1', copilotInstallDir: 'C:/copilot',
+      toolPaths: { readonlyPaths: [], readwritePaths: [] }, tempPaths: { readonlyPaths: [], readwritePaths: [] },
+      brokerPort: 1, proxyUrl: 'http://127.0.0.1:9', egressCidrs: [], timeoutMs: 1000,
+    }, () => undefined);
+    const first = (policy.filesystem.deniedPaths ?? [])[0];
+    const trimmed = withoutDenies(policy, [first.toUpperCase()]);
+    expect(trimmed.filesystem.deniedPaths).not.toContain(first);
+    expect(trimmed.filesystem.deniedPaths).toHaveLength((policy.filesystem.deniedPaths ?? []).length - 1);
+    expect(trimmed.leftOutDenies).toContainEqual({ path: first, why: REFUSED_BY_WINDOWS });
+    expect(trimmed.filesystem.readwritePaths).toEqual(policy.filesystem.readwritePaths);
+    expect(containerRefused(new Error('CreateProcessSecurityEnvironment failed'))).toBe(true);
+    expect(containerRefused(new Error('copilot exited 1'))).toBe(false);
   });
 });
 
@@ -321,6 +387,30 @@ describe('loop sandbox gate', () => {
     expect(harness.requests).toHaveLength(1);
     expect(harness.requests[0]?.unsandboxed).toBe(true);
     expect(done.pass).toBe(true);
+  });
+
+  it('stops after the first attempt when Windows refuses to create the container', async () => {
+    const harness = deps([gate(false), gate(false), gate(false)], true);
+    const refused = 'failed to create the process security environment: CreateProcessSecurityEnvironment failed (HRESULT = 0x80070005)';
+    harness.deps.runAgent = async (request) => {
+      harness.requests.push(request);
+      return { commandLine: 'mxc', args: [], exitCode: null, timedOut: false, toolCalls: 0, summary: refused, error: refused };
+    };
+    const done = await runBuild(options({ maxAttempts: 5 }), harness.deps, { emit: () => undefined, log: () => undefined });
+    expect(harness.requests).toHaveLength(1);
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain('Windows would not start the protected space Copilot works in');
+    expect(done.summary).toContain('0x80070005');
+  });
+
+  it('keeps retrying an ordinary Copilot failure', async () => {
+    const harness = deps([gate(false), gate(false), gate(false)], true);
+    harness.deps.runAgent = async (request) => {
+      harness.requests.push(request);
+      return { commandLine: 'mxc', args: [], exitCode: 1, timedOut: false, toolCalls: 0, summary: 'model error', error: 'model error' };
+    };
+    await runBuild(options({ maxAttempts: 2 }), harness.deps, { emit: () => undefined, log: () => undefined });
+    expect(harness.requests).toHaveLength(2);
   });
 
   it('prints the container policy and the redacted broker URL on a dry run', async () => {

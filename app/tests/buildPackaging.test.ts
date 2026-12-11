@@ -62,6 +62,24 @@ describe('what the installer carries', () => {
     }
   });
 
+  it('ships every file the build gates read from builder/ (a missing vision image failed the quality gate on every install)', () => {
+    const builderRoot = path.join(__dirname, '..', '..', 'builder');
+    const shipped = loadConfig().extraResources.filter((r) => r.to.startsWith('repo/builder/'));
+    const gates = sourceFiles(path.join(builderRoot, 'src', 'gates'));
+    const needed = new Set<string>();
+    for (const file of gates) {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const m of text.matchAll(/path\.join\(ctx\.settings\.repoRoot,\s*'builder',\s*((?:'[^']+',?\s*)+)\)/g)) {
+        needed.add(['builder', ...[...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1])].join('/'));
+      }
+    }
+    expect([...needed]).toContain('builder/assets/heron-6274.png');
+    for (const rel of needed) {
+      expect(fs.existsSync(path.join(builderRoot, '..', rel)), `${rel} is missing from the repo`).toBe(true);
+      expect(shipped.some((r) => `repo/${rel}`.startsWith(`${r.to}/`)), `${rel} is read by a gate but not shipped`).toBe(true);
+    }
+  });
+
   it('packs only the packages the main process loads; the renderer is already bundled by Vite', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
     const shipped = Object.keys(pkg.dependencies).sort();

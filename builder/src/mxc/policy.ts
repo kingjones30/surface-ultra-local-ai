@@ -31,6 +31,14 @@ export interface IsolationPolicyInput {
   timeoutMs: number;
 }
 
+export interface LeftOutDeny {
+  path: string;
+  why: string;
+}
+
+export const CLOSED_TO_USER = 'this user cannot open it, so the agent cannot either';
+export const REFUSED_BY_WINDOWS = 'Windows refused to apply this deny rule on this PC';
+
 export interface IsolationPolicy {
   filesystem: FilesystemPolicy;
   network: NetworkPolicy;
@@ -42,6 +50,8 @@ export interface IsolationPolicy {
    * was measured to allow reading files outside the agent folder, so it is not used.
    */
   enumeratePaths: string[];
+  /** Deny candidates left out, each with the reason (see userCanOpen and withoutDenies). */
+  leftOutDenies: LeftOutDeny[];
   timeoutMs: number;
   workingDirectory: string;
   /** Documented for the dry-run text. The MXC request does not allow this port directly. */
@@ -151,7 +161,37 @@ function profileDenyPaths(readwrite: readonly string[]): string[] {
   return dedupe(found).filter((item) => !readwrite.some((grant) => overlapsGrant(item, grant)));
 }
 
-export function buildIsolationPolicy(input: IsolationPolicyInput): IsolationPolicy {
+type OpenProbe = (target: string) => void;
+
+/** Lists one entry of a directory, or opens a file for reading. Throws what Windows answers. */
+function openOnce(target: string): void {
+  if (fs.statSync(target).isDirectory()) {
+    const dir = fs.opendirSync(target);
+    try { dir.readSync(); } finally { dir.closeSync(); }
+    return;
+  }
+  fs.closeSync(fs.openSync(target, 'r'));
+}
+
+/**
+ * Whether the signed-in user can open a path. The agent runs as this user with less access, so a deny for a
+ * path the user cannot open adds nothing. Measured on Windows 11 build 28000.3779: CreateProcessSecurityEnvironment
+ * fails with E_ACCESSDENIED (0x80070005) when one denied path is the `C:\Users\Default User` junction, whose own
+ * ACL denies listing to Everyone; build 28000.3501 accepted the same request. An unelevated user cannot open that
+ * junction, so it is left out here. An elevated one can, so runtime.ts also tests the rules one by one when
+ * Windows refuses the container (withoutDenies). A path that is missing or fails for another reason is kept.
+ */
+export function userCanOpen(target: string, open: OpenProbe = openOnce): boolean {
+  try {
+    open(target);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return code !== 'EPERM' && code !== 'EACCES';
+  }
+}
+
+export function buildIsolationPolicy(input: IsolationPolicyInput, open: OpenProbe = openOnce): IsolationPolicy {
   // Least privilege: the agent has no shell, so it needs no tool folders from PATH. Read-only access is only the
   // Copilot CLI's own install folder (plus any explicit extras, e.g. Node for a smoke command). Read-write is only
   // the per-run agent folder. input.toolPaths and input.tempPaths are accepted for compatibility and are not granted:
@@ -174,13 +214,16 @@ export function buildIsolationPolicy(input: IsolationPolicyInput): IsolationPoli
     input.copilotInstallDir,
     ...(input.extraReadonly ?? []),
   ]).filter((item) => !writable.has(item.toLowerCase()));
-  const deniedPaths = dedupe([...shellDenyPaths(), ...profileDenyPaths(readwritePaths)]);
+  const denyCandidates = dedupe([...shellDenyPaths(), ...profileDenyPaths(readwritePaths)]);
+  const deniedPaths = denyCandidates.filter((item) => userCanOpen(item, open));
+  const leftOutDenies = denyCandidates.filter((item) => !deniedPaths.includes(item)).map((item) => ({ path: item, why: CLOSED_TO_USER }));
 
   return {
     containment: { type: 'processcontainer' },
     workingDirectory: path.resolve(input.agentDir),
     timeoutMs: input.timeoutMs,
     filesystem: { readonlyPaths, readwritePaths, deniedPaths },
+    leftOutDenies,
     enumeratePaths,
     network: {
       // No allow or deny rules. MXC rejects a networkProxy when direct rules are present.
@@ -197,6 +240,18 @@ export function buildIsolationPolicy(input: IsolationPolicyInput): IsolationPoli
     ui: { disable: false, clipboard: 'none', allowInputInjection: false },
     brokerPort: input.brokerPort,
     routerPort: input.routerPort,
+  };
+}
+
+/** The same policy without deny rules Windows refused to apply. Every other rule is unchanged. */
+export function withoutDenies(policy: IsolationPolicy, refused: readonly string[]): IsolationPolicy {
+  const drop = new Set(refused.map((item) => path.resolve(item).toLowerCase()));
+  const keep = (policy.filesystem.deniedPaths ?? []).filter((item) => !drop.has(path.resolve(item).toLowerCase()));
+  const gone = (policy.filesystem.deniedPaths ?? []).filter((item) => drop.has(path.resolve(item).toLowerCase()));
+  return {
+    ...policy,
+    filesystem: { ...policy.filesystem, deniedPaths: keep },
+    leftOutDenies: [...policy.leftOutDenies, ...gone.map((item) => ({ path: item, why: REFUSED_BY_WINDOWS }))],
   };
 }
 
@@ -218,6 +273,9 @@ export function describeIsolationPolicy(policy: IsolationPolicy, brokerUrl: stri
     ...policy.enumeratePaths.map((item) => `  ${item}`),
     'filesystem: a volume-root enumerate lets realpath lstat the drive root and does not grant read of the drive',
     'filesystem denied: shell executables, other profile directories, the AppData folder (parent of Roaming and Local), and host temp',
+    ...(policy.leftOutDenies.length > 0
+      ? ['filesystem deny rules left out:', ...policy.leftOutDenies.map((item) => `  ${item.path} (${item.why})`)]
+      : []),
     'filesystem: every other path is denied',
     'network egress default: deny',
     'network egress allow: none (direct TCP is denied, including other loopback ports)',

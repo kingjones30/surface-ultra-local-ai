@@ -245,13 +245,13 @@ export function Docs({ run, settings, downloaded, go }: {
       {health && !servicesUp && (
         <Card wide>
           <p className="warn">{docsCopy.servicesDown}{health.error ? ` ${health.error}` : ''}</p>
-          <Button variant="primary" onClick={() => run('services-start', async () => { await invoke('script:run', 'Start-AI-Services.ps1', []); refreshServices(); })}>{docsCopy.startServices}</Button>
+          <Button variant="primary" onClick={() => run('services-start', async () => { await invoke('script:run', 'Start-AI-Services.ps1', []); refreshServices(); }, { log: true })}>{docsCopy.startServices}</Button>
         </Card>
       )}
       {servicesUp && router && !routerUp && (
         <Card wide>
           <p className="warn">{docsCopy.routerDown}</p>
-          <Button variant="primary" onClick={() => run('router-start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refreshServices(); })}>{docsCopy.startRouter}</Button>
+          <Button variant="primary" onClick={() => run('router-start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refreshServices(); }, { log: true })}>{docsCopy.startRouter}</Button>
         </Card>
       )}
       {servicesUp && routerUp && !modelId && (

@@ -9,7 +9,7 @@ import { redactSecrets } from '../../redact';
 
 export const prefixes = ['doctor'] as const;
 
-const FIXES = new Set<FixId>(['start-router', 'start-services', 'add-copilot', 'redownload']);
+const FIXES = new Set<FixId>(['start-router', 'start-services', 'add-copilot', 'redownload', 'smart-app-control']);
 
 function reportFile(ctx: Host): string | null {
   const base = process.env.LOCALAPPDATA;

@@ -39,7 +39,7 @@ function catalogSummary(recipe: CatalogRecipe): string {
 export const TROUBLESHOOTING = [
   'When something does not work',
   'These are starting points, not a script. Read the failing gate\'s detail, call read_log with source "router" (and "builder" when a tool itself failed), call check_pc, then decide. Try the fix the evidence points to first, in any order. If a change makes a gate worse, set that key back to its catalog value before you try something else.',
-  '- Engine: check_pc reports engineFound, engineVersion and engineProblem. If the engine is missing or does not start, no tool can fix it: stop and tell the user to open Engine in Super Ultra and click Download.',
+  '- Engine: check_pc reports engineFound, engineVersion and engineProblem. If the engine is missing or does not start, no tool can fix it: stop. If engineProblem names Smart App Control (exit code 0xC0E90002), tell the user to open Windows Security › App & browser control › Smart App Control, choose Off, then start the build again; downloading the engine again does not help. Otherwise tell the user to open Engine in Super Ultra and click Download.',
   '- files gate: a file is missing, partial, or its SHA-256 does not match the catalog. Call download_recipe: it resumes partial files and checks every SHA-256. Then call run_gates.',
   '- router gate: read the start_router detail and the router log.',
   '  - "Leaving out <recipe>" means this PC\'s memory fit left the recipe out. Lower ctx-size (131072, then 65536, then 32768) and call start_router again.',

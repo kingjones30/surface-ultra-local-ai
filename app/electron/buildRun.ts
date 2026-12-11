@@ -9,8 +9,11 @@ import { forgetPid, rememberPid } from './tracked';
 import { findOnPath, safeCwd, toolPath } from './childProcess';
 import { parseCopilotModels, type CopilotModelList } from './copilotModels';
 import { runCaptured } from './features/monitor/proc';
+import { SAC_BLOCKED_ERROR, sacBlockedText, type SacCheck } from './smartAppControl';
 
 const LOG_CAP = 400;
+/** A crash can print a whole minified source file as one line; the log keeps the start of it. */
+const LINE_CAP = 600;
 
 export interface BuildSnapshot {
   running: boolean;
@@ -19,6 +22,8 @@ export interface BuildSnapshot {
   stopped: boolean;
   exitCode: number | null;
   error: string | null;
+  /** Windows Smart App Control stopped the build tool or the engine. */
+  smartAppControl: boolean;
   events: BuildEvent[];
   log: string[];
   seq: number;
@@ -32,12 +37,14 @@ interface Host {
   recipeIds: () => string[];
   /** The engine is installed, or is installed now. A build starts and checks the router, which needs it. */
   ensureEngine: () => Promise<{ ok: boolean; error?: string }>;
+  /** Smart App Control's setting and whether it stops the engine (smartAppControl.ts). */
+  smartAppControl: () => Promise<SacCheck>;
   send: (channel: string, payload: unknown) => void;
   log: (line: string) => void;
 }
 
 function emptySnapshot(): BuildSnapshot {
-  return { running: false, started: false, dryRun: false, stopped: false, exitCode: null, error: null, events: [], log: [], seq: 0 };
+  return { running: false, started: false, dryRun: false, stopped: false, exitCode: null, error: null, smartAppControl: false, events: [], log: [], seq: 0 };
 }
 
 let session: BuildSnapshot = emptySnapshot();
@@ -62,7 +69,9 @@ function publish(host: Host, payload: Record<string, unknown>) {
   host.send('build-stream', { ...payload, seq });
 }
 
-function pushLog(host: Host, line: string) {
+function pushLog(host: Host, raw: string) {
+  const line = raw.length > LINE_CAP ? `${raw.slice(0, LINE_CAP)}… (${raw.length - LINE_CAP} more characters)` : raw;
+  if (sacBlockedText(raw)) session = { ...session, smartAppControl: true };
   session = { ...session, log: [...session.log, line].slice(-LOG_CAP) };
   host.log(line);
   publish(host, { kind: 'log', line });
@@ -92,7 +101,7 @@ function stopChild() {
   try { process.kill(pid); } catch { /* already gone */ }
 }
 
-async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: string }> {
+async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: string; smartAppControl?: boolean }> {
   if (session.running || starting) return { ok: false, error: 'A build is already running.' };
   const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const recipe = validRecipeId(body.recipe, host.recipeIds());
@@ -113,6 +122,9 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
     try {
       const engine = await host.ensureEngine();
       if (!engine.ok) return { ok: false, error: engine.error ?? 'The AI engine is not installed. Open Engine to install it.' };
+      // Smart App Control stops the unsigned engine; without this check the build runs for minutes and fails on Load.
+      const sac = await host.smartAppControl().catch(() => null);
+      if (sac?.blocked) return { ok: false, error: SAC_BLOCKED_ERROR, smartAppControl: true };
     } finally {
       starting = false;
     }

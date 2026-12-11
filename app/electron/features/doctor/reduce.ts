@@ -1,7 +1,7 @@
 // Turns measured facts into the doctor checklist. Explanations use only those facts.
 
 export type CheckId = 'arm' | 'driver' | 'engine' | 'router' | 'services' | 'recipes' | 'copilot' | 'disk';
-export type FixId = 'start-router' | 'start-services' | 'add-copilot' | 'redownload';
+export type FixId = 'start-router' | 'start-services' | 'add-copilot' | 'redownload' | 'smart-app-control';
 export type CheckStatus = 'pass' | 'fail';
 
 export const CHECK_ORDER: CheckId[] = ['arm', 'driver', 'engine', 'router', 'services', 'recipes', 'copilot', 'disk'];
@@ -22,6 +22,7 @@ export const FIX_LABELS: Record<FixId, string> = {
   'start-services': 'Start voice and search',
   'add-copilot': 'Add to Copilot',
   redownload: 'Download again',
+  'smart-app-control': 'Open Smart App Control',
 };
 
 export interface CheckItem {
@@ -53,6 +54,8 @@ export interface DoctorFacts {
   enginePresent: boolean;
   engineVersion: string | null;
   engineError: string | null;
+  /** Windows Smart App Control stops the engine (smartAppControl.ts). */
+  engineSacBlocked: boolean;
   routerRunning: boolean;
   routerError: string | null;
   servicesRunning: boolean;
@@ -152,7 +155,9 @@ export function reduceDoctor(facts: DoctorFacts): CheckItem[] {
     items.push(item('driver', 'fail', facts.driverError || 'nvidia-smi did not report a driver version.'));
   }
 
-  if (facts.enginePresent && facts.engineVersion) items.push(item('engine', 'pass', `The engine starts. ${facts.engineVersion}`));
+  if (facts.enginePresent && facts.engineSacBlocked) {
+    items.push(item('engine', 'fail', 'Windows Smart App Control is blocking the engine, so no model can load. Open Smart App Control in Windows Security, choose Off, then run the checks again.', 'smart-app-control'));
+  } else if (facts.enginePresent && facts.engineVersion) items.push(item('engine', 'pass', `The engine starts. ${facts.engineVersion}`));
   else if (!facts.enginePresent) items.push(item('engine', 'fail', facts.engineError || 'The engine program llama-server.exe is not in the engine folder.'));
   else items.push(item('engine', 'fail', facts.engineError || 'The engine did not print a version.'));
 

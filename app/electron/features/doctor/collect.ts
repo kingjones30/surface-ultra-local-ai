@@ -8,6 +8,7 @@ import { validRecipeId } from '../../buildLaunch';
 import { childEnv } from '../../childProcess';
 import { parseNvidiaSmiCsv } from '../monitor/parse';
 import { runCaptured } from '../monitor/proc';
+import { engineBlockedBySac, isSacBlockCode, readSacState } from '../../smartAppControl';
 import {
   filesGateArgs, filesGateFromReport, judgeHashFile, providerGaps, reduceDoctor, summarizeRecipes,
   type CheckId, type DoctorFacts, type DoctorReport, type FileSeen, type FixId, type ProviderRow,
@@ -26,6 +27,7 @@ function blankFacts(): DoctorFacts {
     enginePresent: false,
     engineVersion: null,
     engineError: null,
+    engineSacBlocked: false,
     routerRunning: false,
     routerError: null,
     servicesRunning: false,
@@ -170,6 +172,10 @@ async function measure(ctx: Host): Promise<DoctorFacts> {
       facts.engineVersion = line ? line.slice(0, 300) : null;
       if (!line) facts.engineError = version.error || 'llama-server.exe did not print a version.';
     }
+    if (!facts.engineVersion || isSacBlockCode(version.code)) {
+      const state = isSacBlockCode(version.code) ? 'on' : await readSacState((command, args, ms) => runCaptured(command, args, ms));
+      facts.engineSacBlocked = engineBlockedBySac(state, version);
+    }
   }
   emitDone(ctx, facts, 'engine');
 
@@ -307,6 +313,12 @@ export async function hashRecipe(ctx: Host, recipeId: string): Promise<{ ok: boo
 }
 
 export async function applyFix(ctx: Host, action: FixId, recipeIds: string[]): Promise<{ ok: boolean; detail: string }> {
+  if (action === 'smart-app-control') {
+    const opened = await ctx.engineOpenSmartAppControl();
+    return opened.ok
+      ? { ok: true, detail: 'Windows Security is open on Smart App Control. Choose Off, then select Run checks again.' }
+      : { ok: false, detail: opened.error ?? 'Windows Security did not open.' };
+  }
   if (action === 'start-router') {
     const code = await ctx.scriptRun('Start-Local-Models.ps1', []);
     return { ok: code === 0, detail: code === 0 ? 'The router start script finished.' : `The router start script stopped with code ${code}. The log has the details.` };

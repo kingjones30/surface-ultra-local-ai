@@ -19,6 +19,8 @@ interface BuildSnapshot {
   stopped: boolean;
   exitCode: number | null;
   error: string | null;
+  /** Windows Smart App Control stopped the build tool or the engine. */
+  smartAppControl?: boolean;
   events: BuildEvent[];
   log: string[];
   seq: number;
@@ -48,6 +50,43 @@ function when(iso: string): string {
 
 function recipeBytes(recipe: Recipe): number {
   return recipe.files.reduce((sum, file) => sum + (Number.isFinite(file.size) ? file.size : 0), 0);
+}
+
+/** Steps to turn Smart App Control off, a button that opens its page, and a re-check (electron/smartAppControl.ts). */
+function SmartAppControlHelp({ onClear }: { onClear: () => void }) {
+  const [msg, setMsg] = useState('');
+  const [checking, setChecking] = useState(false);
+  const open = async () => {
+    if (preview) { setMsg(buildCopy.previewBlock); return; }
+    const res = await invoke<{ ok: boolean; error?: string }>('engine:open-smart-app-control').catch(() => ({ ok: false, error: '' }));
+    setMsg(res.ok ? '' : (res.error || buildCopy.sacOpenFailed));
+  };
+  const check = async () => {
+    if (preview) { setMsg(buildCopy.previewBlock); return; }
+    setChecking(true);
+    try {
+      const res = await invoke<{ blocked: boolean }>('engine:smart-app-control');
+      if (res.blocked) setMsg(buildCopy.sacStillOn);
+      else { setMsg(buildCopy.sacClear); onClear(); }
+    } catch {
+      setMsg(buildCopy.sacStillOn);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="card wide notice" role="alert">
+      <h3>{buildCopy.sacTitle}</h3>
+      <p>{buildCopy.sacBody}</p>
+      <ol>{buildCopy.sacSteps.map((step) => <li key={step}>{step}</li>)}</ol>
+      <p className="muted">{buildCopy.sacNote}</p>
+      <div className="row">
+        <Button variant="primary" type="button" onClick={open}><Icon name="shield" size={16} />{buildCopy.sacOpen}</Button>
+        <Button type="button" onClick={check} disabled={checking}>{checking ? <Spinner size={15} /> : <Icon name="retry" size={16} />}{checking ? buildCopy.sacChecking : buildCopy.sacCheck}</Button>
+      </div>
+      {msg && <p className={msg === buildCopy.sacClear ? 'ok' : 'warn'} role="status">{msg}</p>}
+    </div>
+  );
 }
 
 function StatusIcon({ status }: { status: TimelineStatus }) {
@@ -137,6 +176,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const [attempts, setAttempts] = useState('5');
   const [budget, setBudget] = useState('90');
   const [formError, setFormError] = useState('');
+  const [sacBlocked, setSacBlocked] = useState(false);
   const [view, setView] = useState<BuildSnapshot>(IDLE);
   const [reports, setReports] = useState<ReportSummary[] | null>(null);
   const [reportError, setReportError] = useState('');
@@ -211,16 +251,17 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
       return;
     }
     setFormError('');
+    setSacBlocked(false);
     setOpenMsg('');
     setStarting('');
-    let res: { ok: boolean; error?: string };
+    let res: { ok: boolean; error?: string; smartAppControl?: boolean };
     try {
       if (!dryRun) {
         // A real build installs the engine first when it is missing; say so, because that takes a few minutes.
         const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
         if (engine && !engine.present) setStarting(buildCopy.installingEngine);
       }
-      res = await invoke<{ ok: boolean; error?: string }>('build:start', {
+      res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean }>('build:start', {
         recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
       });
     } catch {
@@ -228,6 +269,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     } finally {
       setStarting(null);
     }
+    if (!res.ok && res.smartAppControl) { setSacBlocked(true); return; }
     if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotStart); return; }
     const snap = await invoke<BuildSnapshot>('build:snapshot');
     applySnapshot(snap);
@@ -283,6 +325,8 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
           {openMsg && <p className="warn">{openMsg}</p>}
         </div>
       )}
+
+      {phase === 'failed' && view.smartAppControl && <SmartAppControlHelp onClear={() => undefined} />}
 
       {phase === 'failed' && (
         <div className="card wide build-result" role="status">
@@ -400,6 +444,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             </label>
           </div>
           {formError && <p className="warn">{formError}</p>}
+          {sacBlocked && <SmartAppControlHelp onClear={() => setSacBlocked(false)} />}
           {starting && <p className="muted" role="status">{starting}</p>}
           <div className="row">
             <Button variant="primary" type="button" onClick={() => launch(false)} disabled={preview || starting !== null} loading={starting !== null}><Icon name="wand" size={16} />{buildCopy.start}</Button>
