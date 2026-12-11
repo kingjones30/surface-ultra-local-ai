@@ -356,7 +356,8 @@ async function repair(
         io.log(`agent attempt ${attempt}: ${result.summary}`);
         if (sandboxStartRefused(result.error ?? result.summary)) return stopForSandbox(io, report, result.error ?? result.summary);
         // Only a failed attempt is read: a finished one's summary is Copilot's own words, which may mention anything.
-        const startFailure = copilotStartFailureSummary(result.error);
+        // The error can be a sandbox warning while the CLI's own message is in the summary, so both are read.
+        const startFailure = result.error ? copilotStartFailureSummary(`${result.error} ${result.summary}`) : null;
         if (startFailure) return stopForCopilotStart(io, report, startFailure);
       } catch (err) {
         const summary = err instanceof Error ? err.message : String(err);

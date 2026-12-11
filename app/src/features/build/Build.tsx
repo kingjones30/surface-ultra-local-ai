@@ -288,15 +288,17 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     applySnapshot(snap);
   };
 
-  const tryAgain = async () => {
+  /** Clears the finished build; false when it could not (the error is shown). */
+  const tryAgain = async (): Promise<boolean> => {
     setFormError('');
     setOpenMsg('');
     if (!preview) {
       const res = await invoke<{ ok: boolean; error?: string }>('build:reset');
-      if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotReset); return; }
+      if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotReset); return false; }
       const snap = await invoke<BuildSnapshot>('build:snapshot');
       applySnapshot(snap);
     }
+    return true;
   };
 
   const openCopilot = async () => {
@@ -315,8 +317,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
 
   /** "Let Copilot tune speed": the same build again, with a slow speed counted as a failure. */
   const tuneSpeed = async () => {
-    await tryAgain();
-    await launch(false, true);
+    if (await tryAgain()) await launch(false, true);
   };
 
   const slowGate = phase === 'success' ? timeline.report?.gates.find((gate) => gate.status === 'warn') ?? null : null;

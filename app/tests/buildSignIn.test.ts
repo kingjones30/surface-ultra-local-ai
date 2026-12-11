@@ -3,6 +3,7 @@ import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 import { parseGateResult } from '../electron/buildEvents';
 import { buildCliArgs, builderChildEnv } from '../electron/buildLaunch';
+import { copilotCli } from '../electron/buildRun';
 import { checkTokenShape, TOKEN_PAGE, whoIs } from '../electron/copilotSignIn';
 
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
@@ -53,8 +54,16 @@ describe('Build with Copilot sign-in', () => {
 
   it("uses the installed Copilot CLI, not VS Code's shim", () => {
     const run = read('electron/buildRun.ts');
-    expect(run).toContain("path.join(local, 'GitHubCopilotCLI', 'copilot.exe')");
     expect(run).toContain('const exe = copilotCli();');
+    const local = 'C:\\Users\\u\\AppData\\Local';
+    const installed = path.join(local, 'GitHubCopilotCLI', 'copilot.exe');
+    const shim = `${local}\\Programs\\Microsoft VS Code\\bin\\copilot-shim`;
+    const other = 'C:\\tools';
+    const env = { LOCALAPPDATA: local, Path: `${shim};${other}` };
+    expect(copilotCli(env, (f) => f === installed || f.startsWith(shim))).toBe(installed);
+    const onPath = path.win32.join(other, 'copilot.exe');
+    expect(copilotCli(env, (f) => f.startsWith(shim) || f.toLowerCase() === onPath.toLowerCase())?.toLowerCase()).toBe(onPath.toLowerCase());
+    expect(copilotCli(env, (f) => f.startsWith(shim))).toBeNull();
   });
 
   it('stores the sign-in encrypted for the Windows user', () => {

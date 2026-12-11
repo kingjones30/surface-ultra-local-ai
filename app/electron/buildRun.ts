@@ -25,11 +25,14 @@ function buildToken(): string | undefined {
  * The real Copilot CLI. VS Code also puts a `copilot` shim on PATH (…\Microsoft VS Code\bin\copilot-shim), often
  * before the real one; it works here but not inside the build sandbox, so the installed CLI comes first.
  */
-function copilotCli(): string | null {
-  const local = process.env.LOCALAPPDATA;
+export function copilotCli(env: Record<string, string | undefined> = process.env, exists: (file: string) => boolean = fs.existsSync): string | null {
+  const local = env.LOCALAPPDATA;
   const installed = local ? path.join(local, 'GitHubCopilotCLI', 'copilot.exe') : '';
-  if (installed && fs.existsSync(installed)) return installed;
-  return findOnPath('copilot');
+  if (installed && exists(installed)) return installed;
+  // Same rule as the builder's findCopilotCli: never VS Code's shim folder.
+  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
+  const dirs = (key ? env[key] ?? '' : '').split(';').filter((dir) => !/[\\/]copilot-shim[\\/]?"?$/i.test(dir.trim()));
+  return findOnPath('copilot', { env: { PATH: dirs.join(';') }, exists });
 }
 
 const LOG_CAP = 400;

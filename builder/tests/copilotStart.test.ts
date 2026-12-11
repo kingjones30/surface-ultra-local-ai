@@ -135,6 +135,13 @@ describe('repair stops when Copilot cannot start', () => {
     expect(events.find((e) => e.type === 'agent' && e.status !== 'start')).toMatchObject({ status: 'error' });
   });
 
+  it('still stops when the error is a sandbox warning and the CLI message is in the summary', async () => {
+    const d = deps({ exitCode: 1, summary: SHIM_TEXT, error: 'egress: 1 host did not resolve' });
+    const done = await runBuild({ recipe: 'gemma-4-26b-a4b-fast', model: 'auto', maxAttempts: 5, timeBudgetMin: 90, registerCopilot: false, dryRun: false, localAgent: false }, d.value, { emit: () => undefined, log: () => undefined });
+    expect(d.order).toEqual(['measure', 'agent']);
+    expect(done.summary).toBe(COPILOT_NOT_FOUND_SUMMARY);
+  });
+
   it('keeps going when a finished attempt merely mentions 401 or sign-in', async () => {
     const d = deps({ exitCode: 0, summary: 'Set batch 401; the user is not logged in to anything here' });
     await runBuild({ recipe: 'gemma-4-26b-a4b-fast', model: 'auto', maxAttempts: 2, timeBudgetMin: 90, registerCopilot: false, dryRun: false, localAgent: false }, d.value, { emit: () => undefined, log: () => undefined });
