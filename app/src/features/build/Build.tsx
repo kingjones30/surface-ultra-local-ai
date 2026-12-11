@@ -11,6 +11,7 @@ import { fmtGB } from '../../lib/format';
 import { familyGradient, monogramOf } from '../../lib/models';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
 import { gateLabel, measureRows, presentPhase, reduceBuildEvents, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
+import { CopilotSignIn } from './SignIn';
 
 interface BuildSnapshot {
   running: boolean;
@@ -108,7 +109,7 @@ function GateGrid({ report }: { report: GateReport | null }) {
     <div className="gate-grid">
       {report.gates.map((gate) => {
         const rows = measureRows(gate.measured, gate.threshold);
-        const word = gate.status === 'pass' ? buildCopy.pass : gate.status === 'fail' ? buildCopy.fail : buildCopy.skip;
+        const word = gate.status === 'pass' ? buildCopy.pass : gate.status === 'warn' ? buildCopy.warn : gate.status === 'fail' ? buildCopy.fail : buildCopy.skip;
         return (
           <article key={gate.id} className={`card gate-tile ${gate.status}`}>
             <div className="gate-top">
@@ -177,6 +178,10 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const [budget, setBudget] = useState('90');
   const [formError, setFormError] = useState('');
   const [sacBlocked, setSacBlocked] = useState(false);
+  // A start refused for no sign-in highlights the sign-in card.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  // The user answered "Keep it as it is" for a speed below target.
+  const [slowKept, setSlowKept] = useState(false);
   const [view, setView] = useState<BuildSnapshot>(IDLE);
   const [reports, setReports] = useState<ReportSummary[] | null>(null);
   const [reportError, setReportError] = useState('');
@@ -242,7 +247,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const selected = recipes.find((recipe) => recipe.id === recipeId) ?? null;
   const live = phase === 'running' || phase === 'stopping';
 
-  const launch = async (dryRun: boolean) => {
+  const launch = async (dryRun: boolean, tuneSpeed = false) => {
     if (preview) { setFormError(buildCopy.previewBlock); return; }
     if (!recipeId) { setFormError(buildCopy.pickRecipe); return; }
     if (!model) { setFormError(buildCopy.pickModel); return; }
@@ -253,16 +258,17 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     setFormError('');
     setSacBlocked(false);
     setOpenMsg('');
+    setSlowKept(false);
     setStarting('');
-    let res: { ok: boolean; error?: string; smartAppControl?: boolean };
+    let res: { ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean };
     try {
       if (!dryRun) {
         // A real build installs the engine first when it is missing; say so, because that takes a few minutes.
         const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
         if (engine && !engine.present) setStarting(buildCopy.installingEngine);
       }
-      res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean }>('build:start', {
-        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
+      res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean }>('build:start', {
+        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun, tuneSpeed,
       });
     } catch {
       res = { ok: false };
@@ -270,6 +276,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
       setStarting(null);
     }
     if (!res.ok && res.smartAppControl) { setSacBlocked(true); return; }
+    setNeedsSignIn(res.needsSignIn === true);
     if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotStart); return; }
     const snap = await invoke<BuildSnapshot>('build:snapshot');
     applySnapshot(snap);
@@ -306,6 +313,13 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     setOpenReport(report);
   };
 
+  /** "Let Copilot tune speed": the same build again, with a slow speed counted as a failure. */
+  const tuneSpeed = async () => {
+    await tryAgain();
+    await launch(false, true);
+  };
+
+  const slowGate = phase === 'success' ? timeline.report?.gates.find((gate) => gate.status === 'warn') ?? null : null;
   const dryDetail = timeline.entries.find((entry) => entry.title === 'Dry run')?.detail;
   const titleFor = (id: string) => recipes.find((recipe) => recipe.id === id)?.title ?? id;
 
@@ -323,6 +337,23 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             <Button variant="primary" type="button" onClick={openCopilot}><Icon name="copilot" size={16} />{buildCopy.open}</Button>
           </div>
           {openMsg && <p className="warn">{openMsg}</p>}
+        </div>
+      )}
+
+      {slowGate && (
+        <div className="card wide notice" role="status">
+          <h3>{buildCopy.slow.title}</h3>
+          <p>{slowGate.detail}</p>
+          {slowKept ? <p className="muted">{buildCopy.slow.kept}</p> : (
+            <>
+              <p>{buildCopy.slow.body}</p>
+              <div className="row">
+                <Button variant="primary" type="button" onClick={() => setSlowKept(true)}>{buildCopy.slow.keep}</Button>
+                <Button type="button" onClick={() => void tuneSpeed()}><Icon name="wand" size={16} />{buildCopy.slow.tune}</Button>
+              </div>
+              <p className="fine muted">{buildCopy.slow.tuneNote}</p>
+            </>
+          )}
         </div>
       )}
 
@@ -397,6 +428,12 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
           </div>
           <Timeline entries={timeline.entries} />
         </div>
+      )}
+
+      {!live && (
+        <CopilotSignIn highlight={needsSignIn} onChange={(signedIn) => {
+          if (signedIn && needsSignIn) { setNeedsSignIn(false); setFormError(''); }
+        }} />
       )}
 
       {!live && (

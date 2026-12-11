@@ -7,6 +7,8 @@ export interface LaunchRequest {
   maxAttempts: number;
   timeBudgetMin: number;
   dryRun: boolean;
+  /** The user chose "Let Copilot tune speed": a slow speed fails instead of warning. */
+  tuneSpeed?: boolean;
 }
 
 export function buildCliArgs(request: LaunchRequest): string[] {
@@ -18,6 +20,7 @@ export function buildCliArgs(request: LaunchRequest): string[] {
     '--time-budget', String(request.timeBudgetMin),
   ];
   if (request.dryRun) args.push('--dry-run');
+  if (request.tuneSpeed) args.push('--tune-speed');
   return args;
 }
 
@@ -51,11 +54,13 @@ export function validRecipeId(value: unknown, known: readonly string[]): string 
 
 export function builderChildEnv(
   base: Record<string, string | undefined>,
-  input: { repoRoot: string; modelsDir: string; llamaServer: string; routerPort: number; servicesDir?: string; servicesPort?: number },
+  input: { repoRoot: string; modelsDir: string; llamaServer: string; routerPort: number; servicesDir?: string; servicesPort?: number; githubToken?: string },
 ): Record<string, string | undefined> {
   // Copilot Build Mode needs the Copilot sign-in token and nothing else secret.
   const env: Record<string, string | undefined> = {
     ...withoutSecrets(base, ['COPILOT_GITHUB_TOKEN']),
+    // The Build with Copilot sign-in saved in the app wins over one set in the environment.
+    ...(input.githubToken ? { COPILOT_GITHUB_TOKEN: input.githubToken } : {}),
     ELECTRON_RUN_AS_NODE: '1',
     SURFACE_ULTRA_REPO: input.repoRoot,
     SURFACE_ULTRA_MODELSDIR: input.modelsDir,

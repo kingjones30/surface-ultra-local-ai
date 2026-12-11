@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { buildCopilotArgs, buildHttpMcpConfig, formatCopilotCommand, MCP_CONFIG_FILENAME } from '../copilot/command.js';
-import { localProviderForRecipe } from '../copilot/driver.js';
+import { copilotStartFailureSummary, localProviderForRecipe } from '../copilot/driver.js';
 import { buildPrompt } from '../copilot/prompt.js';
 import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch, sandboxStartRefused, sandboxStartSummary } from '../mxc/decision.js';
 import { previewIsolation } from '../mxc/runtime.js';
+import { setToolStrictSpeed } from '../tools/run-gates.js';
 import { loadStandard } from '../gates/standard.js';
 import { getRecipe, loadSettings } from '../settings.js';
 import type { BuildEvent, BuildOptions, GateId, GateReport, RecipeId } from '../types.js';
@@ -148,6 +149,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
   if (options.dryRun) return emitDryRun(options, deps ?? dryRunDeps(), io);
   const resolved = deps ?? await createLoopDeps();
   resolved.beginRun?.();
+  setToolStrictSpeed(options.tuneSpeed === true);
 
   const startedMs = resolved.now();
   const budgetMs = options.timeBudgetMin * 60_000;
@@ -205,7 +207,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       last = { recipe: options.recipe, startedAt: at, finishedAt: at, gates: [], pass: true };
       io.log('run_gates: no gates before copilot');
     } else {
-      last = await measure(io, resolved, options.recipe, mainGates);
+      last = await measure(io, resolved, options.recipe, mainGates, options.tuneSpeed === true);
       if (!last.pass) {
         const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates);
         last = repaired.report;
@@ -218,7 +220,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       io.log('register_copilot');
       const registered = await step(io, resolved, 'register_copilot', () => resolved.registerCopilot(options.recipe));
       if (!registered.ok) io.log(`register_copilot: ${registered.detail}`);
-      let copilotReport = await measure(io, resolved, options.recipe, ['copilot']);
+      let copilotReport = await measure(io, resolved, options.recipe, ['copilot'], false);
       last = mergeCopilot(last, copilotReport);
       if (!copilotReport.pass) {
         const repaired = await repair(options, resolved, io, copilotReport, expired, budgetMs, startedMs, ['copilot']);
@@ -236,7 +238,9 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       io.log(`report: fail (${message})`);
     }
     closed = true;
-    const done = finish(io, resolved, true, `Gates passed for ${options.recipe}. Report: ${saved}`, last);
+    // A slow reading passes with its numbers in the summary, so the user can decide whether to tune speed.
+    const slow = last.gates.find((gate) => gate.status === 'warn');
+    const done = finish(io, resolved, true, `Gates passed for ${options.recipe}.${slow ? ` ${slow.detail}` : ''} Report: ${saved}`, last);
     io.log(`done: pass (${saved})`);
     return done;
   } catch (err) {
@@ -289,13 +293,16 @@ async function step(io: LoopIO, deps: LoopDeps, name: string, fn: () => Promise<
   }
 }
 
-async function measure(io: LoopIO, deps: LoopDeps, recipe: RecipeId, gates?: GateId[]): Promise<GateReport> {
+async function measure(io: LoopIO, deps: LoopDeps, recipe: RecipeId, gates: GateId[] | undefined, strictSpeed: boolean): Promise<GateReport> {
   const label = gates ? `run_gates ${gates.join(',')}` : 'run_gates';
   emitStep(io, deps, label, 'start');
-  const report = await deps.runGates(recipe, gates ? { gates } : {});
+  const opts: { gates?: GateId[]; strictSpeed?: boolean } = gates ? { gates } : {};
+  if (strictSpeed) opts.strictSpeed = true;
+  const report = await deps.runGates(recipe, opts);
   io.emit({ type: 'gates', at: iso(deps.now()), report });
-  emitStep(io, deps, label, report.pass ? 'ok' : 'fail', report.pass ? 'pass' : 'fail');
-  io.log(`${label}: ${report.pass ? 'pass' : 'fail'}`);
+  const outcome = !report.pass ? 'fail' : report.gates.some((gate) => gate.status === 'warn') ? 'pass, speed below target' : 'pass';
+  emitStep(io, deps, label, report.pass ? 'ok' : 'fail', outcome);
+  io.log(`${label}: ${outcome}`);
   return report;
 }
 
@@ -348,14 +355,19 @@ async function repair(
         });
         io.log(`agent attempt ${attempt}: ${result.summary}`);
         if (sandboxStartRefused(result.error ?? result.summary)) return stopForSandbox(io, report, result.error ?? result.summary);
+        // Only a failed attempt is read: a finished one's summary is Copilot's own words, which may mention anything.
+        const startFailure = copilotStartFailureSummary(result.error);
+        if (startFailure) return stopForCopilotStart(io, report, startFailure);
       } catch (err) {
         const summary = err instanceof Error ? err.message : String(err);
         io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
         io.log(`agent attempt ${attempt}: ${summary}`);
         if (sandboxStartRefused(summary)) return stopForSandbox(io, report, summary);
+        const startFailure = copilotStartFailureSummary(summary);
+        if (startFailure) return stopForCopilotStart(io, report, startFailure);
       }
     }
-    report = await measure(io, deps, options.recipe, gates);
+    report = await measure(io, deps, options.recipe, gates, options.tuneSpeed === true);
     if (report.pass) return { report, gaveUp: false, summary: 'Gates passed' };
   }
   const summary = `Gates still fail after ${options.maxAttempts} Copilot attempts`;
@@ -366,6 +378,12 @@ async function repair(
 /** No attempt can start while Windows refuses the container; repeating it only spends the time budget. */
 function stopForSandbox(io: LoopIO, report: GateReport, detail: string): { report: GateReport; gaveUp: boolean; summary: string } {
   const summary = sandboxStartSummary(detail);
+  io.log(summary);
+  return { report, gaveUp: true, summary };
+}
+
+/** Copilot never started (missing CLI or signed out); re-measuring only spends the time budget. */
+function stopForCopilotStart(io: LoopIO, report: GateReport, summary: string): { report: GateReport; gaveUp: boolean; summary: string } {
   io.log(summary);
   return { report, gaveUp: true, summary };
 }

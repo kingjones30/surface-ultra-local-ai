@@ -115,6 +115,28 @@ export function summarizeCopilotOutput(stdout: string, stderr: string, timedOut:
   return tail ? clip(tail) : 'Copilot exited with no assistant message';
 }
 
+export const COPILOT_NOT_FOUND_SUMMARY =
+  'The GitHub Copilot CLI was not found. Install it from Essentials, then run the build again.';
+export const COPILOT_NOT_SIGNED_IN_SUMMARY =
+  'GitHub Copilot is not signed in for Build with Copilot. Open Build with Copilot, sign in, then run the build again.';
+
+/** Copilot never started (missing CLI or signed out), so re-measuring only burns the budget. */
+export function copilotStartFailureSummary(text: string | undefined): string | null {
+  if (!text) return null;
+  if (/Copilot CLI was not found/i.test(text) || /copilot was not found on PATH/i.test(text)) {
+    return COPILOT_NOT_FOUND_SUMMARY;
+  }
+  if (
+    /No authentication information found/i.test(text) ||
+    /not (signed|logged) in/i.test(text) ||
+    /Bad credentials/i.test(text) ||
+    /\b401 Unauthorized\b|\bstatus(?: code)?:? 401\b/i.test(text)
+  ) {
+    return COPILOT_NOT_SIGNED_IN_SUMMARY;
+  }
+  return null;
+}
+
 function clip(text: string): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   return oneLine.length > 400 ? `${oneLine.slice(0, 400)}…` : oneLine;

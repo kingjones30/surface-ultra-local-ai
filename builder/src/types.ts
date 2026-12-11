@@ -20,7 +20,11 @@ export type GateId =
   | 'long-answer'    // a 1,500-token answer finishes without the server exiting
   | 'copilot';       // the recipe is registered as a provider in the GitHub Copilot app database
 
-export type GateStatus = 'pass' | 'fail' | 'skip';
+/**
+ * warn: measured, below target, and not a failure. Only speed warns: other apps or battery power can slow a PC, so a
+ * slow reading is shown to the user, who decides whether to keep it or let Copilot tune speed (--tune-speed).
+ */
+export type GateStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
 export interface GateResult {
   id: GateId;
@@ -131,6 +135,7 @@ export interface BuildOptions {
   timeBudgetMin: number;    // whole build, default 90
   registerCopilot: boolean; // run the copilot gate + register at the end, default true
   dryRun: boolean;          // print the plan and the Copilot command lines, change nothing
+  tuneSpeed?: boolean;      // speed below the bar fails, so Copilot works on it; otherwise it only warns
 }
 
 export type BuildEvent =

@@ -44,24 +44,66 @@ export function readPlatformSupport(): HostSupport {
   }
 }
 
-export function findExecutable(name: string): string | null {
-  const pathEnv = process.env.PATH ?? '';
+function existsFile(p: string): boolean {
+  try {
+    return fs.existsSync(p) && fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function findOnPath(
+  name: string,
+  env: NodeJS.ProcessEnv,
+  exists: (p: string) => boolean,
+  skipDir?: (dir: string) => boolean,
+): string | null {
+  const pathEnv = env.PATH ?? '';
   const exts = process.platform === 'win32'
-    ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean)
+    ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean)
     : [''];
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir) continue;
+    if (skipDir?.(dir)) continue;
     const candidates = name.includes('.') ? [name] : exts.map((ext) => name + ext);
     for (const candidate of candidates) {
       const full = path.join(dir, candidate);
       try {
-        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+        if (exists(full)) return full;
       } catch {
         // An unreadable PATH entry is skipped.
       }
     }
   }
   return null;
+}
+
+export function findExecutable(name: string, skipDir?: (dir: string) => boolean): string | null {
+  return findOnPath(name, process.env, existsFile, skipDir);
+}
+
+/** Last PATH segment is VS Code's shim folder, which cannot launch the real CLI from a container. */
+export function isCopilotShimDir(dir: string): boolean {
+  const trimmed = dir.replace(/^"+|"+$/g, '').replace(/[\\/]+$/, '');
+  return path.basename(trimmed).toLowerCase() === 'copilot-shim';
+}
+
+// VS Code's `copilot-shim` comes before the real CLI on PATH and only prints
+// "GitHub Copilot CLI was not found" inside the container, so prefer the real install.
+export function findCopilotCli(
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = existsFile,
+): string | null {
+  const local = env.LOCALAPPDATA ?? env.LocalAppData;
+  if (local) {
+    const installed = path.join(local, 'GitHubCopilotCLI', 'copilot.exe');
+    try {
+      if (exists(installed)) return installed;
+    } catch {
+      // Fall through to PATH.
+    }
+  }
+  return findOnPath('copilot', env, exists, isCopilotShimDir);
 }
 
 let filesystemCache: { tools: PathGrant; temp: PathGrant } | undefined;
@@ -77,7 +119,7 @@ export function discoverFilesystem(): { tools: PathGrant; temp: PathGrant } {
 }
 
 export function previewIsolation(input: { agentDir: string; timeBudgetMin: number; localRouterPort?: number }): string {
-  const exe = findExecutable('copilot');
+  const exe = findCopilotCli();
   const discovered = discoverFilesystem();
   const support = readPlatformSupport();
   const platform = support.isSupported
@@ -176,7 +218,7 @@ export async function executeContained(input: ContainedCommand, spawn: Container
   }
   const agentDir = path.resolve(input.agentDir);
   fs.mkdirSync(agentDir, { recursive: true });
-  const exe = findExecutable('copilot');
+  const exe = findCopilotCli();
   const discovered = discoverFilesystem();
   const ownedProxy = !input.filterProxy;
   const resolved = ownedProxy ? await resolveEgressCidrs(COPILOT_EGRESS_HOSTS) : { cidrs: [], pins: {}, errors: [] as string[] };
@@ -294,7 +336,19 @@ function resolveCopilotExecutable(command: string | undefined): string | null {
     }
     return null;
   }
-  return findExecutable('copilot');
+  return findCopilotCli();
+}
+
+/** Non-zero container exits are Copilot failures, not green checks; timeouts stay error-free. */
+export function containedCopilotError(input: {
+  timedOut: boolean;
+  exitCode: number | null;
+  warning?: string;
+  summary: string;
+}): string | undefined {
+  if (input.timedOut) return undefined;
+  if (input.exitCode === null || input.exitCode === 0) return undefined;
+  return input.warning ?? input.summary;
 }
 
 export async function runContainedCopilot(request: ContainedCopilotRequest): Promise<CopilotRunResult> {
@@ -365,14 +419,15 @@ export async function runContainedCopilot(request: ContainedCopilotRequest): Pro
     const stdout = redact(outcome.stdout);
     const stderr = redact(outcome.stderr);
     const warning = outcome.warnings.length > 0 ? outcome.warnings.join(' ') : undefined;
+    const summary = redact(summarizeCopilotOutput(stdout, stderr, outcome.timedOut, warning));
     return {
       commandLine,
       args,
       exitCode: outcome.exitCode,
       timedOut: outcome.timedOut,
       toolCalls: countToolCalls(stdout),
-      summary: redact(summarizeCopilotOutput(stdout, stderr, outcome.timedOut, warning)),
-      error: outcome.timedOut ? undefined : (outcome.exitCode === 0 ? undefined : warning),
+      summary,
+      error: containedCopilotError({ timedOut: outcome.timedOut, exitCode: outcome.exitCode, warning, summary }),
     };
   } catch (err) {
     const message = redact(err instanceof Error ? err.message : String(err));

@@ -36,6 +36,8 @@ export interface GateCtx {
   recipe: CatalogRecipe;
   settings: Settings;
   standard: Standard;
+  /** Speed below the bar fails instead of warning (the user asked Copilot to tune speed). */
+  strictSpeed?: boolean;
 }
 
 function baseOf(ctx: GateCtx): string {
@@ -228,6 +230,7 @@ export async function gateSpeed(ctx: GateCtx): Promise<GateResult> {
   const measured: GateResult['measured'] = {};
   const threshold: GateResult['threshold'] = { speedMinRatio: ratio };
   const failures: string[] = [];
+  const slow: string[] = [];
   const notes: string[] = [];
   for (const spec of benchPrompts()) {
     const samples: number[] = [];
@@ -269,10 +272,15 @@ export async function gateSpeed(ctx: GateCtx): Promise<GateResult> {
     const bar = (expected[spec.kind] as number) * ratio;
     threshold[key] = bar;
     if (avg >= bar) notes.push(`${label} ${n1(avg)} tok/s (bar ${n1(bar)})`);
-    else failures.push(`${label} ${n1(avg)} tok/s is below ${n1(bar)} (${ratio} of ${expected[spec.kind]})`);
+    else slow.push(`${label} ${n1(avg)} tok/s is ${Math.round((1 - avg / bar) * 100)}% below ${n1(bar)} (${ratio} of ${expected[spec.kind]})`);
   }
-  if (failures.length) {
-    return gateResult('speed', 'fail', measured, threshold, `Speed failed: ${failures.join('; ')}.`, started);
+  // A request that gave no speed at all is a failure. A slow reading is not, unless the user asked to tune speed.
+  if (failures.length || (slow.length && ctx.strictSpeed)) {
+    return gateResult('speed', 'fail', measured, threshold, `Speed failed: ${[...failures, ...slow].join('; ')}.`, started);
+  }
+  if (slow.length) {
+    return gateResult('speed', 'warn', measured, threshold,
+      `Speed is below target: ${slow.join('; ')}. Other apps running or battery power can slow this, so it is not counted as a failure.`, started);
   }
   const recorded = notes.length ? notes.join('; ') : 'no prompt kinds were judged';
   return gateResult('speed', 'pass', measured, threshold, `Speed passed: ${recorded}.`, started);

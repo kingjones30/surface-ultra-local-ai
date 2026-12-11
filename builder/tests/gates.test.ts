@@ -755,9 +755,15 @@ describe('runGates', () => {
       handler: routerWith(speeds({ prose: [10, 10], codeEdit: [200, 200], longPrompt: [50, 50] })),
       recipeOver: { expectedTokS: { prose: 100, codeEdit: 200, longPrompt: 50 } },
     }, async () => {
+      // A slow reading warns and still passes the report; other apps or battery power can cause it.
       const report = await runGates('fixture', { gates: chain });
-      expect(byId(report, 'speed').status).toBe('fail');
-      expect(byId(report, 'speed').detail).toMatch(/prose/);
+      expect(byId(report, 'speed').status).toBe('warn');
+      expect(byId(report, 'speed').detail).toMatch(/prose 10\.0 tok\/s is 86% below 70\.0 \(0\.7 of 100\)/);
+      expect(report.pass).toBe(true);
+      // When the user asks Copilot to tune speed, the same reading fails so the loop works on it.
+      const strict = await runGates('fixture', { gates: chain, strictSpeed: true });
+      expect(byId(strict, 'speed').status).toBe('fail');
+      expect(strict.pass).toBe(false);
     });
     await session({
       handler: routerWith(speeds({ prose: [60, 80], codeEdit: [200, 200], longPrompt: [50, 50] })),
@@ -773,7 +779,7 @@ describe('runGates', () => {
       recipeOver: { expectedTokS: { prose: 100 } },
     }, async () => {
       const report = await runGates('fixture', { gates: chain });
-      expect(byId(report, 'speed').status).toBe('fail');
+      expect(byId(report, 'speed').status).toBe('warn');
       expect(byId(report, 'speed').measured.proseTokS).toBe(69.5);
     });
     await session({
