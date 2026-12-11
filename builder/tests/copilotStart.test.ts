@@ -51,6 +51,8 @@ describe('copilotStartFailureSummary', () => {
     expect(copilotStartFailureSummary('copilot was not found on PATH')).toBe(COPILOT_NOT_FOUND_SUMMARY);
     expect(copilotStartFailureSummary('Error: No authentication information found.')).toBe(COPILOT_NOT_SIGNED_IN_SUMMARY);
     expect(copilotStartFailureSummary('HTTP 401 Unauthorized: Bad credentials')).toBe(COPILOT_NOT_SIGNED_IN_SUMMARY);
+    // Copilot CLI 1.0.124 in the sandbox with no token (Surface, 2026-12-11): the last three stderr lines.
+    expect(copilotStartFailureSummary("Start 'copilot' and run the '/login' command  Set the COPILOT_GITHUB_TOKEN, GH_TOKEN, or GITHUB_TOKEN environment variable  Run 'gh auth login' to authenticate with the GitHub CLI")).toBe(COPILOT_NOT_SIGNED_IN_SUMMARY);
   });
 
   it('leaves other text alone, including numbers that happen to be 401', () => {
