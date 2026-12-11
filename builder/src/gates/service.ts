@@ -14,6 +14,11 @@ const HEALTH_TIMEOUT_MS = 5_000;
 const MODELS_TIMEOUT_MS = 5_000;
 const CHAT_TIMEOUT_MS = 120_000;
 export const CHAT_MAX_TOKENS = 512;
+/**
+ * The vision question gets the same room. Measured on the Surface Laptop Ultra with Qwen3.8-27B fast: at 64 tokens it
+ * stopped at the limit after 219 characters of reasoning and returned no text; at 512 it answered in 91 tokens.
+ */
+export const VISION_MAX_TOKENS = 512;
 const LONG_TIMEOUT_MS = 900_000;
 
 const KIND_KEY: Record<SpeedKind, 'proseTokS' | 'codeEditTokS' | 'longPromptTokS'> = {
@@ -362,7 +367,7 @@ export async function gateQuality(ctx: GateCtx): Promise<GateResult> {
               { type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } },
             ],
           }],
-          max_tokens: 64,
+          max_tokens: VISION_MAX_TOKENS,
           temperature: 0,
           stream: false,
         }, 180_000);

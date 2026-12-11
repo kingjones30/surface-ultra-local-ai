@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { benchPrompts } from '../src/gates/bench-prompts.js';
 import { runGates } from '../src/gates/index.js';
+import { VISION_MAX_TOKENS } from '../src/gates/service.js';
 import { compileExpect, GATE_ORDER, loadStandard } from '../src/gates/standard.js';
 import type { GateId, GateReport, GateResult } from '../src/types.js';
 
@@ -429,6 +430,9 @@ describe('runGates', () => {
       expect(hits.filter((hit) => hit.url === '/models/load')).toHaveLength(1);
       const imageHit = hits.find((hit) => JSON.stringify(hit.body).includes('data:image/png;base64,'));
       expect(imageHit).toBeTruthy();
+      // A thinking model spent all of 64 tokens on reasoning and returned no text; the vision question gets 512.
+      expect((imageHit?.body as { max_tokens?: number }).max_tokens).toBe(VISION_MAX_TOKENS);
+      expect(VISION_MAX_TOKENS).toBeGreaterThanOrEqual(512);
       const log = fs.readFileSync(path.join(world.state, 'builder.log'), 'utf8');
       expect(log.trim().split('\n')).toHaveLength(1);
       expect(log).toContain('fixture PASS');
