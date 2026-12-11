@@ -261,7 +261,10 @@ function deps(reports: GateReport[], supported: boolean): { deps: LoopDeps; requ
   const loopDeps: LoopDeps = {
     settings,
     now: () => 1_000,
-    checkPc: async () => ({ arm64: true, gpu: null, driver: null, gpuMemoryMiB: null, memoryGB: null, freeDiskGB: null }),
+    checkPc: async () => ({
+      arm64: true, gpu: null, driver: null, gpuMemoryMiB: null, memoryGB: null, freeDiskGB: null,
+      modelBudgetGB: null, enginePath: 'C:\\engine\\llama-server.exe', engineFound: true, engineVersion: null, engineProblem: null,
+    }),
     filesPresent: async () => true,
     downloadRecipe: async () => ({ ok: true, detail: 'downloaded' }),
     startRouter: async () => ({ ok: true, detail: 'up' }),

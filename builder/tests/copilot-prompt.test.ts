@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildPrompt, presetKeyLines } from '../src/copilot/prompt.js';
+import { buildPrompt, presetKeyLines, TROUBLESHOOTING } from '../src/copilot/prompt.js';
+import { AGENT_TOOL_NAMES } from '../src/copilot/tools.js';
 import { getRecipe } from '../src/settings.js';
 import { ALLOWED_PRESET_KEYS, type GateReport, type PresetKey } from '../src/types.js';
 
@@ -35,7 +36,8 @@ describe('buildPrompt', () => {
     expect(text).toContain('Gemma4-26b-NVFP4Q8.gguf');
     expect(text).not.toContain(recipe.files[0]!.sha256);
     expect(text).toContain(JSON.stringify(report, null, 2));
-    expect(text).toContain('Change one preset setting at a time.');
+    expect(text).toContain('Change one preset setting at a time, so each run_gates shows what that change did.');
+    expect(text).toContain(TROUBLESHOOTING);
     expect(text).toContain('Call run_gates after each change.');
     expect(text).toContain('Call get_preset before you change anything');
     expect(text).toContain('Never claim success yourself.');
@@ -47,6 +49,30 @@ describe('buildPrompt', () => {
     expect(text).toContain('integer from 8192 to 262144');
     expect(text).toContain('"ngram-simple,draft-mtp"');
     expect(text).toContain('Any other preset key is rejected.');
+  });
+
+  it('gives troubleshooting starting points that use only the tools and settings the agent has', () => {
+    expect(TROUBLESHOOTING).toContain('These are starting points, not a script.');
+    for (const gate of ['files', 'router', 'load', 'chat or long-answer', 'prompt-cache', 'speed', 'quality', 'copilot']) {
+      expect(TROUBLESHOOTING, gate).toContain(`- ${gate} gate`);
+    }
+    // Every tool it names is one the agent can call.
+    const tools = new Set(TROUBLESHOOTING.match(/\b[a-z]+_[a-z_]+\b/g) ?? []);
+    expect(tools.size).toBeGreaterThan(5);
+    for (const tool of tools) expect(AGENT_TOOL_NAMES as readonly string[], tool).toContain(tool);
+    // Every setting it suggests is an allowed key with an allowed value.
+    const suggested: [PresetKey, string | number][] = [
+      ['ctx-size', 131072], ['ctx-size', 65536], ['ctx-size', 32768], ['ubatch-size', 512], ['ubatch-size', 1024], ['ubatch-size', 2048],
+      ['cache-type-k', 'q8_0'], ['cache-type-v', 'q8_0'], ['cache-type-k', 'f16'], ['cache-type-v', 'f16'],
+      ['spec-type', 'none'], ['flash-attn', 'off'], ['flash-attn', 'on'],
+    ];
+    for (const [key, value] of suggested) {
+      const spec = ALLOWED_PRESET_KEYS[key];
+      if (spec.kind === 'int') expect(typeof value === 'number' && value >= spec.min && value <= spec.max, `${key} ${value}`).toBe(true);
+      else expect((spec.values as readonly (string | number)[]).includes(value), `${key} ${value}`).toBe(true);
+    }
+    // check_pc really reports the fields it points to.
+    for (const field of ['engineFound', 'engineVersion', 'engineProblem', 'modelBudgetGB']) expect(TROUBLESHOOTING).toContain(field);
   });
 
   it('does not invent a gate report for a dry run', () => {

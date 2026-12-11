@@ -14,6 +14,11 @@ const pc: PcInfo = {
   gpuMemoryMiB: null,
   memoryGB: null,
   freeDiskGB: null,
+  modelBudgetGB: null,
+  enginePath: 'C:\\engine\\llama-server.exe',
+  engineFound: true,
+  engineVersion: '1.1.0-dev (build 12974, commit 72a780e)',
+  engineProblem: null,
 };
 
 const dirs: string[] = [];
