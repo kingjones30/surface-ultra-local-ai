@@ -15,12 +15,20 @@
   <a href="#what-runs-on-it"><b>Models and speeds</b></a> ·
   <a href="docs/copilot.md"><b>Copilot wiring</b></a> ·
   <a href="docs/npu.md"><b>NPU</b></a> ·
-  <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases"><b>Download the app</b></a>
+  <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases/latest/download/Super-Ultra-Setup.exe"><b>Download the app</b></a>
 </p>
 
 The Surface Laptop Ultra runs capable chat, vision and speech models entirely on the laptop: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
 
 Every speed and size below was measured on this hardware (RTX Spark N1X, driver 621.24) with llama.cpp's own timings. This page is the map; the detail lives in [docs/model-swapping.md](docs/model-swapping.md), [docs/hardware.md](docs/hardware.md), [docs/copilot.md](docs/copilot.md) and [docs/npu.md](docs/npu.md).
+
+## Install
+
+**[Download Super Ultra (Super-Ultra-Setup.exe, Windows 11 on Arm64)](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest/download/Super-Ultra-Setup.exe)**
+
+Run it, then let the app set the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits your memory, and connects GitHub Copilot. You click one button per step, or let Copilot do the setup. The link always downloads the newest stable release. Release notes and the nightly test builds are on [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases).
+
+The installer is not code-signed yet, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.
 
 ## Watch it
 
@@ -71,7 +79,7 @@ The **Super Ultra** app does everything on this page with buttons: a setup wizar
   </tr>
 </table>
 
-Nightly installers (Windows on Arm64) are on the [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases) page. They are not code-signed yet, so Windows SmartScreen warns before the first run. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
+[Download the app](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest/download/Super-Ultra-Setup.exe) (the newest stable installer, Windows on Arm64). Every release and the nightly test builds are on the [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases) page. The installers are not code-signed yet, so Windows SmartScreen warns before the first run. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
 
 ## How model swapping works
 
@@ -145,7 +153,7 @@ Notes: Flint is served by Copilot itself (play button in Copilot), not by the ro
 
 ## Quick start
 
-From the repo root in PowerShell (the example uses MiniCPM-V 4.7 fast; swap the recipe id for any other):
+The easiest way is the app: [Install](#install) it and follow its setup. The app runs these same scripts, one button per step. To do it by hand instead, from the repo root in PowerShell (the example uses MiniCPM-V 4.7 fast; swap the recipe id for any other):
 
 ```powershell
 .\scripts\Setup.ps1                                       # check this PC and write config\settings.json

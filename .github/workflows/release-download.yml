@@ -1,0 +1,80 @@
+name: Release download link
+
+# Gives a stable release a plain-named copy of its installer, Super-Ultra-Setup.exe, so
+# https://github.com/<owner>/<repo>/releases/latest/download/Super-Ultra-Setup.exe always downloads the newest
+# stable installer (the README's download link), and puts an Install section with that file at the top of the
+# release notes. weekly.yml calls it after each stable release; run it by hand to repair a release. It changes
+# nothing that the app's updater reads (latest.yml names the versioned installer), and it runs no project code.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag, for example v1.0.0
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: release-download-${{ inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Add Super-Ultra-Setup.exe and the Install section
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "Not a stable release tag: $env:TAG" }
+          $release = gh release view $env:TAG --json 'assets,body,isPrerelease' | ConvertFrom-Json
+          if ($release.isPrerelease) { throw "$env:TAG is a pre-release" }
+          $versioned = "Super-Ultra-Setup-$($env:TAG.Substring(1)).exe"
+          $plain = 'Super-Ultra-Setup.exe'
+          $source = $release.assets | Where-Object name -eq $versioned
+          if (-not $source) { throw "$env:TAG has no $versioned" }
+          $current = $release.assets | Where-Object name -eq $plain
+          $same = $current -and $current.size -eq $source.size -and (-not $source.digest -or $current.digest -eq $source.digest)
+          if ($same) {
+            "$plain is already a copy of $versioned"
+          } else {
+            $dir = Join-Path $env:RUNNER_TEMP 'installer'
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            gh release download $env:TAG --pattern $versioned --dir $dir --clobber
+            $file = Join-Path $dir $versioned
+            $sha = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($source.digest -and $source.digest -ne "sha256:$sha") { throw "The download does not match $versioned" }
+            Move-Item $file (Join-Path $dir $plain) -Force
+            gh release upload $env:TAG (Join-Path $dir $plain) --clobber
+            "uploaded $plain (sha256 $sha)"
+          }
+          $marker = '<!-- install -->'
+          if ($release.body -and $release.body.Contains($marker)) {
+            'The notes already have the Install section'
+          } else {
+            $url = "https://github.com/$env:GH_REPO/releases/download/$env:TAG/$plain"
+            $mb = [math]::Round($source.size / 1MB)
+            $lines = @($marker, '## Install', '',
+              "**[Download $plain]($url)** ($mb MB, Windows 11 on Arm64) and run it. Super Ultra then sets the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits, and connects GitHub Copilot.")
+            if ($release.body -match 'unsigned build') {
+              $lines += '', 'This build is not code-signed yet, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.'
+            }
+            $lines += '', '## Changes', '', $release.body
+            $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
+            [IO.File]::WriteAllText($notes, ($lines -join "`n"), [Text.UTF8Encoding]::new($false))
+            gh release edit $env:TAG --notes-file $notes
+            'added the Install section'
+          }
