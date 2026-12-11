@@ -6,7 +6,9 @@ import * as path from 'path';
 import { feedJsonl, finishJsonl, parseGateReport, sortReports, summarizeReport, type BuildEvent, type GateReport, type ReportSummary } from './buildEvents';
 import { buildCliArgs, builderChildEnv, safeReportName, taskkillArgs, validModelId, validRecipeId, wholeNumber, type LaunchRequest } from './buildLaunch';
 import { forgetPid, rememberPid } from './tracked';
-import { safeCwd, toolPath } from './childProcess';
+import { findOnPath, safeCwd, toolPath } from './childProcess';
+import { parseCopilotModels, type CopilotModelList } from './copilotModels';
+import { runCaptured } from './features/monitor/proc';
 
 const LOG_CAP = 400;
 
@@ -91,7 +93,7 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
   const recipe = validRecipeId(body.recipe, host.recipeIds());
   if (!recipe) return { ok: false, error: 'Pick a recipe from the catalog.' };
   const model = validModelId(body.model);
-  if (!model) return { ok: false, error: 'Enter a Copilot model id.' };
+  if (!model) return { ok: false, error: 'Pick a Copilot model.' };
   const maxAttempts = wholeNumber(body.maxAttempts);
   if (maxAttempts === null) return { ok: false, error: 'Attempts must be a whole number, 0 or more.' };
   const timeBudgetMin = wholeNumber(body.timeBudgetMin);
@@ -147,6 +149,17 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
   return { ok: true };
 }
 
+/** The models the installed Copilot CLI lists: the same `copilot` on PATH that a build runs. */
+async function listModels(): Promise<CopilotModelList> {
+  const exe = findOnPath('copilot');
+  if (!exe) return { ok: false, models: [], error: 'GitHub Copilot CLI was not found. Install it from Essentials, then open this page again.' };
+  const run = await runCaptured(exe, ['help', 'config'], 20000);
+  const models = parseCopilotModels(run.stdout);
+  if (models.length) return { ok: true, models };
+  if (run.timedOut) return { ok: false, models: [], error: 'GitHub Copilot CLI did not answer within 20 seconds.' };
+  return { ok: false, models: [], error: 'GitHub Copilot CLI did not list its models. Update it with "copilot update", then open this page again.' };
+}
+
 function listReports(host: Host): ReportSummary[] {
   const dir = reportsDir(host);
   let names: string[];
@@ -186,6 +199,7 @@ export function registerBuild(host: Host) {
     session = { ...emptySnapshot(), seq };
     return { ok: true };
   });
+  ipcMain.handle('build:models', () => listModels());
   ipcMain.handle('build:reports', () => listReports(host));
   ipcMain.handle('build:report', (_e, file: unknown) => readReport(host, file));
   app.on('before-quit', () => { stopChild(); });

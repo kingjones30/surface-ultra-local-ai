@@ -13,7 +13,7 @@ export type FeatureId = (typeof FEATURE_IDS)[number];
 export const UI_CHANNELS = [
   'bench:done', 'bench:export', 'bench:list', 'bench:log', 'bench:standards', 'bench:start', 'bench:status', 'bench:stop',
   'brand',
-  'build-stream', 'build:report', 'build:reports', 'build:reset', 'build:snapshot', 'build:start', 'build:stop',
+  'build-stream', 'build:models', 'build:report', 'build:reports', 'build:reset', 'build:snapshot', 'build:start', 'build:stop',
   'catalog', 'catalog-updated', 'catalog:meta',
   'chat:delete', 'chat:list', 'chat:read', 'chat:rename', 'chat:write',
   'copilot-center:install', 'copilot-center:install-log', 'copilot-center:install-stop', 'copilot-center:mcp-add',

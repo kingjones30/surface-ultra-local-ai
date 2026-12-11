@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 
 /**
@@ -31,6 +32,37 @@ export function toolPath(command: string): string {
     }
     default: return command;
   }
+}
+
+function isFile(file: string): boolean {
+  try { return fs.statSync(file).isFile(); } catch { return false; }
+}
+
+/**
+ * The full path of a program on PATH, so it can be started by that path. Like the builder's spawn('copilot'), only
+ * .com and .exe files count on Windows. Unlike a bare name, it never picks up a file in the current folder: relative
+ * PATH entries are skipped.
+ */
+export function findOnPath(
+  name: string,
+  opts: { env?: Record<string, string | undefined>; platform?: NodeJS.Platform; exists?: (file: string) => boolean } = {},
+): string | null {
+  if (!/^[\w-]+$/.test(name)) return null;
+  const env = opts.env ?? process.env;
+  const win = (opts.platform ?? process.platform) === 'win32';
+  const exists = opts.exists ?? isFile;
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  const list = key ? env[key] ?? '' : '';
+  for (const raw of list.split(win ? ';' : ':')) {
+    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
+    const absolute = win ? /^([A-Za-z]:[\\/]|\\\\[^\\])/.test(dir) : dir.startsWith('/');
+    if (!absolute) continue;
+    for (const ext of win ? ['.com', '.exe'] : ['']) {
+      const full = win ? path.win32.join(dir, name + ext) : path.posix.join(dir, name);
+      if (exists(full)) return full;
+    }
+  }
+  return null;
 }
 
 /** A folder only the installer writes to: the app's own install folder. */
