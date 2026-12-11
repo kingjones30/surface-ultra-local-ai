@@ -1177,8 +1177,8 @@
           "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
           "path": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
           "saveAs": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
-          "size": 6180446208,
-          "sha256": "c8af2b8aea10a690a1d9491db744a9446660173cb38fc489612b556615a69612"
+          "size": 6180446624,
+          "sha256": "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514"
         },
         {
           "role": "mmproj",
