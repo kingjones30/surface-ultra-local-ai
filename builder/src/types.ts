@@ -97,6 +97,15 @@ export interface PcInfo {
   gpuMemoryMiB: number | null;
   freeDiskGB: number | null;
   memoryGB: number | null;
+  /** GPU memory (GB) one model may use here: dedicated + shared - 3 GB, as scripts/common.ps1 Get-GpuMemoryBudget. */
+  modelBudgetGB: number | null;
+  /** The llama-server.exe the router starts. */
+  enginePath: string;
+  engineFound: boolean;
+  /** From `llama-server --version`, e.g. "1.1.0-dev (build 12974, commit 72a780e)". */
+  engineVersion: string | null;
+  /** Why the engine is missing or did not start, in plain words. null when it started. */
+  engineProblem: string | null;
 }
 
 /** One line of builder/state/journal.jsonl. Every mutating tool call appends one before changing anything. */

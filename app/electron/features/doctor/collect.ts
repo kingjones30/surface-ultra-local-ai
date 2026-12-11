@@ -265,6 +265,8 @@ async function hashLocal(ctx: Host, recipe: Recipe, modelsDir: string): Promise<
 }
 
 async function hashViaCli(ctx: Host, recipeId: string): Promise<{ ran: boolean; ok: boolean; detail: string } | null> {
+  // The builder's packages may still be copying in the background after a first start or an update.
+  try { await ctx.builderReady(); } catch { return null; }
   const cli = path.join(ctx.repoRoot(), 'builder', 'dist', 'cli.js');
   if (!fs.existsSync(cli)) return null;
   // Hashing needs no secrets: the app's environment without tokens or keys, plus Node mode for this binary.

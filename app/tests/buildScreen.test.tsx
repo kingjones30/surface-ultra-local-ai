@@ -12,7 +12,9 @@ describe('Build with Copilot screen', () => {
     expect(html).toContain('undoes changes if the standard is not met');
     expect(html).toContain('Unavailable in preview');
     expect(html).toContain('Past reports are unavailable in preview');
-    expect(html).toContain('listed by /model in Copilot CLI');
+    expect(html).toContain('<option value="auto" selected="">Auto: Copilot picks a model your plan offers</option>');
+    expect(html).toContain('In the app, this list shows the models from your Copilot CLI.');
+    expect(html).not.toContain('placeholder="Model id"');
     expect(html).toContain('value="5"');
     expect(html).toContain('value="90"');
     expect(html).toContain(catalog.recipes[0].highlight);

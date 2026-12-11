@@ -95,6 +95,27 @@ export function acceptUpdate(input: {
   return { ok: true };
 }
 
+/** How often a running app looks for a new version again after the check at start. */
+export const UPDATE_CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * True when a periodic tick should check for a new version: never while a check, a download or a ready update is
+ * in hand, and at most once per UPDATE_CHECK_EVERY_MS. A last check in the future (the clock moved back) counts as due.
+ */
+export function dueForUpdateCheck(status: string, lastCheckedAt: string | null, now: number): boolean {
+  if (status === 'checking' || status === 'available' || status === 'downloading' || status === 'downloaded') return false;
+  if (!lastCheckedAt) return true;
+  const last = Date.parse(lastCheckedAt);
+  if (!Number.isFinite(last) || last > now) return true;
+  return now - last >= UPDATE_CHECK_EVERY_MS;
+}
+
+/** Download progress as a whole percent from 0 to 100, or null when electron-updater gives no number. */
+export function downloadPercent(percent: unknown): number | null {
+  if (typeof percent !== 'number' || !Number.isFinite(percent)) return null;
+  return Math.max(0, Math.min(100, Math.floor(percent)));
+}
+
 /**
  * One short line for an update failure. electron-updater's HttpError message carries the whole HTTP response
  * after the first line ("Headers: {...}", set-cookie included); none of that reaches Settings or the log.

@@ -6,7 +6,9 @@ import * as path from 'path';
 import { feedJsonl, finishJsonl, parseGateReport, sortReports, summarizeReport, type BuildEvent, type GateReport, type ReportSummary } from './buildEvents';
 import { buildCliArgs, builderChildEnv, safeReportName, taskkillArgs, validModelId, validRecipeId, wholeNumber, type LaunchRequest } from './buildLaunch';
 import { forgetPid, rememberPid } from './tracked';
-import { safeCwd, toolPath } from './childProcess';
+import { findOnPath, safeCwd, toolPath } from './childProcess';
+import { parseCopilotModels, type CopilotModelList } from './copilotModels';
+import { runCaptured } from './features/monitor/proc';
 
 const LOG_CAP = 400;
 
@@ -24,8 +26,12 @@ export interface BuildSnapshot {
 
 interface Host {
   repoRoot: () => string;
+  /** Resolves once the builder's packages are in the user's copy of the repo (host.builderReady). */
+  builderReady: () => Promise<void>;
   settings: () => { modelsDir: string; routerPort: number; engineDir: string; servicesDir: string; servicesPort: number };
   recipeIds: () => string[];
+  /** The engine is installed, or is installed now. A build starts and checks the router, which needs it. */
+  ensureEngine: () => Promise<{ ok: boolean; error?: string }>;
   send: (channel: string, payload: unknown) => void;
   log: (line: string) => void;
 }
@@ -36,6 +42,7 @@ function emptySnapshot(): BuildSnapshot {
 
 let session: BuildSnapshot = emptySnapshot();
 let child: ChildProcess | null = null;
+let starting = false;
 let stdoutBuf = '';
 let seq = 0;
 
@@ -85,13 +92,13 @@ function stopChild() {
   try { process.kill(pid); } catch { /* already gone */ }
 }
 
-function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
-  if (session.running) return { ok: false, error: 'A build is already running.' };
+async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: string }> {
+  if (session.running || starting) return { ok: false, error: 'A build is already running.' };
   const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const recipe = validRecipeId(body.recipe, host.recipeIds());
   if (!recipe) return { ok: false, error: 'Pick a recipe from the catalog.' };
   const model = validModelId(body.model);
-  if (!model) return { ok: false, error: 'Enter a Copilot model id.' };
+  if (!model) return { ok: false, error: 'Pick a Copilot model.' };
   const maxAttempts = wholeNumber(body.maxAttempts);
   if (maxAttempts === null) return { ok: false, error: 'Attempts must be a whole number, 0 or more.' };
   const timeBudgetMin = wholeNumber(body.timeBudgetMin);
@@ -100,6 +107,17 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
   if (!fs.existsSync(script)) return { ok: false, error: 'The build tool is not installed with this copy of the app.' };
 
   const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true };
+  if (!request.dryRun) {
+    // A dry run changes nothing, so only a real build installs the engine.
+    starting = true;
+    try {
+      const engine = await host.ensureEngine();
+      if (!engine.ok) return { ok: false, error: engine.error ?? 'The AI engine is not installed. Open Engine to install it.' };
+    } finally {
+      starting = false;
+    }
+    if (session.running) return { ok: false, error: 'A build is already running.' };
+  }
   const settings = host.settings();
   const repo = host.repoRoot();
   const kept = seq;
@@ -147,6 +165,17 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
   return { ok: true };
 }
 
+/** The models the installed Copilot CLI lists: the same `copilot` on PATH that a build runs. */
+async function listModels(): Promise<CopilotModelList> {
+  const exe = findOnPath('copilot');
+  if (!exe) return { ok: false, models: [], error: 'GitHub Copilot CLI was not found. Install it from Essentials, then open this page again.' };
+  const run = await runCaptured(exe, ['help', 'config'], 20000);
+  const models = parseCopilotModels(run.stdout);
+  if (models.length) return { ok: true, models };
+  if (run.timedOut) return { ok: false, models: [], error: 'GitHub Copilot CLI did not answer within 20 seconds.' };
+  return { ok: false, models: [], error: 'GitHub Copilot CLI did not list its models. Update it with "copilot update", then open this page again.' };
+}
+
 function listReports(host: Host): ReportSummary[] {
   const dir = reportsDir(host);
   let names: string[];
@@ -179,13 +208,18 @@ function readReport(host: Host, file: unknown): GateReport | null {
 
 export function registerBuild(host: Host) {
   ipcMain.handle('build:snapshot', () => session);
-  ipcMain.handle('build:start', (_e, body: unknown) => start(host, body));
+  ipcMain.handle('build:start', async (_e, body: unknown) => {
+    // Right after a first start or an update the builder's packages may still be copying in the background.
+    try { await host.builderReady(); } catch { return { ok: false, error: 'Copilot Build Mode could not be copied into place. See Logs.' }; }
+    return start(host, body);
+  });
   ipcMain.handle('build:stop', () => { stopChild(); return { ok: true }; });
   ipcMain.handle('build:reset', () => {
     if (session.running) return { ok: false, error: 'A build is still running.' };
     session = { ...emptySnapshot(), seq };
     return { ok: true };
   });
+  ipcMain.handle('build:models', () => listModels());
   ipcMain.handle('build:reports', () => listReports(host));
   ipcMain.handle('build:report', (_e, file: unknown) => readReport(host, file));
   app.on('before-quit', () => { stopChild(); });

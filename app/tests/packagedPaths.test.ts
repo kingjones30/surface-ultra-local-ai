@@ -18,8 +18,11 @@ describe('packaged-app paths (regressions found by running the built app)', () =
   it('re-copies the bundled repo when the app version changes', () => {
     const src = read('electron/host.ts');
     expect(src).toContain('app.getVersion()');
-    expect(src).toMatch(/copiedVersion !== version/);
-    expect(src).toMatch(/force: true/);
+    // The marker names the version the copy is complete for; a new version brings every changed file over
+    // (repoCopy.test.ts covers the copy itself).
+    expect(src).toMatch(/return copied === app\.getVersion\(\) && builderBundleReady\(dest\);/);
+    expect(src).toMatch(/if \(!repoCopyCurrent\(dest, marker\)\) \{[\s\S]*?copyChangedSync\(src, dest/);
+    expect(src).toMatch(/fs\.writeFileSync\(marker, app\.getVersion\(\)\);/);
   });
 
   it('bundles the recommended-tools list used by Copilot Center', () => {

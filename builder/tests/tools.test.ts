@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readJournal } from '../src/journal.js';
 import { getRecipe, loadSettings } from '../src/settings.js';
-import { checkPc, parseNvidiaSmiCsv } from '../src/tools/check-pc.js';
+import { checkPc, describeEngine, modelBudgetGB, parseNvidiaSmiCsv } from '../src/tools/check-pc.js';
 import { overridesDifferFromIni, getPreset, setPresetValue } from '../src/tools/preset.js';
 import { readLog } from '../src/tools/read-log.js';
 import { downloadRecipe, listRecipes } from '../src/tools/recipes.js';
@@ -539,11 +539,37 @@ describe('check_pc', () => {
       expect(info.gpuMemoryMiB === null || typeof info.gpuMemoryMiB === 'number').toBe(true);
       expect(info.memoryGB === null || typeof info.memoryGB === 'number').toBe(true);
       expect(typeof info.freeDiskGB).toBe('number');
+      // The temp repo has no engine, so check_pc says so in words the agent can act on.
+      expect(info.enginePath).toBe(path.join(root, 'bin', 'llama.cpp', 'llama-server.exe'));
+      expect(info.engineFound).toBe(false);
+      expect(info.engineVersion).toBeNull();
+      expect(info.engineProblem).toMatch(/not in the engine folder.*Engine > Download/);
+      expect(info.modelBudgetGB === null || typeof info.modelBudgetGB === 'number').toBe(true);
     } finally {
       restore();
       removeTemp(root);
     }
   }, 40_000);
+
+  it('gives a model the same GPU memory budget as the app and the scripts', () => {
+    // The same PCs as app/tests/fit.test.ts gpuBudget: budget = dedicated + shared - 3 GB.
+    expect(modelBudgetGB(40960, 24.4e9)).toBe(52.1); // 64 GB test PC: 42.9 + 12.2 - 3
+    expect(modelBudgetGB(14336, 17.2e9)).toBe(20.6); // 32 GB laptop: 15.0 + 8.6 - 3
+    expect(modelBudgetGB(63488, 70e9)).toBe(117.6); // 128 GB PC: 66.6 + 54 - 3
+    expect(modelBudgetGB(null, 24.4e9)).toBeNull();
+    expect(modelBudgetGB(40960, null)).toBeNull();
+  });
+
+  it('reads the engine version, or says why the engine did not start', () => {
+    const ran = (code: number | null, stderr: string, timedOut = false) => ({ code, stdout: '', stderr, timedOut });
+    expect(describeEngine(true, ran(0, 'version: 1.1.0-dev (build 12974, commit 72a780e)\nbuilt with MSVC 19.44 for Windows ARM64\n')))
+      .toEqual({ version: '1.1.0-dev (build 12974, commit 72a780e)', problem: null });
+    expect(describeEngine(true, ran(3221225781, ''))).toEqual({ version: null, problem: 'llama-server.exe did not start (exit code 0xC0000135): a DLL it needs is missing.' });
+    expect(describeEngine(true, ran(-1073741515, '')).problem).toMatch(/0xC0000135\): a DLL it needs is missing/);
+    expect(describeEngine(true, ran(1, 'error: something else')).problem).toBe('llama-server.exe did not start (exit code 0x1).');
+    expect(describeEngine(true, ran(null, '', true)).problem).toMatch(/did not finish within 15 seconds/);
+    expect(describeEngine(false, null).problem).toMatch(/Engine > Download/);
+  });
 });
 
 async function writeCommand(root: string, command: string): Promise<string> {

@@ -8,6 +8,7 @@ export const engineCopy = {
   download: 'Download the ready-made engine',
   downloaded: 'Engine downloaded and unpacked.',
   downloadFailed: 'Engine download did not finish — see Logs.',
+  downloadFailedWhy: (why: string) => `Engine download did not finish: ${why}`,
   unpublished: 'The ready-made engine is not published yet. Use one of the two options below.',
   haveTitle: 'Use an engine folder I already have',
   haveBody: 'Pick a folder that contains llama-server.exe.',

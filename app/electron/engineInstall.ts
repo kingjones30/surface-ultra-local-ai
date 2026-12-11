@@ -1,0 +1,126 @@
+// Installs the AI engine (llama-server.exe and its DLLs) from the engine release this copy of the app was built with.
+// Everything that starts llama-server goes through ensureEngine first: on a PC where the Engine step was skipped, the
+// engine is installed instead of the router failing with "missing file ... llama-server.exe".
+import * as fs from 'fs';
+import * as http from 'http';
+import * as https from 'https';
+import * as path from 'path';
+import { createHash } from 'crypto';
+import { allowedRedirect, downloadUrlAllowed } from './netAllow';
+import { extractZipFile } from './zipSafe';
+
+export const ENGINE_EXE = 'llama-server.exe';
+
+export interface EngineSource { url: string; sha256: string }
+export interface EngineResult { ok: boolean; error?: string; installed?: boolean }
+
+export function engineExe(dir: string): string {
+  return path.join(dir, ENGINE_EXE);
+}
+
+export function enginePresent(dir: string): boolean {
+  try { return fs.statSync(engineExe(dir)).isFile(); } catch { return false; }
+}
+
+/** App scripts that start llama-server (now, or at sign-in), so they need the engine first. */
+export function scriptNeedsEngine(name: string, args: readonly string[]): boolean {
+  if (name === 'Start-Local-Models.ps1') return true;
+  if (name === 'Install-Startup.ps1') return !args.includes('-Remove');
+  return false;
+}
+
+export function engineNotPublishedMessage(dir: string): string {
+  return `The AI engine (${ENGINE_EXE}) is not in ${dir}, and this copy of the app has no engine download. Open Engine and choose a folder that has ${ENGINE_EXE}, or build it there.`;
+}
+
+function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = fs.createReadStream(file);
+    stream.on('data', (chunk) => hash.update(chunk as Buffer));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
+function fetchTo(url: string, part: string, log: (line: string) => void, redirects = 0): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!downloadUrlAllowed(url)) { reject(new Error('That engine address is not allowed.')); return; }
+    const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
+    const lib = url.startsWith('https:') ? https : http;
+    const req = lib.get(url, { headers: have ? { Range: `bytes=${have}-` } : {} }, (res) => {
+      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirects > 5) { reject(new Error('Too many redirects')); return; }
+        const next = allowedRedirect(url, String(res.headers.location));
+        if (!next) { reject(new Error('That engine address is not allowed.')); return; }
+        resolve(fetchTo(next, part, log, redirects + 1));
+        return;
+      }
+      if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); reject(new Error(`Engine download failed (HTTP ${res.statusCode}).`)); return; }
+      const append = have > 0 && res.statusCode === 206;
+      const length = Number(res.headers['content-length']);
+      const total = Number.isFinite(length) && length > 0 ? length + (append ? have : 0) : 0;
+      let received = append ? have : 0;
+      let nextTenth = total ? Math.floor((received / total) * 10) + 1 : 11;
+      res.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+        while (total && nextTenth <= 10 && received >= (total * nextTenth) / 10) {
+          log(`Downloading the AI engine: ${nextTenth * 10}% of ${Math.round(total / 1e6)} MB`);
+          nextTenth += 1;
+        }
+      });
+      const out = fs.createWriteStream(part, { flags: append ? 'a' : 'w' });
+      res.pipe(out);
+      out.on('finish', () => out.close(() => resolve()));
+      out.on('error', reject);
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+  });
+}
+
+async function install(dir: string, source: EngineSource, log: (line: string) => void): Promise<EngineResult> {
+  if (!downloadUrlAllowed(source.url)) return { ok: false, error: 'That engine address is not allowed.' };
+  if (!/^[0-9a-f]{64}$/i.test(source.sha256 || '')) return { ok: false, error: 'The engine download has no SHA-256, so it was not used.' };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const zip = path.join(dir, 'engine.zip');
+    const part = `${zip}.part`;
+    log(`Installing the AI engine in ${dir}.`);
+    await fetchTo(source.url, part, log);
+    log('Checking the engine download (SHA-256).');
+    const got = await sha256File(part);
+    if (got.toLowerCase() !== source.sha256.toLowerCase()) {
+      fs.rmSync(part, { force: true });
+      return { ok: false, error: 'The engine download did not match its SHA-256, so it was not used. Try again.' };
+    }
+    fs.renameSync(part, zip);
+    extractZipFile(zip, dir);
+  } catch (e) {
+    return { ok: false, error: `The AI engine could not be installed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!enginePresent(dir)) return { ok: false, error: `The engine download did not contain ${ENGINE_EXE}.` };
+  log('The AI engine is installed.');
+  return { ok: true, installed: true };
+}
+
+const inFlight = new Map<string, Promise<EngineResult>>();
+
+/** Downloads, checks and unpacks the engine. Calls for the same folder while one runs share it. */
+export function installEngine(dir: string, source: EngineSource, log: (line: string) => void): Promise<EngineResult> {
+  const key = path.resolve(dir).toLowerCase();
+  const running = inFlight.get(key);
+  if (running) return running;
+  const job = install(dir, source, log).finally(() => inFlight.delete(key));
+  inFlight.set(key, job);
+  return job;
+}
+
+/** The engine is there, or it is installed now from `source`. Without a source the error says what to do. */
+export async function ensureEngine(dir: string, source: EngineSource | null, log: (line: string) => void): Promise<EngineResult> {
+  if (enginePresent(dir)) return { ok: true, installed: false };
+  if (!source || !source.url) return { ok: false, error: engineNotPublishedMessage(dir) };
+  log(`The AI engine is not installed yet, so it is being installed first. This happens once.`);
+  return installEngine(dir, source, log);
+}

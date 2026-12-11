@@ -9,6 +9,7 @@ import { Drawer } from '../../components/Drawer';
 import { Icon, Spinner } from '../../components/Icon';
 import { fmtGB } from '../../lib/format';
 import { familyGradient, monogramOf } from '../../lib/models';
+import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
 import { gateLabel, measureRows, presentPhase, reduceBuildEvents, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
 
 interface BuildSnapshot {
@@ -21,6 +22,19 @@ interface BuildSnapshot {
   events: BuildEvent[];
   log: string[];
   seq: number;
+}
+
+/** What 'build:models' answers (electron/copilotModels.ts). */
+interface CopilotModelList {
+  ok: boolean;
+  models: string[];
+  error?: string;
+}
+
+interface ModelChoices {
+  state: 'reading' | 'ready' | 'failed' | 'preview';
+  models: string[];
+  error: string;
 }
 
 const IDLE: BuildSnapshot = {
@@ -118,7 +132,8 @@ function ResultMark({ ok }: { ok: boolean }) {
 
 export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? '');
-  const [model, setModel] = useState('');
+  const [model, setModel] = useState(AUTO_MODEL);
+  const [choices, setChoices] = useState<ModelChoices>(() => ({ state: preview || !bridge ? 'preview' : 'reading', models: [], error: '' }));
   const [attempts, setAttempts] = useState('5');
   const [budget, setBudget] = useState('90');
   const [formError, setFormError] = useState('');
@@ -128,6 +143,8 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const [openReport, setOpenReport] = useState<GateReport | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [openMsg, setOpenMsg] = useState('');
+  // null: not starting. '' : starting. Text: what the start is doing first (installing the engine).
+  const [starting, setStarting] = useState<string | null>(null);
   const seen = useRef(0);
 
   useEffect(() => {
@@ -161,6 +178,25 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     return () => { cancel = true; off(); };
   }, []);
 
+  useEffect(() => {
+    if (preview || !bridge) return;
+    let cancel = false;
+    invoke<CopilotModelList>('build:models')
+      .then((res) => {
+        if (cancel) return;
+        setChoices(res.ok
+          ? { state: 'ready', models: res.models, error: '' }
+          : { state: 'failed', models: [], error: res.error ?? buildCopy.modelsError });
+      })
+      .catch(() => { if (!cancel) setChoices({ state: 'failed', models: [], error: buildCopy.modelsError }); });
+    return () => { cancel = true; };
+  }, []);
+
+  const modelGroups = useMemo(() => groupCopilotModels(choices.models), [choices.models]);
+  const modelNote = choices.state === 'reading' ? buildCopy.modelsReading
+    : choices.state === 'failed' ? choices.error
+      : choices.state === 'preview' ? buildCopy.modelsPreview
+        : buildCopy.modelNote;
   const timeline = useMemo(() => reduceBuildEvents(view.events), [view.events]);
   const phase = presentPhase({ running: view.running, started: view.started, dryRun: view.dryRun, stopped: view.stopped, done: timeline.done });
   const selected = recipes.find((recipe) => recipe.id === recipeId) ?? null;
@@ -169,16 +205,29 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const launch = async (dryRun: boolean) => {
     if (preview) { setFormError(buildCopy.previewBlock); return; }
     if (!recipeId) { setFormError(buildCopy.pickRecipe); return; }
-    if (!model.trim()) { setFormError(buildCopy.enterModel); return; }
+    if (!model) { setFormError(buildCopy.pickModel); return; }
     if (!/^\d+$/.test(attempts.trim()) || !/^\d+$/.test(budget.trim())) {
       setFormError(buildCopy.wholeNumbers);
       return;
     }
     setFormError('');
     setOpenMsg('');
-    const res = await invoke<{ ok: boolean; error?: string }>('build:start', {
-      recipe: recipeId, model: model.trim(), maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
-    });
+    setStarting('');
+    let res: { ok: boolean; error?: string };
+    try {
+      if (!dryRun) {
+        // A real build installs the engine first when it is missing; say so, because that takes a few minutes.
+        const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
+        if (engine && !engine.present) setStarting(buildCopy.installingEngine);
+      }
+      res = await invoke<{ ok: boolean; error?: string }>('build:start', {
+        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
+      });
+    } catch {
+      res = { ok: false };
+    } finally {
+      setStarting(null);
+    }
     if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotStart); return; }
     const snap = await invoke<BuildSnapshot>('build:snapshot');
     applySnapshot(snap);
@@ -333,8 +382,15 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
               </div>
             )}
             <label className="span-2">{buildCopy.model}
-              <input value={model} onChange={(e) => setModel(e.target.value)} autoComplete="off" spellCheck={false} placeholder={buildCopy.modelPlaceholder} />
-              <span className="field-note fine muted">{buildCopy.modelNote}</span>
+              <select value={model} onChange={(e) => setModel(e.target.value)}>
+                <option value={AUTO_MODEL}>{buildCopy.modelAuto}</option>
+                {modelGroups.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.models.map((id) => <option key={id} value={id}>{id}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+              <span className={`field-note fine ${choices.state === 'failed' ? 'warn' : 'muted'}`}>{modelNote}</span>
             </label>
             <label>{buildCopy.attempts}
               <input value={attempts} onChange={(e) => setAttempts(e.target.value)} inputMode="numeric" />
@@ -344,9 +400,10 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             </label>
           </div>
           {formError && <p className="warn">{formError}</p>}
+          {starting && <p className="muted" role="status">{starting}</p>}
           <div className="row">
-            <Button variant="primary" type="button" onClick={() => launch(false)} disabled={preview}><Icon name="wand" size={16} />{buildCopy.start}</Button>
-            <Button type="button" onClick={() => launch(true)} disabled={preview}>{buildCopy.dry}</Button>
+            <Button variant="primary" type="button" onClick={() => launch(false)} disabled={preview || starting !== null} loading={starting !== null}><Icon name="wand" size={16} />{buildCopy.start}</Button>
+            <Button type="button" onClick={() => launch(true)} disabled={preview || starting !== null}>{buildCopy.dry}</Button>
           </div>
           <p className="fine muted">{buildCopy.dryNote}</p>
         </div>
