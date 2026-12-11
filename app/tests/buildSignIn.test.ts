@@ -4,39 +4,63 @@ import { describe, expect, it } from 'vitest';
 import { parseGateResult } from '../electron/buildEvents';
 import { buildCliArgs, builderChildEnv } from '../electron/buildLaunch';
 import { copilotCli } from '../electron/buildRun';
-import { checkTokenShape, TOKEN_PAGE, whoIs } from '../electron/copilotSignIn';
+import { loginFailure } from '../electron/copilotLogin';
+import { DEVICE_PAGE, SIGNIN_SETTINGS, loginFromCopilotConfig, loginPrompt, looksLikeToken, redactTokens } from '../electron/copilotSignIn';
 
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 const fine = `github_pat_${'A'.repeat(22)}_${'b'.repeat(59)}`;
+const oauth = `gho_${'x'.repeat(36)}`;
 
 describe('Build with Copilot sign-in', () => {
-  it('takes fine-grained and GitHub sign-in tokens, and explains anything else', () => {
-    expect(checkTokenShape(`  ${fine}\n`)).toEqual({ ok: true, token: fine });
-    expect(checkTokenShape(`gho_${'x'.repeat(36)}`).ok).toBe(true);
-    const classic = checkTokenShape(`ghp_${'x'.repeat(36)}`);
-    expect(classic.ok).toBe(false);
-    if (!classic.ok) expect(classic.error).toMatch(/classic token/);
-    expect(checkTokenShape('').ok).toBe(false);
-    expect(checkTokenShape('github_pat_short').ok).toBe(false);
-    expect(checkTokenShape(42).ok).toBe(false);
+  it('reads the code and page that copilot login --device-code prints', () => {
+    // Copilot CLI 1.0.124 with no terminal (Jones 2, 2026-12-11), code changed.
+    expect(loginPrompt('To authenticate, visit https://github.com/login/device and enter code AB12-CD34')).toEqual({ url: 'https://github.com/login/device', code: 'AB12-CD34' });
+    expect(loginPrompt('Waiting for authorization...')).toEqual({});
+    // Only github.com pages are opened.
+    expect(loginPrompt('visit https://evil.example/login/device and enter code AB12-CD34')).toEqual({ code: 'AB12-CD34' });
+    expect(DEVICE_PAGE).toBe('https://github.com/login/device');
   });
 
-  it('asks only api.github.com whose token it is', async () => {
-    const seen: string[] = [];
-    const ok = await whoIs(fine, async (url, init) => {
-      seen.push(url);
-      expect(init.headers.Authorization).toBe(`Bearer ${fine}`);
-      return { ok: true, status: 200, json: async () => ({ login: 'octo' }) };
-    });
-    expect(ok).toEqual({ ok: true, login: 'octo' });
-    expect(seen).toEqual(['https://api.github.com/user']);
-    const refused = await whoIs(fine, async () => ({ ok: false, status: 401, json: async () => ({}) }));
-    expect(refused.ok).toBe(false);
-    if (!refused.ok) expect(refused.error).toMatch(/did not accept/);
-    const offline = await whoIs(fine, async () => { throw new Error('ENOTFOUND'); });
-    expect(offline.ok).toBe(false);
-    if (!offline.ok) expect(offline.error).toMatch(/Could not reach GitHub/);
-    expect(TOKEN_PAGE).toBe('https://github.com/settings/personal-access-tokens/new');
+  it('takes the sign-in out of the private Copilot home', () => {
+    // The shape Copilot CLI 1.0.124 wrote with storeTokenPlaintext (Jones 2, 2026-12-11), token replaced.
+    const config = [
+      '// User settings belong in settings.json.',
+      '// This file is managed automatically.',
+      JSON.stringify({
+        authTokens: { 'https://github.com:octo:github': { token: oauth }, 'https://github.com:octo': { token: oauth } },
+        loggedInUsers: [{ host: 'https://github.com', login: 'octo', kind: 'githubDotCom' }],
+        lastLoggedInUser: { host: 'https://github.com', login: 'octo' },
+      }, null, 2),
+    ].join('\n');
+    expect(loginFromCopilotConfig(config)).toEqual({ token: oauth, login: 'octo' });
+    // Signed in to Credential Manager instead (no authTokens), or nothing at all: nothing to take.
+    expect(loginFromCopilotConfig(JSON.stringify({ lastLoggedInUser: { host: 'https://github.com', login: 'octo' } }))).toBeNull();
+    expect(loginFromCopilotConfig('')).toBeNull();
+    expect(loginFromCopilotConfig(JSON.stringify({ authTokens: { 'https://github.com:octo': { token: 'ghp_classic' } }, lastLoggedInUser: { host: 'https://github.com', login: 'octo' } }))).toBeNull();
+    expect(JSON.parse(SIGNIN_SETTINGS)).toEqual({ storeTokenPlaintext: true });
+    expect(looksLikeToken(fine)).toBe(true);
+    expect(looksLikeToken(`ghp_${'x'.repeat(36)}`)).toBe(false);
+  });
+
+  it('runs the sign-in in a private home with no inherited tokens, and deletes that home', () => {
+    const login = read('electron/copilotLogin.ts');
+    expect(login).toContain("spawn(exe, ['login', '--device-code'], {");
+    expect(login).toContain('env: { ...childEnv(), COPILOT_HOME: home }');
+    expect(login).toContain("fs.rmSync(home, { recursive: true, force: true })");
+    expect(login).toContain('stopPid(entry.proc.pid)');
+    expect(login).not.toMatch(/log\([^)]*token/i);
+    const run = read('electron/buildRun.ts');
+    expect(run).toContain('clipboard.writeText(started.code);');
+    expect(run).toContain('shell.openExternal(started.url)');
+    expect(run).not.toContain('build:signin-save');
+    expect(read('src/features/build/SignIn.tsx')).not.toMatch(/type="password"|personal-access-tokens/);
+  });
+
+  it('explains a sign-in that did not finish, without tokens', () => {
+    expect(loginFailure(['Error: the device code has expired'])).toMatch(/expired/);
+    expect(loginFailure(['access_denied'])).toMatch(/did not approve/);
+    expect(loginFailure([])).toMatch(/did not finish/);
+    expect(redactTokens(`token ${oauth} and ${fine}`)).toBe('token <token> and <token>');
   });
 
   it('refuses a real build with no sign-in before installing anything, and hands the token only to the builder', () => {

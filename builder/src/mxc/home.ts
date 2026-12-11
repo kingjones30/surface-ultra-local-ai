@@ -53,8 +53,9 @@ export function cleanupCopilotDirs(agentDir: string, dirs: CopilotDirs, extraFil
 }
 
 /**
- * The GitHub token the agent uses: COPILOT_GITHUB_TOKEN only, meant to be a fine-grained token with just the
- * Copilot Requests permission. GH_TOKEN and GITHUB_TOKEN are deliberately not read: they are often broad personal
+ * The GitHub token the agent uses: COPILOT_GITHUB_TOKEN only. The app sets it from its Sign in with GitHub (the
+ * Copilot CLI's own sign-in, the access Copilot CLI has anyway); a fine-grained token with just the Copilot
+ * Requests permission is narrower. GH_TOKEN and GITHUB_TOKEN are deliberately not read: they are often broad personal
  * tokens (repo, workflow scopes) that an agent must never hold. It is passed on the container stdin, never written
  * to disk.
  */

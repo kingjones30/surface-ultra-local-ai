@@ -468,6 +468,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 .gate-word{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
 .gate-word.pass{color:var(--ok)} .gate-word.fail{color:var(--danger)} .gate-word.skip{color:var(--muted)} .gate-word.warn{color:var(--warn)}
 .gate-tile.warn{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 45%,transparent)}
+.signin-code{display:flex;align-items:baseline;gap:10px;margin:6px 0}
+.signin-code code{font-size:24px;font-weight:600;letter-spacing:.12em;user-select:all}
 .gate-nums{list-style:none;margin:6px 0;padding:0;font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--text-2)}
 .gate-nums li{margin:2px 0} .gate-nums span{color:var(--muted)}
 .rollback-list{margin:0 0 12px;padding-left:18px;color:var(--muted)}

@@ -22,7 +22,7 @@ export function loadSignIn(): SignIn | null {
 }
 
 export function saveSignIn(value: SignIn): { ok: true } | { ok: false; error: string } {
-  if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'Windows could not encrypt the token for this user, so it was not saved.' };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'Windows could not encrypt the sign-in for this user, so it was not saved.' };
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   fs.writeFileSync(file(), safeStorage.encryptString(JSON.stringify(value)), { mode: 0o600 });
   return { ok: true };

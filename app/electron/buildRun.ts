@@ -1,5 +1,5 @@
 // Spawns the builder CLI and owns that one child by PID. Stdout is JSONL. Stderr is the progress log.
-import { app, ipcMain } from 'electron';
+import { app, clipboard, ipcMain, shell } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -10,11 +10,11 @@ import { findOnPath, safeCwd, toolPath } from './childProcess';
 import { parseCopilotModels, type CopilotModelList } from './copilotModels';
 import { runCaptured } from './features/monitor/proc';
 import { SAC_BLOCKED_ERROR, sacBlockedText, type SacCheck } from './smartAppControl';
-import { checkTokenShape, whoIs } from './copilotSignIn';
-import { clearSignIn, loadSignIn, saveSignIn } from './copilotSignInStore';
+import { cancelLogin, loginWaiting, startLogin, waitForLogin } from './copilotLogin';
+import { clearSignIn, loadSignIn } from './copilotSignInStore';
 
 /** Shown when a real build starts with no Build with Copilot sign-in; the page shows the sign-in card. */
-export const SIGN_IN_FIRST = 'Sign in to GitHub Copilot for Build with Copilot first (the Sign in card on this page). Without it every Copilot attempt fails.';
+export const SIGN_IN_FIRST = 'Sign in to GitHub Copilot first: press Sign in with GitHub on this page. Without it every Copilot attempt fails.';
 
 /** The token the contained Copilot signs in with: the saved sign-in, else COPILOT_GITHUB_TOKEN from the environment. */
 function buildToken(): string | undefined {
@@ -263,20 +263,25 @@ export function registerBuild(host: Host) {
   ipcMain.handle('build:signin-status', () => {
     const saved = loadSignIn();
     if (saved) return { signedIn: true, login: saved.login };
+    const waiting = loginWaiting();
+    if (waiting) return { signedIn: false, login: '', waiting };
     return { signedIn: Boolean(process.env.COPILOT_GITHUB_TOKEN?.trim()), login: '', fromEnvironment: true };
   });
-  ipcMain.handle('build:signin-save', async (_e, raw: unknown) => {
-    const shape = checkTokenShape(raw);
-    if (!shape.ok) return shape;
-    const who = await whoIs(shape.token);
-    if (!who.ok) return who;
-    const saved = saveSignIn({ token: shape.token, login: who.login });
-    if (!saved.ok) return saved;
-    host.log(`Build with Copilot: signed in to GitHub as ${who.login}`);
-    return { ok: true, login: who.login };
+  // Sign in with GitHub: the Copilot CLI's own device sign-in. The page shows the code; GitHub opens in the browser
+  // with the code on the clipboard, and the user presses Authorize there.
+  ipcMain.handle('build:signin-start', async () => {
+    const exe = copilotCli();
+    if (!exe) return { ok: false, error: 'GitHub Copilot CLI was not found. Install it from Essentials, then sign in again.' };
+    const started = await startLogin(exe, host.log);
+    if (!started.ok) return started;
+    clipboard.writeText(started.code);
+    shell.openExternal(started.url).catch(() => undefined);
+    return started;
   });
+  ipcMain.handle('build:signin-wait', () => waitForLogin());
+  ipcMain.handle('build:signin-cancel', () => { cancelLogin(); return { ok: true }; });
   ipcMain.handle('build:signin-clear', () => { clearSignIn(); return { ok: true }; });
   ipcMain.handle('build:reports', () => listReports(host));
   ipcMain.handle('build:report', (_e, file: unknown) => readReport(host, file));
-  app.on('before-quit', () => { stopChild(); });
+  app.on('before-quit', () => { stopChild(); cancelLogin(); });
 }

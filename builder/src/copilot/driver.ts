@@ -119,7 +119,7 @@ export const COPILOT_NOT_FOUND_SUMMARY =
   'The GitHub Copilot CLI was not found. Install it from Essentials, then run the build again.';
 // The CLI prints the same advice for no token and for a token GitHub rejects (expired, deleted, cut short).
 export const COPILOT_NOT_SIGNED_IN_SUMMARY =
-  'GitHub Copilot could not sign in for Build with Copilot: there is no token, or GitHub did not accept it (it may have expired or been deleted). On Build with Copilot, sign out, sign in with a new token, then run the build again.';
+  'GitHub Copilot could not sign in for Build with Copilot: there is no sign-in, or GitHub no longer accepts it. On Build with Copilot, sign out, press Sign in with GitHub, then run the build again.';
 
 /** Copilot never started (missing CLI or signed out), so re-measuring only burns the budget. */
 export function copilotStartFailureSummary(text: string | undefined): string | null {
