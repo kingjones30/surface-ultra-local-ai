@@ -18,7 +18,7 @@ export function Engine({ brand, run, go }: { brand: Brand; run: RunFn; go: () =>
         <h3>{st?.present ? engineCopy.ready : engineCopy.folder}</h3>
         <p className="muted">{preview ? engineCopy.unknown : st?.engineDir ?? engineCopy.unknown}</p>
         {brand.engineUrl
-          ? <Button variant="primary" onClick={() => run('engine', async () => { const r = await invoke<any>('engine:download'); setMsg(r.ok ? engineCopy.downloaded : engineCopy.downloadFailed); refresh(); })}>{engineCopy.download}</Button>
+          ? <Button variant="primary" onClick={() => run('engine', async () => { const r = await invoke<any>('engine:download'); setMsg(r.ok ? engineCopy.downloaded : typeof r.error === 'string' && r.error && r.error !== 'not-published' ? engineCopy.downloadFailedWhy(r.error) : engineCopy.downloadFailed); refresh(); })}>{engineCopy.download}</Button>
           : <p className="warn">{engineCopy.unpublished}</p>}
         {msg && <p>{msg}</p>}
       </Card>

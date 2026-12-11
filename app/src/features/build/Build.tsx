@@ -143,6 +143,8 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const [openReport, setOpenReport] = useState<GateReport | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [openMsg, setOpenMsg] = useState('');
+  // null: not starting. '' : starting. Text: what the start is doing first (installing the engine).
+  const [starting, setStarting] = useState<string | null>(null);
   const seen = useRef(0);
 
   useEffect(() => {
@@ -210,9 +212,22 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     }
     setFormError('');
     setOpenMsg('');
-    const res = await invoke<{ ok: boolean; error?: string }>('build:start', {
-      recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
-    });
+    setStarting('');
+    let res: { ok: boolean; error?: string };
+    try {
+      if (!dryRun) {
+        // A real build installs the engine first when it is missing; say so, because that takes a few minutes.
+        const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
+        if (engine && !engine.present) setStarting(buildCopy.installingEngine);
+      }
+      res = await invoke<{ ok: boolean; error?: string }>('build:start', {
+        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
+      });
+    } catch {
+      res = { ok: false };
+    } finally {
+      setStarting(null);
+    }
     if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotStart); return; }
     const snap = await invoke<BuildSnapshot>('build:snapshot');
     applySnapshot(snap);
@@ -385,9 +400,10 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             </label>
           </div>
           {formError && <p className="warn">{formError}</p>}
+          {starting && <p className="muted" role="status">{starting}</p>}
           <div className="row">
-            <Button variant="primary" type="button" onClick={() => launch(false)} disabled={preview}><Icon name="wand" size={16} />{buildCopy.start}</Button>
-            <Button type="button" onClick={() => launch(true)} disabled={preview}>{buildCopy.dry}</Button>
+            <Button variant="primary" type="button" onClick={() => launch(false)} disabled={preview || starting !== null} loading={starting !== null}><Icon name="wand" size={16} />{buildCopy.start}</Button>
+            <Button type="button" onClick={() => launch(true)} disabled={preview || starting !== null}>{buildCopy.dry}</Button>
           </div>
           <p className="fine muted">{buildCopy.dryNote}</p>
         </div>
