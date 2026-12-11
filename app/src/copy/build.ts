@@ -38,6 +38,7 @@ export const buildCopy = {
   start: 'Start build',
   dry: 'Dry run',
   dryNote: 'A dry run prints the plan and changes nothing. Attempts default to 5. The time budget defaults to 90 minutes.',
+  installingEngine: 'Installing the AI engine first. This happens once and takes a few minutes. Logs shows the progress.',
   previewBlock: 'Unavailable in preview.',
   pickRecipe: 'Pick a recipe from the catalog.',
   enterModel: 'Enter a Copilot model id.',

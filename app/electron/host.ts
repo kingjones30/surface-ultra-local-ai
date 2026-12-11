@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as http from 'http';
 import { execFile, spawn } from 'child_process';
-import { Downloader, CatalogFile, sha256File } from './downloader';
+import { Downloader, CatalogFile } from './downloader';
 import { isCatalogNewer, parseGitHubRepo, rawCatalogUrl, validateCatalogShape } from './catalog';
 import { autoUpdater } from 'electron-updater';
 import type { BrowserWindow } from 'electron';
@@ -17,7 +17,7 @@ import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
 import { acceptUpdate, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
-import { extractZipFile } from './zipSafe';
+import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineResult } from './engineInstall';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
 
@@ -413,24 +413,6 @@ autoUpdater.on('update-downloaded', (info) => {
 });
 autoUpdater.on('error', (e) => { updateState = { ...updateState, status: 'error', error: updateFailure(e) }; sendUpdateState(); });
 
-function httpsGet(url: string, have: number, part: string, resolve: () => void, reject: (e: Error) => void, redirects = 0): void {
-  if (!downloadUrlAllowed(url)) { reject(new Error('That engine address is not allowed.')); return; }
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const https = require('https') as typeof import('https');
-  https.get(url, { headers: have ? { Range: `bytes=${have}-` } : {} }, (res) => {
-    if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      res.resume();
-      if (redirects > 5) return reject(new Error('Too many redirects'));
-      const next = allowedRedirect(url, String(res.headers.location));
-      if (!next) return reject(new Error('That engine address is not allowed.'));
-      return httpsGet(next, have, part, resolve, reject, redirects + 1);
-    }
-    if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error(`Engine download failed (HTTP ${res.statusCode})`)); }
-    const out = fs.createWriteStream(part, { flags: have && res.statusCode === 206 ? 'a' : 'w' });
-    res.pipe(out); out.on('finish', () => out.close(() => resolve())); res.on('error', reject);
-  }).on('error', reject);
-}
-
 function settingsGet() { return loadSettings(); }
 function settingsSave(input: unknown) {
   const parsed = sanitizeSettings(input, installLimits());
@@ -487,7 +469,7 @@ function wingetInstall(id: unknown) {
     c.on('close', (code) => finish(code ?? 1));
   });
 }
-function engineStatus() { const s = loadSettings(); return { engineDir: s.engineDir, present: fs.existsSync(path.join(s.engineDir, 'llama-server.exe')), published: !!brand.engineUrl }; }
+function engineStatus() { const s = loadSettings(); return { engineDir: s.engineDir, present: enginePresent(s.engineDir), published: !!brand.engineUrl }; }
 async function enginePick() {
   const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { ok: false };
@@ -503,27 +485,20 @@ async function enginePick() {
 function engineBuild() { return runScript('Build-LlamaCpp.ps1'); }
 async function engineDownload() {
   if (!brand.engineUrl) return { ok: false, error: 'not-published' };
-  if (!downloadUrlAllowed(brand.engineUrl)) return { ok: false, error: 'That engine address is not allowed.' };
-  if (!/^[0-9a-f]{64}$/i.test(brand.engineSha256 || '')) return { ok: false, error: 'The engine download has no SHA-256, so it was not used.' };
   const s = loadSettings();
   const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
   if (folderProblem) return { ok: false, error: folderProblem };
-  fs.mkdirSync(s.engineDir, { recursive: true });
-  const zip = path.join(s.engineDir, 'engine.zip');
-  const part = zip + '.part';
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
-      httpsGet(brand.engineUrl, have, part, resolve, reject);
-    });
-    const got = await sha256File(part);
-    if (got.toLowerCase() !== brand.engineSha256.toLowerCase()) return { ok: false, error: 'Engine SHA-256 mismatch.' };
-    fs.renameSync(part, zip);
-    extractZipFile(zip, s.engineDir);
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
-  return { ok: fs.existsSync(path.join(s.engineDir, 'llama-server.exe')), engineDir: s.engineDir };
+  const result = await installEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log);
+  return { ...result, engineDir: s.engineDir };
+}
+/** Before anything starts llama-server: the engine is there, or it is installed now from this build's engine release. */
+async function engineEnsure(): Promise<EngineResult> {
+  const s = loadSettings();
+  if (enginePresent(s.engineDir)) return { ok: true, installed: false };
+  if (!brand.engineUrl) return { ok: false, error: engineNotPublishedMessage(s.engineDir) };
+  const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
+  if (folderProblem) return { ok: false, error: folderProblem };
+  return ensureEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log);
 }
 function modelsState() {
   const s = loadSettings(); const cat = catalog();
@@ -569,9 +544,13 @@ function modelsDelete(recipeId: string) {
   }
   return { ok: true };
 }
-function scriptRun(name: unknown, args: unknown) {
+async function scriptRun(name: unknown, args: unknown): Promise<number> {
   const parsed = scriptInvocation(name, args);
   if ('error' in parsed) return 1;
+  if (scriptNeedsEngine(parsed.name, parsed.args)) {
+    const engine = await engineEnsure();
+    if (!engine.ok) { log(engine.error ?? 'The AI engine is not installed.'); return 1; }
+  }
   return runScript(parsed.name, parsed.args);
 }
 async function npuPickZip() {
@@ -715,6 +694,7 @@ export interface Host {
   enginePick: typeof enginePick;
   engineBuild: typeof engineBuild;
   engineDownload: typeof engineDownload;
+  engineEnsure: typeof engineEnsure;
   modelsState: typeof modelsState;
   modelsDownload: typeof modelsDownload;
   modelsPause: typeof modelsPause;
@@ -746,7 +726,7 @@ export function createHost(): Host {
     brand, loadSettings, saveSettings, repoRoot, recipeIds, send, log, attachWindow, onReady,
     settingsGet, settingsSave, catalogRecipes, catalogMeta, catalogRefresh,
     updatesGet, updatesCheck, updatesSetChannel, updatesInstall, systemInfo,
-    wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload,
+    wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineEnsure,
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,

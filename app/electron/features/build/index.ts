@@ -19,6 +19,7 @@ export function register(_ipc: IpcMain, ctx: Host) {
       };
     },
     recipeIds: () => ctx.recipeIds(),
+    ensureEngine: () => ctx.engineEnsure(),
     send: (channel, payload) => ctx.send(channel, payload),
     log: (line) => ctx.log(line),
   });

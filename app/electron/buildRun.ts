@@ -26,6 +26,8 @@ interface Host {
   repoRoot: () => string;
   settings: () => { modelsDir: string; routerPort: number; engineDir: string; servicesDir: string; servicesPort: number };
   recipeIds: () => string[];
+  /** The engine is installed, or is installed now. A build starts and checks the router, which needs it. */
+  ensureEngine: () => Promise<{ ok: boolean; error?: string }>;
   send: (channel: string, payload: unknown) => void;
   log: (line: string) => void;
 }
@@ -36,6 +38,7 @@ function emptySnapshot(): BuildSnapshot {
 
 let session: BuildSnapshot = emptySnapshot();
 let child: ChildProcess | null = null;
+let starting = false;
 let stdoutBuf = '';
 let seq = 0;
 
@@ -85,8 +88,8 @@ function stopChild() {
   try { process.kill(pid); } catch { /* already gone */ }
 }
 
-function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
-  if (session.running) return { ok: false, error: 'A build is already running.' };
+async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: string }> {
+  if (session.running || starting) return { ok: false, error: 'A build is already running.' };
   const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const recipe = validRecipeId(body.recipe, host.recipeIds());
   if (!recipe) return { ok: false, error: 'Pick a recipe from the catalog.' };
@@ -100,6 +103,17 @@ function start(host: Host, raw: unknown): { ok: boolean; error?: string } {
   if (!fs.existsSync(script)) return { ok: false, error: 'The build tool is not installed with this copy of the app.' };
 
   const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true };
+  if (!request.dryRun) {
+    // A dry run changes nothing, so only a real build installs the engine.
+    starting = true;
+    try {
+      const engine = await host.ensureEngine();
+      if (!engine.ok) return { ok: false, error: engine.error ?? 'The AI engine is not installed. Open Engine to install it.' };
+    } finally {
+      starting = false;
+    }
+    if (session.running) return { ok: false, error: 'A build is already running.' };
+  }
   const settings = host.settings();
   const repo = host.repoRoot();
   const kept = seq;
