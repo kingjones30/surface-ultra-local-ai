@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { COPILOT_CLOSE_SCRIPT, copilotLeft } from '../electron/copilotApp';
 import { busyLabel } from '../src/copy/shell';
 import { engineProgressText } from '../src/features/engine/useEngine';
 
@@ -29,6 +30,24 @@ describe('setup shows what is happening', () => {
     // Connect to Copilot and the engine download show progress on their own page.
     expect(src('features/copilot/Copilot.tsx')).not.toContain('{ log: true }');
     expect(src('features/engine/Engine.tsx')).toContain("run('build', () => invoke('script:run', 'Build-LlamaCpp.ps1', []), { log: true })");
+  });
+
+  it('closes a GitHub Copilot that runs in the background with no window', () => {
+    // Asks the window first, then ends what is left with its helper processes, and reports the count.
+    expect(COPILOT_CLOSE_SCRIPT).toContain('CloseMainWindow()');
+    expect(COPILOT_CLOSE_SCRIPT).toContain("'taskkill.exe') /PID $_.Id /T /F");
+    expect(COPILOT_CLOSE_SCRIPT).toContain("$_.Path -like '*\\GitHub Copilot\\*'");
+    expect(COPILOT_CLOSE_SCRIPT.indexOf('CloseMainWindow')).toBeLessThan(COPILOT_CLOSE_SCRIPT.indexOf('taskkill'));
+    expect(copilotLeft('left=0')).toBe(0);
+    expect(copilotLeft('left=2\r\nsome warning on stderr')).toBe(2);
+    expect(copilotLeft('')).toBeNull();
+  });
+
+  it('connects in one click when Copilot is running, without passing the click event as "close first"', () => {
+    const page = src('features/copilot/Copilot.tsx');
+    expect(page).toContain('onClick={() => void connect(true)}>{copilotCopy.closeAndConnect}');
+    expect(page).not.toMatch(/onClick=\{connect\}/);
+    expect(page).toContain("if (closeFirst) await invoke<{ ok: boolean }>('copilot:close')");
   });
 
   it('offers the engine with the essentials, so setup never asks for llama-server.exe first', () => {

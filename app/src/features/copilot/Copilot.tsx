@@ -36,16 +36,23 @@ export function Copilot({ recipes, run, onConnected }: { recipes: Recipe[]; run:
 
   const mark = (key: string, state: StepState) => setSteps((list) => (list ? list.map((s) => (s.key === key ? { ...s, state } : s)) : list));
 
-  const connect = () => run('copilot', async () => {
+  /** closeFirst: the user already agreed to close GitHub Copilot (it can be running in the background with no window). */
+  const connect = (closeFirst = false) => run('copilot', async () => {
     setMsg('');
     setCopilotOpen(false);
     if (!recipes.length) { setSteps(null); setMsg(copilotCopy.needModel); return; }
     setSteps([
-      { key: 'closed', label: copilotCopy.stepClosed, state: 'running' },
+      { key: 'closed', label: closeFirst ? copilotCopy.stepClosing : copilotCopy.stepClosed, state: 'running' },
       ...recipes.map((r) => ({ key: r.id, label: copilotCopy.stepAdd(r.title), state: 'waiting' as StepState })),
     ]);
+    if (closeFirst) await invoke<{ ok: boolean }>('copilot:close').catch(() => ({ ok: false }));
     const st = await invoke<{ running: boolean }>('copilot:status').catch(() => ({ running: false }));
-    if (st.running) { mark('closed', 'fail'); setCopilotOpen(true); setMsg(copilotCopy.stillOpen); return; }
+    if (st.running) {
+      mark('closed', 'fail');
+      setCopilotOpen(true);
+      setMsg(closeFirst ? copilotCopy.couldNotClose : copilotCopy.stillOpen);
+      return;
+    }
     mark('closed', 'ok');
     for (const r of recipes) {
       mark(r.id, 'running');
@@ -61,7 +68,7 @@ export function Copilot({ recipes, run, onConnected }: { recipes: Recipe[]; run:
     await invoke('copilot:close');
     const st = await invoke<{ running: boolean }>('copilot:status').catch(() => ({ running: true }));
     setCopilotOpen(st.running);
-    setMsg(st.running ? copilotCopy.stillOpenAfterClose : copilotCopy.closedNow);
+    setMsg(st.running ? copilotCopy.couldNotClose : copilotCopy.closedNow);
   });
 
   const done = steps !== null && steps.every((s) => s.state === 'ok');
@@ -71,7 +78,7 @@ export function Copilot({ recipes, run, onConnected }: { recipes: Recipe[]; run:
     <section>
       <SectionHeader eyebrow={copilotCopy.eyebrow} title={copilotCopy.title} desc={copilotCopy.desc} />
       <div className="copilot-actions">
-        <Button variant="primary" size="big" loading={working} disabled={working} onClick={connect}><Icon name="copilot" size={18} />{copilotCopy.connect}</Button>
+        <Button variant="primary" size="big" loading={working} disabled={working} onClick={() => void connect()}><Icon name="copilot" size={18} />{copilotCopy.connect}</Button>
         <div className="menu-wrap" ref={menuRef}>
           <Button onClick={() => setMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={menuOpen}><Icon name="more" size={18} />{copilotCopy.more}</Button>
           {menuOpen && (
@@ -98,8 +105,8 @@ export function Copilot({ recipes, run, onConnected }: { recipes: Recipe[]; run:
           <p>{msg}</p>
           {copilotOpen && (
             <div className="row">
-              <Button variant="primary" onClick={() => void closeCopilot()}>{copilotCopy.closeForMe}</Button>
-              <Button onClick={connect}>{copilotCopy.tryAgain}</Button>
+              <Button variant="primary" disabled={working} onClick={() => void connect(true)}>{copilotCopy.closeAndConnect}</Button>
+              <Button disabled={working} onClick={() => void connect()}>{copilotCopy.tryAgain}</Button>
             </div>
           )}
           {done && (

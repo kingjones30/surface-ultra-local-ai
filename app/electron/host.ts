@@ -22,6 +22,7 @@ import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
 import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
+import { COPILOT_CLOSE_SCRIPT, copilotLeft } from './copilotApp';
 import { runCaptured } from './features/monitor/proc';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
@@ -755,8 +756,8 @@ async function copilotStatus() {
   return { running: /^\d+/.test(out.trim()) };
 }
 async function copilotClose() {
-  await exec('powershell.exe', ['-NoProfile', '-Command', "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*\\GitHub Copilot\\*' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }"], 15000);
-  return { ok: true };
+  const out = await exec('powershell.exe', ['-NoProfile', '-Command', COPILOT_CLOSE_SCRIPT], 30000);
+  return { ok: copilotLeft(out) === 0 };
 }
 async function copilotOpen() {
   const candidates = [path.join(expand('%LOCALAPPDATA%'), 'Programs', 'GitHub Copilot', 'GitHub Copilot.exe'), path.join(expand('%LOCALAPPDATA%'), 'Programs', 'GitHub Copilot', 'github.exe')];
