@@ -149,21 +149,18 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $signingLine = if ($env:SIGNED -eq 'true') { 'Signed (publisher: King Jones).' } else { 'unsigned build: Windows may warn' }
-          $notesFile = Join-Path $env:RUNNER_TEMP 'notes.md'
-          [IO.File]::WriteAllText($notesFile, (Get-Content release/weekly-notes.md -Raw) + "`n" + $signingLine + "`n")
           # A plain-named copy of the installer, so releases/latest/download/Super-Ultra-Setup.exe (the README's
           # download link) works from the moment the release exists. The updater still uses the versioned file.
           $installer = Join-Path release "Super-Ultra-Setup-$($env:TAG.Substring(1)).exe"
           if (-not (Test-Path $installer)) { throw "No installer named $(Split-Path $installer -Leaf)" }
           Copy-Item $installer (Join-Path release 'Super-Ultra-Setup.exe')
+          $download = "https://github.com/$env:GH_REPO/releases/download/$env:TAG/Super-Ultra-Setup.exe"
+          $mb = [math]::Round((Get-Item $installer).Length / 1MB)
+          $install = @('## Install', '',
+            "**[Download Super-Ultra-Setup.exe]($download)** ($mb MB, Windows 11 on Arm64) and run it. Super Ultra then sets the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits, and connects GitHub Copilot.")
+          if ($env:SIGNED -ne 'true') { $install += '', 'This build is not code-signed yet, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.' }
+          $install += '', '## Changes', ''
+          $notesFile = Join-Path $env:RUNNER_TEMP 'notes.md'
+          [IO.File]::WriteAllText($notesFile, ($install -join "`n") + "`n" + (Get-Content release/weekly-notes.md -Raw) + "`n" + $signingLine + "`n")
           $assets = @(Get-ChildItem release -File | Where-Object { $_.Name -ne 'weekly-notes.md' } | ForEach-Object FullName)
           gh release create $env:TAG @assets --target $env:GITHUB_SHA --title $env:TAG --notes-file $notesFile
-
-  download-link:
-    needs: [build, publish]
-    if: ${{ needs.build.outputs.skip != 'true' }}
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release-download.yml
-    with:
-      tag: ${{ needs.build.outputs.tag }}

@@ -107,6 +107,13 @@ describe('GitHub Actions workflows', () => {
     for (const file of files) expect(load(file).text).not.toMatch(/(echo|Write-(Host|Output))\s+.*secrets\./);
   });
 
+  it('weekly.yml: publishes a plain-named installer and starts the notes with an Install section', () => {
+    const { text } = load('weekly.yml');
+    expect(text).toContain("Copy-Item $installer (Join-Path release 'Super-Ultra-Setup.exe')");
+    expect(text).toContain('/releases/download/$env:TAG/Super-Ultra-Setup.exe');
+    expect(text).toContain("'## Install'");
+  });
+
   it('says so in the release notes when a build is unsigned', () => {
     for (const file of releaseWorkflows) expect(load(file).text).toContain('unsigned build: Windows may warn');
   });
