@@ -163,14 +163,13 @@ function profileDenyPaths(readwrite: readonly string[]): string[] {
 
 type OpenProbe = (target: string) => void;
 
-/** Lists one entry of a directory, or opens a file for reading. Throws what Windows answers. */
+/**
+ * Lists one entry of a directory. Throws what Windows answers. A file (the shell programs) throws ENOTDIR and a
+ * missing path ENOENT, so their denies stay; only a directory this user may not list throws EPERM.
+ */
 function openOnce(target: string): void {
-  if (fs.statSync(target).isDirectory()) {
-    const dir = fs.opendirSync(target);
-    try { dir.readSync(); } finally { dir.closeSync(); }
-    return;
-  }
-  fs.closeSync(fs.openSync(target, 'r'));
+  const dir = fs.opendirSync(target);
+  try { dir.readSync(); } finally { dir.closeSync(); }
 }
 
 /**

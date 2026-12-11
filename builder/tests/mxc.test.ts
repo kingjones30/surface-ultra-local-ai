@@ -58,6 +58,13 @@ describe('deny paths the user cannot open', () => {
     expect(userCanOpen('C:/busy', failWith('EBUSY'))).toBe(true);
   });
 
+  it('keeps a file, a missing path and an open folder with the real probe', () => {
+    // The shell programs are files: the probe lists folders only, so their denies always stay.
+    expect(userCanOpen(__filename)).toBe(true);
+    expect(userCanOpen(path.join(__dirname, 'no-such-folder'))).toBe(true);
+    expect(userCanOpen(__dirname)).toBe(true);
+  });
+
   it('drops a path Windows refuses to the user (EPERM or EACCES)', () => {
     expect(userCanOpen('C:/Users/Default User', failWith('EPERM'))).toBe(false);
     expect(userCanOpen('C:/Users/someone-else', failWith('EACCES'))).toBe(false);
