@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { acceptUpdate, compareVersions, isDowngrade, publisherIsKingJones, updateErrorText } from '../electron/updatePolicy';
+import { acceptUpdate, compareVersions, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, UPDATE_CHECK_EVERY_MS, updateErrorText } from '../electron/updatePolicy';
 
 describe('update policy', () => {
   it('orders versions the way semver and electron-updater do, including nightlies', () => {
@@ -68,6 +68,74 @@ describe('update policy', () => {
     expect(config).not.toMatch(/signtoolOptions/);
     expect(config).toMatch(/signingConfigured\s*\?\s*\{\s*azureSignOptions:\s*\{\s*publisherName:\s*'King Jones'/);
     expect(config).toMatch(/npmRebuild:\s*false/);
+  });
+
+  it('looks for a new version again every few hours, never while one is on its way', () => {
+    const now = Date.parse('2026-12-11T12:00:00Z');
+    const ago = (hours: number) => new Date(now - hours * 3600_000).toISOString();
+    expect(UPDATE_CHECK_EVERY_MS).toBe(4 * 3600_000);
+    expect(dueForUpdateCheck('none', null, now)).toBe(true);
+    expect(dueForUpdateCheck('none', ago(3.9), now)).toBe(false);
+    expect(dueForUpdateCheck('none', ago(4), now)).toBe(true);
+    expect(dueForUpdateCheck('error', ago(5), now)).toBe(true);
+    expect(dueForUpdateCheck('idle', 'not a date', now)).toBe(true);
+    expect(dueForUpdateCheck('none', ago(-2), now)).toBe(true); // the clock moved back
+    for (const busy of ['checking', 'available', 'downloading', 'downloaded']) expect(dueForUpdateCheck(busy, ago(48), now), busy).toBe(false);
+  });
+
+  it('reports download progress as a whole percent', () => {
+    expect(downloadPercent(0)).toBe(0);
+    expect(downloadPercent(41.99)).toBe(41);
+    expect(downloadPercent(100)).toBe(100);
+    expect(downloadPercent(100.4)).toBe(100);
+    expect(downloadPercent(-3)).toBe(0);
+    expect(downloadPercent(Number.NaN)).toBeNull();
+    expect(downloadPercent(undefined)).toBeNull();
+  });
+
+  it('installs updates silently, on Restart or on quit, and only an update that passed the checks', () => {
+    const host = fs.readFileSync(path.resolve(__dirname, '../electron/host.ts'), 'utf8');
+    const main = fs.readFileSync(path.resolve(__dirname, '../electron/main.ts'), 'utf8');
+    // Restart: no installer screens, the app reopens. Quit: no screens, no reopen.
+    expect(host).toContain('autoUpdater.quitAndInstall(true, true);');
+    expect(host).toContain('autoUpdater.quitAndInstall(true, false);');
+    expect(host).not.toMatch(/quitAndInstall\(false/);
+    // electron-updater's own install-on-quit stays off: it would also install a download this app refused.
+    expect(host).toContain('autoUpdater.autoInstallOnAppQuit = false;');
+    expect(host).not.toMatch(/autoInstallOnAppQuit = true/);
+    const onQuit = host.slice(host.indexOf('function installUpdateOnQuit'));
+    expect(onQuit.slice(0, onQuit.indexOf('quitAndInstall'))).toContain('readyUpdate().ok');
+    expect(main).toMatch(/app\.on\('quit', \(_event, exitCode\) => \{ if \(exitCode === 0\) host\.installUpdateOnQuit\(\); \}\);/);
+    // The check at start is followed by the periodic one.
+    expect(host).toMatch(/setInterval\(\(\) => \{\s*if \(dueForUpdateCheck\(/);
+  });
+
+  it('builds a three-screen installer with the app art, crisp at high display scaling', async () => {
+    const { createRequire } = await import('module');
+    const config = createRequire(__filename)('../electron-builder.config.cjs') as { nsis: Record<string, unknown> };
+    expect(config.nsis).toMatchObject({
+      oneClick: false,
+      perMachine: false,
+      allowToChangeInstallationDirectory: false,
+      include: 'build/installer.nsh',
+      installerSidebar: 'build/installerSidebar.bmp',
+      uninstallerSidebar: 'build/installerSidebar.bmp',
+      installerHeader: 'build/installerHeader.bmp',
+      runAfterFinish: true,
+    });
+    // NSIS takes 24-bit BMP files: the sidebar at 2x its 164 x 314 slot, the header at 2x 150 x 57.
+    const bmp = (name: string) => {
+      const b = fs.readFileSync(path.resolve(__dirname, '../build', name));
+      return { magic: b.toString('ascii', 0, 2), width: b.readInt32LE(18), height: Math.abs(b.readInt32LE(22)), bits: b.readUInt16LE(28) };
+    };
+    expect(bmp('installerSidebar.bmp')).toEqual({ magic: 'BM', width: 328, height: 628, bits: 24 });
+    expect(bmp('installerHeader.bmp')).toEqual({ magic: 'BM', width: 300, height: 114, bits: 24 });
+    const nsh = fs.readFileSync(path.resolve(__dirname, '../build/installer.nsh'), 'utf8');
+    expect(nsh).toMatch(/^ManifestDPIAware true$/m);
+    expect(nsh).toContain('StrCpy $isForceCurrentInstall "1"');
+    expect(nsh).toContain('!insertmacro MUI_PAGE_WELCOME');
+    // The welcome page is skipped for in-app updates.
+    expect(nsh).toMatch(/\$\{if\} \$\{isUpdated\}[\s\S]*?Abort/);
   });
 
   it('names the installer without spaces, so the uploaded asset is the file latest.yml names', async () => {

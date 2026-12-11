@@ -16,14 +16,15 @@ import { forgetPid, rememberPid, stopAllTracked, trackedPid } from './tracked';
 import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
-import { acceptUpdate, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
+import { acceptUpdate, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
+import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { extractZipFile } from './zipSafe';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
 interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
-interface UpdateState { currentVersion: string; channel: 'stable' | 'nightly'; lastCheckedAt: string | null; status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'none' | 'error'; availableVersion: string | null; signed: boolean | null; publisherName: string; error: string | null }
+interface UpdateState { currentVersion: string; channel: 'stable' | 'nightly'; lastCheckedAt: string | null; status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'none' | 'error'; availableVersion: string | null; percent: number | null; signed: boolean | null; publisherName: string; error: string | null }
 
 let win: BrowserWindow | null = null;
 const brand: Brand = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'brand.json'), 'utf8'));
@@ -49,23 +50,57 @@ function loadSettings(): Settings {
 }
 function saveSettings(s: Settings) { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(s, null, 2)); }
 
+// Scripts, recipes, services and Copilot Build Mode run from the user's own copy of the bundled repo, because they
+// write next to themselves. Files only the user creates there (config/settings.json, overrides, custom recipes,
+// PID files, builder/state) are not in the bundle, so they are kept. The marker records which app version the copy
+// is complete for. After an update only files that changed are copied: the 150-odd small ones before the window
+// opens (repoRoot), Build Mode's 4,000-odd package files in the background (builderReady). Copying all of it
+// before the window opened kept a first start, and every start after an update, without a window for over a minute.
+const BUILDER_MODULES = path.join('builder', 'node_modules');
+let repoPrepared = false;
+let builderModules: Promise<void> | null = null;
+function repoPaths() {
+  const dest = path.join(app.getPath('userData'), 'repo');
+  return { dest, src: path.join(process.resourcesPath, 'repo'), marker: path.join(dest, '.copied') };
+}
+function repoCopyCurrent(dest: string, marker: string): boolean {
+  let copied = '';
+  try { copied = fs.readFileSync(marker, 'utf8').trim(); } catch { /* first run */ }
+  return copied === app.getVersion() && builderBundleReady(dest);
+}
+/**
+ * The Logs panel, and logs/repo-copy.log in the app's data folder (the last 300 lines), so a copy that went wrong
+ * on a first start or after an update can still be read once the app is open.
+ */
+function repoLog(line: string) {
+  log(line);
+  try {
+    const file = path.join(app.getPath('userData'), 'logs', 'repo-copy.log');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    let lines: string[] = [];
+    try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean); } catch { /* first line */ }
+    lines.push(`${new Date().toISOString()} ${app.getVersion()} ${redactSecrets(line)}`);
+    fs.writeFileSync(file, `${lines.slice(-300).join('\n')}\n`);
+  } catch { /* the Logs panel still has it */ }
+}
 function repoRoot(): string {
   if (!app.isPackaged) return path.resolve(__dirname, '..', '..');
-  const dest = path.join(app.getPath('userData'), 'repo');
-  const src = path.join(process.resourcesPath, 'repo');
-  const marker = path.join(dest, '.copied');
-  // The marker records which app version the copy came from. After an update (a new version) the bundled scripts,
-  // recipes, standards and builder are copied over again; files only the user creates there (config/settings.json,
-  // overrides, custom recipes, PID files, builder/state) are not in the bundle, so they are kept.
-  const version = app.getVersion();
-  let copiedVersion = '';
-  try { copiedVersion = fs.readFileSync(marker, 'utf8').trim(); } catch { /* first run */ }
-  if (copiedVersion !== version) {
-    fs.mkdirSync(dest, { recursive: true });
-    fs.cpSync(src, dest, { recursive: true, force: true });
-    fs.writeFileSync(marker, version);
+  const { dest, src, marker } = repoPaths();
+  if (!repoPrepared) {
+    // Once per start. A file that could not be copied is tried again on the next start (the marker is not written).
+    repoPrepared = true;
+    if (!repoCopyCurrent(dest, marker)) {
+      const started = Date.now();
+      repoLog(`Updating scripts and recipes in ${dest}.`);
+      try {
+        fs.mkdirSync(dest, { recursive: true });
+        const result = copyChangedSync(src, dest, (rel) => rel.toLowerCase() === BUILDER_MODULES.toLowerCase());
+        repoLog(copySummary('Scripts and recipes', result, Date.now() - started));
+      } catch (err) {
+        repoLog(`Could not update scripts and recipes in ${dest}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
-  ensureBuilderBundle(dest);
   return dest;
 }
 function builderBundleReady(dest: string): boolean {
@@ -74,14 +109,33 @@ function builderBundleReady(dest: string): boolean {
     && fs.existsSync(path.join(dest, 'builder', 'node_modules', 'zod', 'package.json'))
     && fs.existsSync(path.join(dest, 'standards', 'default.json'));
 }
-/** Older installs copied the repo once, before the builder was bundled. Fill those pieces in. */
-function ensureBuilderBundle(dest: string) {
-  if (builderBundleReady(dest)) return;
-  const src = path.join(process.resourcesPath, 'repo');
-  const builderSrc = path.join(src, 'builder');
-  const standardsSrc = path.join(src, 'standards');
-  if (fs.existsSync(builderSrc)) fs.cpSync(builderSrc, path.join(dest, 'builder'), { recursive: true });
-  if (fs.existsSync(standardsSrc)) fs.cpSync(standardsSrc, path.join(dest, 'standards'), { recursive: true });
+/** Resolves once Build Mode's packages in the user's copy match this version. Anything that runs the builder waits for it. */
+function builderReady(): Promise<void> {
+  if (!app.isPackaged) return Promise.resolve();
+  if (!builderModules) {
+    const { dest, src, marker } = repoPaths();
+    builderModules = (async () => {
+      repoRoot();
+      if (repoCopyCurrent(dest, marker)) return;
+      const started = Date.now();
+      repoLog('Copying Copilot Build Mode packages.');
+      let lastNote = started;
+      const result = await copyChanged(path.join(src, BUILDER_MODULES), path.join(dest, BUILDER_MODULES), 8, (done, total) => {
+        if (Date.now() - lastNote < 10_000) return;
+        lastNote = Date.now();
+        repoLog(`Copilot Build Mode packages: ${done} of ${total} files checked.`);
+      });
+      repoLog(copySummary('Copilot Build Mode packages', result, Date.now() - started));
+      if (result.failed.length) throw new Error(`${result.failed.length} files of Copilot Build Mode could not be copied.`);
+      fs.writeFileSync(marker, app.getVersion());
+    })().catch((err: unknown) => {
+      // Tried again the next time something needs the builder, and on the next start.
+      builderModules = null;
+      repoLog(`Could not copy Copilot Build Mode into ${dest}: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    });
+  }
+  return builderModules;
 }
 function bundledCatalog() { return JSON.parse(fs.readFileSync(path.join(repoRoot(), 'recipes', 'catalog.json'), 'utf8')); }
 function liveCatalogFile() { return path.join(app.getPath('userData'), 'live-catalog.json'); }
@@ -303,7 +357,9 @@ const WINGET = [
   { id: 'Python.Python.3.13', label: 'Python 3.13' },
 ];
 
-let updateState: UpdateState = { currentVersion: app.getVersion(), channel: 'stable', lastCheckedAt: null, status: 'idle', availableVersion: null, signed: null, publisherName: PUBLISHER_NAME, error: null };
+let updateState: UpdateState = { currentVersion: app.getVersion(), channel: 'stable', lastCheckedAt: null, status: 'idle', availableVersion: null, percent: null, signed: null, publisherName: PUBLISHER_NAME, error: null };
+// Set once an update install has been started (Restart, or closing the app), so it starts only once.
+let updateInstallStarted = false;
 let ownSignatureChecked = false;
 let pendingPublisher: string | null = null;
 async function signatureSubject(file: string): Promise<{ valid: boolean; subject: string | null }> {
@@ -344,6 +400,8 @@ function configureUpdater() {
   autoUpdater.allowPrerelease = settings.updateChannel === 'nightly';
   autoUpdater.autoDownload = false;
   autoUpdater.allowDowngrade = false;
+  // electron-updater's own install-on-quit would install a download this app refused (older, or not signed by
+  // King Jones). installUpdateOnQuit does it instead, only for an update that passed those checks.
   autoUpdater.autoInstallOnAppQuit = false;
   // The default Windows verifier enforces the publisher recorded at build
   // time (King Jones once Azure signing is on, none while unsigned).
@@ -374,12 +432,18 @@ autoUpdater.on('update-available', (info) => {
     sendUpdateState();
     return;
   }
-  updateState = { ...updateState, status: 'available', availableVersion: info.version, error: null };
+  updateState = { ...updateState, status: 'available', availableVersion: info.version, percent: 0, error: null };
   sendUpdateState();
   void autoUpdater.downloadUpdate().catch((e) => { updateState = { ...updateState, status: 'error', error: updateFailure(e) }; sendUpdateState(); });
 });
 autoUpdater.on('update-not-available', () => { updateState = { ...updateState, status: 'none' }; sendUpdateState(); });
-autoUpdater.on('download-progress', () => { updateState = { ...updateState, status: 'downloading' }; sendUpdateState(); });
+autoUpdater.on('download-progress', (info) => {
+  const percent = downloadPercent(info?.percent);
+  // electron-updater reports many times a second; Settings needs one message per whole percent.
+  if (updateState.status === 'downloading' && percent === updateState.percent) return;
+  updateState = { ...updateState, status: 'downloading', percent };
+  sendUpdateState();
+});
 autoUpdater.on('update-downloaded', (info) => {
   void (async () => {
     const version = info.version;
@@ -407,7 +471,7 @@ autoUpdater.on('update-downloaded', (info) => {
       }
     }
     pendingPublisher = publisher;
-    updateState = { ...updateState, status: 'downloaded', availableVersion: version, error: null };
+    updateState = { ...updateState, status: 'downloaded', availableVersion: version, percent: 100, error: null };
     sendUpdateState();
   })();
 });
@@ -443,21 +507,39 @@ async function catalogRefresh() { await refreshLiveCatalog(); return { recipes: 
 async function updatesGet() { configureUpdater(); const signed = await ownSignatureSigned(); return { ...updateState, signed }; }
 async function updatesCheck() { const recipes = await refreshLiveCatalog(); const state = await checkForUpdates(); return { state, recipesUpdated: recipes.updated, catalogMeta: catalogMeta() }; }
 async function updatesSetChannel(channel: 'stable' | 'nightly') { const s = loadSettings(); s.updateChannel = channel === 'nightly' ? 'nightly' : 'stable'; saveSettings(s); configureUpdater(); return checkForUpdates(); }
-function updatesInstall() {
+/** The downloaded update passes the same checks as when it finished downloading: not older, signed when signing is on. */
+function readyUpdate(): { ok: true } | { ok: false; error: string } {
   if (updateState.status !== 'downloaded' || !updateState.availableVersion) return { ok: false, error: 'No update is ready.' };
-  const decision = acceptUpdate({
+  return acceptUpdate({
     currentVersion: app.getVersion(),
     nextVersion: updateState.availableVersion,
     signingOn: updateState.signed === true,
     publisherSubject: pendingPublisher,
   });
+}
+function updatesInstall() {
+  if (updateState.status !== 'downloaded' || !updateState.availableVersion) return { ok: false, error: 'No update is ready.' };
+  const decision = readyUpdate();
   if (!decision.ok) {
     updateState = { ...updateState, status: 'error', error: decision.error };
     sendUpdateState();
     return decision;
   }
-  autoUpdater.quitAndInstall(false, true);
+  if (updateInstallStarted) return { ok: true };
+  updateInstallStarted = true;
+  // Silent: no installer screens during an update. The app opens again on the new version.
+  autoUpdater.quitAndInstall(true, true);
   return { ok: true };
+}
+/**
+ * Runs as the app quits (main.ts). An update that downloaded and passed its checks, and was left for "Later",
+ * installs silently now, so the next start is the new version. The app does not reopen.
+ */
+function installUpdateOnQuit(): boolean {
+  if (updateInstallStarted || !app.isPackaged || !readyUpdate().ok) return false;
+  updateInstallStarted = true;
+  autoUpdater.quitAndInstall(true, false);
+  return true;
 }
 async function systemInfo() {
   const s = loadSettings();
@@ -686,7 +768,17 @@ function attachWindow(next: BrowserWindow | null) { win = next; }
 function onReady() {
   configureUpdater();
   void refreshLiveCatalog();
-  if (app.isPackaged) void checkForUpdates();
+  if (!app.isPackaged) return;
+  // Once the window is on screen, bring the user's copy of the repo up to date: the small files, then Build Mode's
+  // packages in the background. Anything that needs them sooner copies what it needs (repoRoot, builderReady).
+  const prepareRepo = () => setImmediate(() => { void builderReady().catch(() => undefined); });
+  if (win && !win.isVisible()) win.once('show', prepareRepo); else prepareRepo();
+  void checkForUpdates();
+  // An app left open for days still finds new versions: every 30 minutes it looks again if the last check is
+  // UPDATE_CHECK_EVERY_MS old, and never while an update is downloading or waiting to install.
+  setInterval(() => {
+    if (dueForUpdateCheck(updateState.status, updateState.lastCheckedAt, Date.now())) void checkForUpdates();
+  }, 30 * 60 * 1000);
 }
 
 export interface Host {
@@ -739,6 +831,8 @@ export interface Host {
   windowAction: typeof windowAction;
   servicePaths: typeof servicePaths;
   stopTracked: typeof stopTracked;
+  installUpdateOnQuit: typeof installUpdateOnQuit;
+  builderReady: typeof builderReady;
 }
 
 export function createHost(): Host {
@@ -750,6 +844,6 @@ export function createHost(): Host {
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,
-    dialogModelsDir, windowAction, servicePaths, stopTracked,
+    dialogModelsDir, windowAction, servicePaths, stopTracked, installUpdateOnQuit, builderReady,
   };
 }

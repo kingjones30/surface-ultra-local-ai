@@ -63,6 +63,7 @@ export function SettingsPage({ settings, setSettings, brand }: { settings: Setti
         <div className="card wide form" role="tabpanel" id="panel-updates">
           <h3>{settingsCopy.updates}</h3>
           <p className="muted">{settingsCopy.current}: {updates?.currentVersion ?? settingsCopy.unknown}</p>
+          <p className="muted">{settingsCopy.auto.replace('Super Ultra', brand.productName)}</p>
           <Field label={settingsCopy.channel}>
             <Select value={settings.updateChannel} onChange={(e) => setChannel(e.target.value as Settings['updateChannel'])}>
               <option value="stable">{settingsCopy.stable}</option>
@@ -72,6 +73,7 @@ export function SettingsPage({ settings, setSettings, brand }: { settings: Setti
           <p className="muted">{settingsCopy.lastChecked}: {lastChecked ? new Date(lastChecked).toLocaleString() : settingsCopy.never}</p>
           {updates && updates.signed !== true && <p className="warn">{settingsCopy.unsigned}</p>}
           {updates?.signed === true && <p className="muted">{settingsCopy.signed(updates.publisherName)}</p>}
+          {(updates?.status === 'available' || updates?.status === 'downloading') && <p role="status">{settingsCopy.downloading(updates.availableVersion, updates.percent)}</p>}
           {updates?.status === 'downloaded' && <p>{settingsCopy.ready(updates.availableVersion)}</p>}
           {updates?.error && <p className="warn">{updates.error}</p>}
           <div className="row">

@@ -63,10 +63,17 @@ If the signing secrets or variables are missing, the nightly and weekly workflow
 
 The installed app uses `electron-updater` with the GitHub provider. The owner and repo come from `repoUrl` in `app\brand.json`, which the release workflows fill from `github.repository` for each build.
 
-- On start, and when you press **Check now** in Settings → Updates, the app checks the channel you picked: **Stable (weekly)** reads the `latest` channel file, **Nightly** reads the `nightly` channel file.
-- Settings → Updates shows the channel switch, a **Check now** button, the last-checked time and the current version.
-- A found update downloads in the background. When it is ready, a slide-in toast appears — “Update ready — restart to install” — and Settings offers the same restart. Nothing installs without you restarting.
+- On start, every few hours while it stays open (when the last check is 4 hours old, never during a download), and when you press **Check now** in Settings → Updates, the app checks the channel you picked: **Stable (weekly)** reads the `latest` channel file, **Nightly** reads the `nightly` channel file.
+- Settings → Updates shows the channel switch, a **Check now** button, download progress, the last-checked time and the current version.
+- A found update downloads in the background (only the changed blocks when the previous installer is still in the updater's cache). When it is ready, a toast offers **Restart now** or **Later**. Restart installs it silently, with no installer screens, and reopens the app on the new version. With Later, it installs silently the next time you close the app. You never run the installer again to update.
+- Before either install, the update passes the same checks as when it downloaded: never an older version, and, once signing is on, signed by King Jones. electron-updater's own install-on-quit stays off, because it would also install a download the app refused.
 - Once signing is on, only updates signed by publisher **King Jones** are accepted: the Windows signature check enforces the publisher recorded at build time. While builds are unsigned there is no publisher to check against, so the app says plainly in Settings that updates are unsigned.
+
+## The installer
+
+`Super-Ultra-Setup-<version>.exe` has three screens: Welcome (**Install**) → Installing → Finish (**Start Super Ultra now**). It installs for the current Windows account under `%LOCALAPPDATA%\Programs`, so it needs no administrator rights and asks neither who to install for nor where. A copy installed earlier for all users is updated in place instead. The screens use the app's logo and colours (`app/build/installerSidebar.bmp` and `installerHeader.bmp`, drawn by `app/scripts/make-installer-art.ps1`) and stay sharp at 125–200% display scaling. `app/build/installer.nsh` holds these additions to electron-builder's installer.
+
+On the first start after an install or an update, the app brings its own copy of the bundled scripts, recipes and Copilot Build Mode (in its data folder, under `repo`) up to date. It copies only the files that changed: the small ones before the window opens, Build Mode's packages in the background once the window is on screen. A file that cannot be copied is tried again on the next start. What happened is in **Logs** and in `logs\repo-copy.log` in the app's data folder (`%APPDATA%\super-ultra`).
 
 ### Live recipes
 

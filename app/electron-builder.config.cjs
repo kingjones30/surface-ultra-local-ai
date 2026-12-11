@@ -119,9 +119,17 @@ const config = {
     // No spaces: GitHub turns spaces in release asset names into dots, and latest.yml / nightly.yml name the
     // installer (and its .blockmap) with dashes. The uploaded file must have exactly the name the update file gives.
     artifactName: 'Super-Ultra-Setup-${version}.${ext}',
+    // Three screens, Welcome > Installing > Finish, drawn with the app's own logo and colours. build/installer.nsh
+    // adds the welcome page, installs for this Windows account without asking (no administrator prompt) and
+    // keeps the installer crisp at high display scaling. scripts/make-installer-art.ps1 draws the two bitmaps.
     oneClick: false,
     perMachine: false,
-    allowToChangeInstallationDirectory: true,
+    allowToChangeInstallationDirectory: false,
+    include: 'build/installer.nsh',
+    installerSidebar: 'build/installerSidebar.bmp',
+    uninstallerSidebar: 'build/installerSidebar.bmp',
+    installerHeader: 'build/installerHeader.bmp',
+    runAfterFinish: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     shortcutName: 'Super Ultra',

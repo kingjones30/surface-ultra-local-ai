@@ -61,3 +61,6 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => host.stopTracked());
+// A normal quit (exit code 0) installs a downloaded, accepted update silently, as electron-updater's own
+// install-on-quit would, but only after this app's checks (host.installUpdateOnQuit).
+app.on('quit', (_event, exitCode) => { if (exitCode === 0) host.installUpdateOnQuit(); });

@@ -23,7 +23,10 @@ export const settingsCopy = {
   never: 'Never',
   unsigned: 'Updates are unsigned. Windows may warn when installing.',
   signed: (name: string) => `Signed by ${name}. Only updates signed by ${name} are accepted.`,
-  ready: (version: string | null) => `Update ${version ?? ''} is ready. Use the update prompt to restart and install.`.replace('  ', ' '),
+  ready: (version: string | null) => `${version ? `Version ${version}` : 'An update'} is ready. Restart to install it now, or it installs when you close the app.`,
+  downloading: (version: string | null, percent: number | null | undefined) =>
+    `Downloading ${version ? `version ${version}` : 'an update'}${typeof percent === 'number' ? `: ${percent}%` : '…'}`,
+  auto: 'Super Ultra checks for new versions when it starts and every few hours, downloads them in the background, and installs them when you restart or close the app.',
   check: 'Check now',
   restart: 'Restart to install',
   previewCheck: 'Preview: update checks run in the installed app.',

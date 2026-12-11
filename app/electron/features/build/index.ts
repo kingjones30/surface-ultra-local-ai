@@ -7,6 +7,7 @@ export const prefixes = ['build'] as const;
 export function register(_ipc: IpcMain, ctx: Host) {
   registerBuild({
     repoRoot: () => ctx.repoRoot(),
+    builderReady: () => ctx.builderReady(),
     settings: () => {
       const saved = ctx.loadSettings();
       const services = ctx.servicePaths();

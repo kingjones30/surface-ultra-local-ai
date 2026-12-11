@@ -24,6 +24,8 @@ export interface BuildSnapshot {
 
 interface Host {
   repoRoot: () => string;
+  /** Resolves once the builder's packages are in the user's copy of the repo (host.builderReady). */
+  builderReady: () => Promise<void>;
   settings: () => { modelsDir: string; routerPort: number; engineDir: string; servicesDir: string; servicesPort: number };
   recipeIds: () => string[];
   send: (channel: string, payload: unknown) => void;
@@ -179,7 +181,11 @@ function readReport(host: Host, file: unknown): GateReport | null {
 
 export function registerBuild(host: Host) {
   ipcMain.handle('build:snapshot', () => session);
-  ipcMain.handle('build:start', (_e, body: unknown) => start(host, body));
+  ipcMain.handle('build:start', async (_e, body: unknown) => {
+    // Right after a first start or an update the builder's packages may still be copying in the background.
+    try { await host.builderReady(); } catch { return { ok: false, error: 'Copilot Build Mode could not be copied into place. See Logs.' }; }
+    return start(host, body);
+  });
   ipcMain.handle('build:stop', () => { stopChild(); return { ok: true }; });
   ipcMain.handle('build:reset', () => {
     if (session.running) return { ok: false, error: 'A build is still running.' };
