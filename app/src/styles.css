@@ -438,6 +438,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 .build-form{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px;margin-top:8px}
 .build-form .span-2{grid-column:1/-1}
 .field-note{display:block;margin-top:6px;font-weight:400;color:var(--muted);font-size:12.5px}
+.field-note.warn{color:var(--warn)}
 .build-recipe{border-radius:var(--radius);overflow:hidden;border:1px solid var(--border);margin:4px 0 8px}
 .build-recipe-body{padding:4px 16px 4px}
 .build-recipe-head{display:flex;align-items:center;gap:12px;padding:14px 16px 6px}

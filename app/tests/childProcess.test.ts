@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { isSecretName, toolPath, withoutSecrets } from '../electron/childProcess';
+import { findOnPath, isSecretName, toolPath, withoutSecrets } from '../electron/childProcess';
 import { builderChildEnv, scriptChildEnv } from '../electron/buildLaunch';
 
 const electronDir = path.resolve(__dirname, '../electron');
@@ -36,6 +36,20 @@ describe('starting other programs', () => {
     expect(read('host.ts')).toContain('execFile(toolPath(cmd), args, { timeout, windowsHide: true, cwd: safeCwd(), env: childEnv()');
     expect(read('features/monitor/proc.ts')).toContain('spawn(toolPath(command), args, { windowsHide: true, cwd: opts.cwd ?? safeCwd(), env: (opts.env ?? childEnv())');
     expect(read('features/copilot-center/index.ts')).toContain('execFile(toolPath(cmd), args, { timeout: 20000, windowsHide: true, cwd: safeCwd(), env: childEnv()');
+  });
+
+  it('finds a program on PATH by its full path, never in the current folder', () => {
+    const files = new Set(['C:\\Tools\\copilot.exe', 'D:\\npm\\copilot.cmd', '.\\copilot.exe', 'bin\\copilot.exe']);
+    const exists = (file: string) => files.has(file);
+    const find = (PATH: string) => findOnPath('copilot', { env: { Path: PATH }, platform: 'win32', exists });
+    expect(find('C:\\Windows;"C:\\Tools"')).toBe('C:\\Tools\\copilot.exe');
+    expect(find('.;bin;C:\\Windows')).toBeNull();
+    expect(find('D:\\npm')).toBeNull();
+    expect(find('')).toBeNull();
+    expect(findOnPath('copilot', { env: {}, platform: 'win32', exists })).toBeNull();
+    expect(findOnPath('..\\copilot', { env: { PATH: 'C:\\Tools' }, platform: 'win32', exists })).toBeNull();
+    expect(findOnPath('copilot', { env: { PATH: 'bin:/usr/local/bin' }, platform: 'linux', exists: (f) => f === '/usr/local/bin/copilot' }))
+      .toBe('/usr/local/bin/copilot');
   });
 
   it('knows what a secret looks like', () => {
