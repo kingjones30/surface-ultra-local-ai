@@ -110,8 +110,27 @@ class Lazy:
         return self._obj is not None
 
 
+class ModelNotDownloaded(Exception):
+    """A model's files are not in the services folder. The HTTP answer is a 503 that names the model and how to get
+    it (never a path), and nothing is downloaded while a request waits."""
+
+    def __init__(self, model: str, how: str) -> None:
+        super().__init__(f"{model} is not downloaded; {how}")
+
+
+GET_CPU_MODELS = "run services\\download_models.py to get the CPU models"
+
+
+def _need(model: str, folder: str, files: tuple[str, ...], how: str = GET_CPU_MODELS) -> None:
+    """Raises ModelNotDownloaded unless every file is in the folder. Before this check a missing file ended as a 500,
+    and a missing Parakeet folder made onnx-asr download the model from Hugging Face inside the request."""
+    if not all(os.path.isfile(os.path.join(folder, *f.split("/"))) for f in files):
+        raise ModelNotDownloaded(model, how)
+
+
 # ---------- embeddings: Qwen3-Embedding-0.6B (INT8), last-token pooling ----------
 def _load_embed():
+    _need(CPU_EMBED_MODEL, EMBED_DIR, ("onnx/model_int8.onnx", "tokenizer.json"))
     sess = make_session(os.path.join(EMBED_DIR, "onnx", "model_int8.onnx"))
     tok = Tokenizer.from_file(os.path.join(EMBED_DIR, "tokenizer.json"))
     tok.enable_truncation(max_length=8192)
@@ -146,6 +165,10 @@ NPU = Lazy(_load_npu)
 
 CPU_EMBED_MODEL, CPU_RERANK_MODEL = "qwen3-embedding-0.6b", "bge-reranker-v2-m3"
 DEFAULT_EMBED_MODEL = "nemotron-3-embed-1b"  # what a request without "model" gets (the NPU manifest's default)
+# Every model npu/build_service_models.py can build. Without the NPU these names get a 503 (the NPU is what's missing)
+# and any other name gets a 400 (unknown model). With the NPU, its manifest decides.
+NPU_EMBED_MODELS = ("nemotron-3-embed-1b", "qwen3-embedding-0.6b")
+NPU_RERANK_MODELS = ("bge-reranker-v2-m3", "llama-nemotron-rerank-1b-v2")
 
 
 def _backend(n_cpu: int, n: int) -> str:
@@ -172,8 +195,11 @@ def embed_texts(texts: list[str], model: str | None = None, input_type: str = "d
             for i, v in zip(todo, embed_texts_cpu([formatted[i] for i in todo])):
                 vecs[i] = v
         return np.stack(vecs), _backend(len(todo), len(texts)), model
+    model = model or DEFAULT_EMBED_MODEL
     if model != CPU_EMBED_MODEL:  # includes the default: never hand back vectors from a different model
-        raise HTTPException(503, f"{model or DEFAULT_EMBED_MODEL} runs only on the NPU, which is unavailable; "
+        if model not in NPU_EMBED_MODELS:
+            raise HTTPException(400, f"unknown embedding model {model!r}; see /v1/models")
+        raise HTTPException(503, f"{model} runs only on the NPU, which is unavailable; "
                                  f"send \"model\": \"{CPU_EMBED_MODEL}\" for the CPU model")
     if input_type == "query":
         texts = [f"Instruct: {instruction}\nQuery:{t}" for t in texts]
@@ -204,6 +230,7 @@ def embed_texts_cpu(texts: list[str]) -> np.ndarray:
 
 # ---------- re-ranking: bge-reranker-v2-m3 (INT8) cross-encoder ----------
 def _load_rerank():
+    _need(CPU_RERANK_MODEL, RERANK_DIR, ("onnx/model_int8.onnx", "tokenizer.json"))
     sess = make_session(os.path.join(RERANK_DIR, "onnx", "model_int8.onnx"))
     tok = Tokenizer.from_file(os.path.join(RERANK_DIR, "tokenizer.json"))
     tok.enable_truncation(max_length=1024)
@@ -231,7 +258,9 @@ def rerank_scores(query: str, docs: list[str], model: str | None = None) -> tupl
             for i, s in zip(todo, rerank_scores_cpu(query, [docs[i] for i in todo])):
                 scores[i] = s
         return scores, _backend(len(todo), len(docs)), model
-    if model not in (None, CPU_RERANK_MODEL):
+    if model and model != CPU_RERANK_MODEL:
+        if model not in NPU_RERANK_MODELS:
+            raise HTTPException(400, f"unknown re-ranking model {model!r}; see /v1/models")
         raise HTTPException(503, f"{model} runs only on the NPU, which is unavailable")
     return rerank_scores_cpu(query, docs), "cpu", CPU_RERANK_MODEL
 
@@ -250,6 +279,8 @@ def rerank_scores_cpu(query: str, docs: list[str]) -> list[float]:
 
 # ---------- speech-to-text: NVIDIA Parakeet TDT 0.6B v3 (INT8) via onnx-asr ----------
 def _load_asr():
+    # The files services/download_models.py fetches. onnx-asr would download a missing folder itself.
+    _need(CPU_ASR_MODEL, ASR_DIR, ("config.json", "vocab.txt", "encoder-model.int8.onnx", "decoder_joint-model.int8.onnx"))
     import onnx_asr
     return onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", ASR_DIR, quantization="int8",
                                providers=["CPUExecutionProvider"])
@@ -273,6 +304,8 @@ def to_16k_mono(data: np.ndarray, sr: int) -> np.ndarray:
 
 # ---------- text-to-speech: Kokoro-82M v1.0 (INT8) via kokoro-onnx ----------
 def _load_tts():
+    _need(CPU_TTS_MODEL, TTS_DIR, ("kokoro-v1.0.int8.onnx", "voices-v1.0.bin"),
+          "put kokoro-v1.0.int8.onnx and voices-v1.0.bin in the services cpu\\kokoro folder")
     from kokoro_onnx import Kokoro
     sess = make_session(os.path.join(TTS_DIR, "kokoro-v1.0.int8.onnx"))
     return Kokoro.from_session(sess, os.path.join(TTS_DIR, "voices-v1.0.bin"))
@@ -314,6 +347,10 @@ ASR_NPU = Lazy(_load_asr_npu)
 
 
 def _load_supertonic():
+    _need(SUPERTONIC_MODEL, SUPERTONIC_DIR,
+          tuple(f"onnx/{f}" for f in ("tts.json", "unicode_indexer.json", "duration_predictor.onnx", "text_encoder.onnx",
+                                      "vector_estimator.onnx", "vocoder.onnx")),
+          "run scripts\\Setup-NPU.ps1, which downloads its weights")
     npu = NPU.get()
     from npu.supertonic_tts import SupertonicTTS  # noqa: PLC0415
     tts = SupertonicTTS(SUPERTONIC_DIR, dev=npu.dev if npu else None, vocoder="npu" if npu else "cpu",
@@ -341,6 +378,11 @@ app.add_middleware(SecurityMiddleware)
 @app.exception_handler(HTTPException)
 async def _http_error(_request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"detail": safe_detail(exc.detail)})
+
+
+@app.exception_handler(ModelNotDownloaded)
+async def _not_downloaded(_request, exc: ModelNotDownloaded):
+    return JSONResponse(status_code=503, content={"detail": safe_detail(str(exc))})
 
 
 @app.exception_handler(Exception)
@@ -605,9 +647,13 @@ if __name__ == "__main__":
                 t = time.perf_counter()
                 transcribe(np.zeros(16000, np.float32), None)  # loads the 10 s bucket
                 print(f"loaded {GRANITE_MODEL} (NPU) in {time.perf_counter() - t:.1f}s", flush=True)
+        # A model that isn't downloaded is skipped: the services still start, and its requests get a clear 503.
         if TTS_DEFAULT == SUPERTONIC_MODEL:
-            TTS_ST.get()
-            print(f"loaded {SUPERTONIC_MODEL} in {TTS_ST.load_seconds}s", flush=True)
+            try:
+                TTS_ST.get()
+                print(f"loaded {SUPERTONIC_MODEL} in {TTS_ST.load_seconds}s", flush=True)
+            except ModelNotDownloaded as e:
+                print(f"skipped {e}", flush=True)
         for name, lazy in MODELS.items():
             if npu is not None and ((lazy is EMBED and CPU_EMBED_MODEL in npu.embedders)
                                     or (lazy is RERANK and CPU_RERANK_MODEL in npu.rerankers)
@@ -615,7 +661,11 @@ if __name__ == "__main__":
                 continue  # CPU fallback models load on first use
             if lazy is TTS and TTS_DEFAULT != CPU_TTS_MODEL:
                 continue
-            lazy.get()
+            try:
+                lazy.get()
+            except ModelNotDownloaded as e:
+                print(f"skipped {e}", flush=True)
+                continue
             print(f"loaded {name} in {lazy.load_seconds}s", flush=True)
     _port = os.environ.get("SURFACE_ULTRA_SERVICESPORT") or os.environ.get("AI_SERVICES_PORT", "9940")
     _asked = os.environ.get("AI_SERVICES_HOST", "127.0.0.1")
