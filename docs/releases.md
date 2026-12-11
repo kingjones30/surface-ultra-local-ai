@@ -29,7 +29,7 @@ All builds run on GitHub's hosted Windows on Arm64 runner (`windows-11-arm`). Th
 
 ### `ci.yml` — every push and pull request
 
-Three jobs: the app (typecheck, lint, tests, then an unsigned installer build with Copilot Build Mode staged, checked to be inside the package), Copilot Build Mode (typecheck and tests), and the scripts (every PowerShell file parses, every Python file compiles, the release version tests pass). It publishes nothing.
+Four jobs: the app (typecheck, lint, tests, then an unsigned installer build with Copilot Build Mode staged, checked to be inside the package), Copilot Build Mode (typecheck and tests), the scripts (every PowerShell file parses, every Python file compiles, the release version tests pass), and the AI services (the pinned `services/requirements.txt` installed, then the HTTP guard and error-answer tests, which need no model files). It publishes nothing.
 
 ### `engine.yml` — manual, or when the engine pin changes
 
@@ -55,7 +55,7 @@ Runs when started by hand, or when a push to `main` changes `scripts\Build-Llama
 1. Works out the next stable version from the tags. If nothing changed since the last stable release, the scheduled run stops.
 2. Installs dependencies, then runs typecheck, lint and tests.
 3. Writes the engine and repo into `brand.json` for this build, as the nightly does.
-4. Stages Copilot Build Mode, builds on the stable (`latest`) update channel, signs when signing is configured, and publishes release `v<x.y.z>` with notes listing the commits since the last stable release.
+4. Stages Copilot Build Mode, builds on the stable (`latest`) update channel, signs when signing is configured, and publishes release `v<x.y.z>` with notes listing the commits since the last stable release. The release also carries a copy of the installer named `Super-Ultra-Setup.exe`, so `releases/latest/download/Super-Ultra-Setup.exe` always gets the newest stable installer, and its notes start with an Install section that links that file. The updater still uses the versioned file that `latest.yml` names.
 
 If the signing secrets or variables are missing, the nightly and weekly workflows still build and publish — unsigned — and the release notes say “unsigned build: Windows may warn”.
 
