@@ -38,6 +38,7 @@ export default function App() {
   const [catalogMeta, setCatalogMeta] = useState<CatalogMeta>({ source: 'bundled', updatedAt: null });
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [toastDismissed, setToastDismissed] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [logOpen, setLogOpen] = useState(false);
@@ -187,8 +188,12 @@ export default function App() {
         <AnimatePresence>{showUpdateToast && (
           <Toast key="update-toast" title={shellCopy.updateTitle} body={`${shellCopy.updateDownloaded(updateState?.availableVersion ?? null)}${updateState && updateState.signed !== true ? shellCopy.unsigned : ''}`}>
             <div className="row">
-              <Button variant="primary" onClick={() => { if (!preview) invoke('updates:install').catch(() => undefined); }}>{shellCopy.restart}</Button>
-              <Button variant="ghost" onClick={() => setToastDismissed(true)}>{shellCopy.later}</Button>
+              <Button variant="primary" loading={restarting} disabled={restarting} onClick={() => {
+                if (preview) return;
+                setRestarting(true);
+                invoke<{ ok: boolean }>('updates:install').then((r) => { if (!r?.ok) setRestarting(false); }).catch(() => setRestarting(false));
+              }}>{restarting ? shellCopy.restarting : shellCopy.restart}</Button>
+              <Button variant="ghost" disabled={restarting} onClick={() => setToastDismissed(true)}>{shellCopy.later}</Button>
             </div>
           </Toast>
         )}</AnimatePresence>

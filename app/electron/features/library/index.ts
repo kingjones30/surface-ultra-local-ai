@@ -140,7 +140,9 @@ export function register(ipc: IpcMain, ctx: Host) {
     }
     const catalogOwner = bundle.known.find((file) => !file.custom && samePath(file.absolutePath, row.absolutePath));
     if (catalogOwner) {
-      const gate = await filesGate(ctx.repoRoot(), catalogOwner.recipeId);
+      // The builder's packages may still be copying in the background after a first start or an update.
+      const builderOk = await ctx.builderReady().then(() => true, () => false);
+      const gate = builderOk ? await filesGate(ctx.repoRoot(), catalogOwner.recipeId) : { supported: false as const };
       if (gate.supported) {
         const at = new Date().toISOString();
         remember(row.absolutePath, { at, ok: gate.pass, size, sha256: gate.pass ? expected.sha256 : '' }, bundle.verified);
