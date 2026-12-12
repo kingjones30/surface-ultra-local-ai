@@ -521,9 +521,18 @@ describe('runGates', () => {
         if (req.url === '/models') return send(res, 200, { data: [{ id: 'other', status: { value: 'loaded' } }] });
         send(res, 404, {});
       },
-    }, async () => {
+    }, async ({ world }) => {
+      // Not in the presets file: the files or the memory fit left it out.
       const report = await runGates('fixture', { gates: ['router'] });
       expect(byId(report, 'router').detail).toMatch(/not listed/);
+      expect(byId(report, 'router').detail).toMatch(/not in config\/local-models\.ini/);
+      expect(byId(report, 'router').measured.inPresetsFile).toBe(false);
+      // In the presets file but not in the router: the router started before it was written (back-to-back builds).
+      fs.mkdirSync(path.join(world.root, 'config'), { recursive: true });
+      fs.writeFileSync(path.join(world.root, 'config', 'local-models.ini'), 'version = 1\r\n\r\n[*]\r\n\r\n[fixture]\r\nctx-size = 8192\r\n', 'utf8');
+      const again = await runGates('fixture', { gates: ['router'] });
+      expect(byId(again, 'router').detail).toMatch(/older copy of that file\. Call start_router .* restart true/);
+      expect(byId(again, 'router').measured.inPresetsFile).toBe(true);
     });
     await session({
       handler: (req, _body, res) => {

@@ -582,7 +582,7 @@ function Test-PresetKey([string]$Name) {
         'ctx-size', 'ubatch-size', 'batch-size', 'spec-draft-n-max', 'spec-type',
         'cache-type-k', 'cache-type-v', 'flash-attn', 'fit',
         'spec-draft-ngl', 'temp', 'top-k', 'top-p', 'min-p', 'repeat-penalty', 'reasoning',
-        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'reasoning-effort'
+        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'reasoning-effort', 'image-min-tokens'
     )
     return $allowed -contains $Name
 }

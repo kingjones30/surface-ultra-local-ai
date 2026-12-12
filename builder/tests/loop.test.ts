@@ -334,6 +334,42 @@ describe('runBuild', () => {
     expect(broken.events.some((event) => event.type === 'rollback')).toBe(true);
   });
 
+  it('hands a failed download to Copilot instead of ending the build, and passes when the agent fixes it', async () => {
+    const h = harness([gate(true), gate(true, 'copilot')], false);
+    h.deps.downloadRecipe = async () => {
+      h.order.push('download');
+      return { ok: false, detail: 'Hugging Face answered HTTP 401 for ggml-org/X-old/x.gguf. The publisher moved or removed this file' };
+    };
+    const done = await run(h, options({ maxAttempts: 2 }));
+    expect(done.pass).toBe(true);
+    expect(h.order.slice(0, 4)).toEqual(['check_pc', 'files', 'download', 'agent:any-model']);
+    expect(h.order).not.toContain('start_router');
+    const sent = h.agentRequests[0].report;
+    expect(sent.gates[0].id).toBe('files');
+    expect(sent.gates[0].detail).toMatch(/^download_recipe failed: Hugging Face answered HTTP 401/);
+    expect(h.events.some((event) => event.type === 'gates' && event.report === sent)).toBe(true);
+  });
+
+  it('hands a failed router start to Copilot', async () => {
+    const h = harness([gate(true), gate(true, 'copilot')]);
+    h.deps.startRouter = async () => {
+      h.order.push('start_router');
+      return { ok: false, detail: 'The router did not start.' };
+    };
+    const done = await run(h, options({ maxAttempts: 1 }));
+    expect(done.pass).toBe(true);
+    expect(h.agentRequests[0].report.gates[0]).toMatchObject({ id: 'router', status: 'fail', detail: 'start_router failed: The router did not start.' });
+  });
+
+  it('keeps the download error in the summary when no agent attempt can run', async () => {
+    const h = harness([], false);
+    h.deps.downloadRecipe = async () => ({ ok: false, detail: 'no data arrived in 10 tries in a row' });
+    const done = await run(h, options({ maxAttempts: 0 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe('download_recipe failed: no data arrived in 10 tries in a row No Copilot attempts were allowed');
+    expect(h.order).toContain('rollback');
+  });
+
   it('passes localAgent through to the Copilot request', async () => {
     const h = harness([gate(false), gate(true), gate(true, 'copilot')]);
     await run(h, options({ model: 'gemma-4-26b-a4b-fast', localAgent: true, maxAttempts: 1 }));

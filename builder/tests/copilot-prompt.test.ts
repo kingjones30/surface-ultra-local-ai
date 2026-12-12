@@ -64,7 +64,7 @@ describe('buildPrompt', () => {
     const suggested: [PresetKey, string | number][] = [
       ['ctx-size', 131072], ['ctx-size', 65536], ['ctx-size', 32768], ['ubatch-size', 512], ['ubatch-size', 1024], ['ubatch-size', 2048],
       ['cache-type-k', 'q8_0'], ['cache-type-v', 'q8_0'], ['cache-type-k', 'f16'], ['cache-type-v', 'f16'],
-      ['spec-type', 'none'], ['flash-attn', 'off'], ['flash-attn', 'on'],
+      ['spec-type', 'none'], ['flash-attn', 'off'], ['flash-attn', 'on'], ['image-min-tokens', 1024], ['image-min-tokens', 2048],
     ];
     for (const [key, value] of suggested) {
       const spec = ALLOWED_PRESET_KEYS[key];
@@ -73,6 +73,28 @@ describe('buildPrompt', () => {
     }
     // check_pc really reports the fields it points to.
     for (const field of ['engineFound', 'engineVersion', 'engineProblem', 'modelBudgetGB']) expect(TROUBLESHOOTING).toContain(field);
+  });
+
+  it('matches the words the tools and gates really print, for each failure seen on 2026-12-11', () => {
+    const fs = require('node:fs') as typeof import('node:fs');
+    const path = require('node:path') as typeof import('node:path');
+    const root = path.resolve(__dirname, '..', '..');
+    const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+    // A removed file (Qwen4): Get-Model.ps1 and the app's downloader print "moved or removed" and the HTTP status.
+    expect(read('scripts/Get-Model.ps1')).toContain('The publisher moved or removed this file');
+    expect(TROUBLESHOOTING).toMatch(/"HTTP 401".*"moved or removed".*check_recipe_files.*use_recipe_file.*download_recipe/s);
+    // A dropped connection (Inkling): Get-Model.ps1 gives up with "no data arrived".
+    expect(read('scripts/Get-Model.ps1')).toContain('no data arrived in');
+    expect(TROUBLESHOOTING).toContain('"no data arrived"');
+    // A router started before the recipe was downloaded (back-to-back builds): the gate's own sentence.
+    const gateText = read('builder/src/gates/service.ts');
+    expect(gateText).toContain('It is in config/local-models.ini, so the running router has an older copy');
+    expect(TROUBLESHOOTING).toContain('"It is in config/local-models.ini, so the running router has an older copy": call start_router');
+    expect(TROUBLESHOOTING).toContain('start_router with restart true');
+    expect(TROUBLESHOOTING).not.toContain('fix the files gate first');
+    // An image read wrong (Qwen3.8): the quality gate's words and the setting that fixed it.
+    expect(gateText).toContain('vision text did not contain HERON 6274');
+    expect(TROUBLESHOOTING).toContain('Set image-min-tokens 1024');
   });
 
   it('does not invent a gate report for a dry run', () => {

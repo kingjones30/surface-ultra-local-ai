@@ -48,6 +48,16 @@ async function postChat(ctx: GateCtx, body: Record<string, unknown>, timeoutMs: 
   return requestJson(`${baseOf(ctx)}/v1/chat/completions`, { body, timeoutMs });
 }
 
+/** True when config/local-models.ini has a [recipe] section. */
+function presetsFileLists(configDir: string, recipe: string): boolean {
+  try {
+    const text = fs.readFileSync(path.join(configDir, 'local-models.ini'), 'utf8');
+    return text.split(/\r?\n/).some((line) => line.trim() === `[${recipe}]`);
+  } catch {
+    return false;
+  }
+}
+
 export async function gateRouter(ctx: GateCtx): Promise<GateResult> {
   const started = Date.now();
   const base = baseOf(ctx);
@@ -72,7 +82,11 @@ export async function gateRouter(ctx: GateCtx): Promise<GateResult> {
     return gateResult('router', 'fail', { healthOk: true, httpStatus: models.status }, { health: 'ok' }, `Router failed: GET /models returned HTTP ${models.status}.`, started);
   }
   if (modelState(models.json, ctx.recipe.id) === null) {
-    return gateResult('router', 'fail', { healthOk: true, listed: false }, { health: 'ok', listed: true }, `Router failed: /health is ok, but ${ctx.recipe.id} is not listed by GET /models.`, started);
+    const inPresets = presetsFileLists(ctx.settings.configDir, ctx.recipe.id);
+    const why = inPresets
+      ? `It is in config/local-models.ini, so the running router has an older copy of that file. Call start_router (it asks the router to reload), then start_router with restart true if it is still not listed.`
+      : `It is not in config/local-models.ini: a recipe file is missing, or this PC's memory fit left the recipe out (start_router prints "Leaving out ${ctx.recipe.id}"). Check the files gate and the start_router detail.`;
+    return gateResult('router', 'fail', { healthOk: true, listed: false, inPresetsFile: inPresets }, { health: 'ok', listed: true }, `Router failed: /health is ok, but ${ctx.recipe.id} is not listed by GET /models. ${why}`, started);
   }
   return gateResult('router', 'pass', { healthOk: true, listed: true }, { health: 'ok', listed: true }, `Router passed: /health is ok and ${ctx.recipe.id} is listed.`, started);
 }

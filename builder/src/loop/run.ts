@@ -46,6 +46,18 @@ function pcDetail(info: { arm64: boolean; gpu: string | null; driver: string | n
   return parts.join(' ');
 }
 
+/** A gate report for a setup step that failed before any gate ran, so the agent gets the step's own words. */
+export function setupFailureReport(recipe: RecipeId, id: 'files' | 'router', detail: string, nowMs: number): GateReport {
+  const at = iso(nowMs);
+  return {
+    recipe,
+    startedAt: at,
+    finishedAt: at,
+    gates: [{ id, status: 'fail', measured: { setupStep: id === 'files' ? 'download_recipe' : 'start_router' }, threshold: {}, detail, durationMs: 0 }],
+    pass: false,
+  };
+}
+
 /** Standard gates except `copilot`. That gate checks a registration that does not exist yet. */
 export function gatesBeforeCopilot(recipe: RecipeId, repoRoot: string): GateId[] {
   return loadStandard(recipe, repoRoot).gates.filter((id) => id !== 'copilot');
@@ -97,7 +109,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     '2. download_recipe if a catalog file is missing or the wrong size',
     '3. start_router',
     '4. run_gates for the standard gates except copilot',
-    `5. If gates fail: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`,
+    `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`,
     options.registerCopilot
       ? '6. If those gates pass: register_copilot, then the copilot gate'
       : '6. Registration is off (--no-register): stop after the gates pass',
@@ -187,31 +199,42 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
     });
     if (!checked.ok) return fail(checked.detail);
 
+    // A failed download or router start is handed to the agent like a failed gate: it has the tools to look into
+    // it (read_log, check_recipe_files, use_recipe_file, download_recipe, start_router with restart). Only the
+    // harness measurement afterwards decides whether it worked.
+    let setupFailure: GateReport | null = null;
     const present = await resolved.filesPresent(options.recipe);
     if (!present) {
       io.log('files: missing, download_recipe');
       const downloaded = await step(io, resolved, 'download_recipe', () => resolved.downloadRecipe(options.recipe));
-      if (!downloaded.ok) return fail(downloaded.detail);
+      if (!downloaded.ok) setupFailure = setupFailureReport(options.recipe, 'files', `download_recipe failed: ${downloaded.detail}`, resolved.now());
     } else {
       io.log('files: present');
       emitStep(io, resolved, 'files', 'ok', 'present');
     }
 
-    io.log('start_router');
-    const router = await step(io, resolved, 'start_router', () => resolved.startRouter());
-    if (!router.ok) return fail(router.detail);
+    if (!setupFailure) {
+      io.log('start_router');
+      const router = await step(io, resolved, 'start_router', () => resolved.startRouter());
+      if (!router.ok) setupFailure = setupFailureReport(options.recipe, 'router', `start_router failed: ${router.detail}`, resolved.now());
+    }
 
     const mainGates = gatesBeforeCopilot(options.recipe, resolved.settings.repoRoot);
-    if (mainGates.length === 0) {
+    if (mainGates.length === 0 && !setupFailure) {
       const at = iso(resolved.now());
       last = { recipe: options.recipe, startedAt: at, finishedAt: at, gates: [], pass: true };
       io.log('run_gates: no gates before copilot');
     } else {
-      last = await measure(io, resolved, options.recipe, mainGates, options.tuneSpeed === true);
+      if (setupFailure) io.emit({ type: 'gates', at: iso(resolved.now()), report: setupFailure });
+      last = setupFailure ?? await measure(io, resolved, options.recipe, mainGates, options.tuneSpeed === true);
       if (!last.pass) {
         const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates);
         last = repaired.report;
-        if (repaired.gaveUp || !last.pass) return fail(repaired.summary);
+        if (repaired.gaveUp || !last.pass) {
+          // Keep the step's own reason in front: "No Copilot attempts were allowed" alone says nothing.
+          const reason = setupFailure && repaired.report === setupFailure ? `${setupFailure.gates[0].detail} ` : '';
+          return fail(`${reason}${repaired.summary}`);
+        }
       }
     }
 

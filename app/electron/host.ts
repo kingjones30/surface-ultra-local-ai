@@ -99,8 +99,8 @@ function repoRoot(): string {
         fs.mkdirSync(dest, { recursive: true });
         const result = copyChangedSync(src, dest, (rel) => rel.toLowerCase() === BUILDER_MODULES.toLowerCase());
         repoLog(copySummary('Scripts and recipes', result, Date.now() - started));
-        // This version's own recipe list replaces an older fetched one until the start-up check finds a newer one on main.
-        fs.rmSync(path.join(dest, 'config', 'live-catalog.json'), { force: true });
+        // This version's own recipe list replaces an older saved one until the start-up check finds a newer one on main.
+        dropStaleCatalogCopies(JSON.parse(fs.readFileSync(path.join(dest, 'recipes', 'catalog.json'), 'utf8')), [path.join(dest, 'config', 'live-catalog.json')]);
       } catch (err) {
         repoLog(`Could not update scripts and recipes in ${dest}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -150,22 +150,41 @@ function liveCatalogMetaFile() { return path.join(app.getPath('userData'), 'live
  * in scripts/common.ps1). Installed app only: a development checkout keeps using its own recipes/catalog.json.
  */
 function scriptsLiveCatalogFile(): string | null { return app.isPackaged ? path.join(repoRoot(), 'config', 'live-catalog.json') : null; }
-function clearLiveCatalog() {
-  for (const file of [liveCatalogFile(), liveCatalogMetaFile(), scriptsLiveCatalogFile()]) {
-    if (file) { try { fs.rmSync(file, { force: true }); } catch { /* read-only or in use: the next start tries again */ } }
+function readCatalogFile(file: string | null): unknown {
+  if (!file) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+/**
+ * Removes saved catalog copies that are not newer than this version's own list (stale after an app update). A newer
+ * copy stays: main's, or a file fix Build with Copilot pinned on this PC (use_recipe_file) that main does not have yet.
+ */
+function dropStaleCatalogCopies(bundled: unknown, files: (string | null)[]): boolean {
+  let dropped = false;
+  for (const file of files) {
+    if (!file || !fs.existsSync(file)) continue;
+    const copy = readCatalogFile(file);
+    if (copy && validateCatalogShape(copy).ok && isCatalogNewer(copy, bundled)) continue;
+    try {
+      fs.rmSync(file, { force: true });
+      if (file === liveCatalogFile()) fs.rmSync(liveCatalogMetaFile(), { force: true });
+      dropped = true;
+    } catch { /* read-only or in use: the next start tries again */ }
   }
+  return dropped;
 }
 function catalogMeta(): { source: 'live' | 'bundled'; updatedAt: string | null } {
   try { const meta = JSON.parse(fs.readFileSync(liveCatalogMetaFile(), 'utf8')); if (meta && typeof meta.fetchedAt === 'string') return { source: 'live', updatedAt: meta.fetchedAt }; } catch { /* no live copy */ }
   return { source: 'bundled', updatedAt: null };
 }
+/** The newest valid list among this version's own, main's saved copy, and the copy Build Mode and the scripts read. */
 function catalog() {
-  try {
-    const live = JSON.parse(fs.readFileSync(liveCatalogFile(), 'utf8'));
-    // After an app update the bundled list can be the newer one; a live copy only wins while it is newer.
-    if (validateCatalogShape(live).ok && isCatalogNewer(live, bundledCatalog())) return live;
-  } catch { /* fall back to bundled */ }
-  return bundledCatalog();
+  let best: unknown = bundledCatalog();
+  for (const file of [liveCatalogFile(), scriptsLiveCatalogFile()]) {
+    const copy = readCatalogFile(file);
+    // After an app update the bundled list can be the newer one; a saved copy only wins while it is newer.
+    if (copy && validateCatalogShape(copy).ok && isCatalogNewer(copy, best)) best = copy;
+  }
+  return best as ReturnType<typeof bundledCatalog>;
 }
 function fetchJson(url: string, redirects = 0): Promise<unknown> {
   if (!downloadUrlAllowed(url)) return Promise.reject(new Error('That catalog address is not allowed.'));
@@ -196,10 +215,10 @@ async function refreshLiveCatalog(): Promise<{ updated: boolean; source: 'live' 
   try {
     const remote = await fetchJson(url);
     if (!validateCatalogShape(remote).ok) return { updated: false, ...catalogMeta() };
-    if (!isCatalogNewer(remote, bundledCatalog())) {
-      if (catalogMeta().source === 'live' || (scriptsLiveCatalogFile() && fs.existsSync(scriptsLiveCatalogFile() as string))) {
-        clearLiveCatalog();
-        win?.webContents.send('catalog-updated', { source: 'bundled', updatedAt: null });
+    // Main wins only over the newest list this PC already has, so a newer local fix is never replaced by an older main.
+    if (!isCatalogNewer(remote, catalog())) {
+      if (dropStaleCatalogCopies(bundledCatalog(), [liveCatalogFile(), scriptsLiveCatalogFile()])) {
+        win?.webContents.send('catalog-updated', catalogMeta());
       }
       return { updated: false, ...catalogMeta() };
     }

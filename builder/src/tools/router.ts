@@ -10,8 +10,8 @@ import { queryWinProcess, runRepoScript, scriptDetail } from './run-script.js';
 
 export type RouterOwnership = 'owned' | 'missing' | 'other' | 'dead';
 
-export function routerRestartPlan(input: { running: boolean; overridesChanged: boolean; owned: boolean }): { restart: boolean } {
-  return { restart: input.running && input.overridesChanged && input.owned };
+export function routerRestartPlan(input: { running: boolean; overridesChanged: boolean; owned: boolean; requested?: boolean }): { restart: boolean } {
+  return { restart: input.running && input.owned && (input.overridesChanged || input.requested === true) };
 }
 
 export function stopWillChangePid(ownership: RouterOwnership): boolean {
@@ -152,21 +152,26 @@ function finish(entryN: number, ok: boolean): void {
   markResult(entryN, ok ? 'ok' : 'error');
 }
 
-export async function startRouter(): Promise<{ ok: boolean; base: string; detail: string }> {
+/**
+ * Writes the presets and starts the router. A running router reloads the presets file (Start-Local-Models.ps1 asks
+ * it to), so a recipe downloaded since it started is listed. `restart` stops and starts a router this repo started,
+ * for an engine that does not reload or a router that is stuck.
+ */
+export async function startRouter(opts: { restart?: boolean } = {}): Promise<{ ok: boolean; base: string; detail: string }> {
   const settings = loadSettings();
   const iniPath = path.join(settings.configDir, 'local-models.ini');
   const pidPath = path.join(settings.configDir, 'router.pid');
   const running = await routerIsRunning(settings.routerBase);
   const changed = running ? overridesDifferFromIni(settings) : false;
   const ownership = running ? await savedRouterOwnership(pidPath, iniPath) : 'missing';
-  const restart = routerRestartPlan({ running, overridesChanged: changed, owned: ownership === 'owned' }).restart;
+  const restart = routerRestartPlan({ running, overridesChanged: changed, owned: ownership === 'owned', requested: opts.restart === true }).restart;
   const files = [iniPath];
   if (!running || restart) files.push(pidPath);
-  const entry = appendEntry('start_router', {}, files.map((file) => fileSnapshot(file)));
+  const entry = appendEntry('start_router', opts.restart ? { restart: true } : {}, files.map((file) => fileSnapshot(file)));
   const notes: string[] = [];
   if (running && !restart && ownership !== 'owned') {
-    notes.push(changed
-      ? 'Overrides changed, but the running router was not started by this repo, so it was left running.'
+    notes.push(opts.restart || changed
+      ? 'The running router was not started by this repo, so it was not restarted. Tell the user to close the program that started it, then run the build again.'
       : 'The router on this port was not started by this repo, so it was left running.');
   }
   try {
@@ -180,7 +185,7 @@ export async function startRouter(): Promise<{ ok: boolean; base: string; detail
     }
     const started = await runRepoScript('Start-Local-Models.ps1', []);
     const ok = started.code === 0 && !started.timedOut;
-    if (restart && ok) notes.unshift('Restarted the router this repo started so the override changes are loaded.');
+    if (restart && ok) notes.unshift(changed ? 'Restarted the router this repo started so the override changes are loaded.' : 'Restarted the router this repo started.');
     notes.push(scriptDetail(started, ok ? 'Start-Local-Models.ps1 finished.' : 'Start-Local-Models.ps1 failed.'));
     finish(entry.n, ok);
     return { ok, base: settings.routerBase, detail: notes.filter(Boolean).join('\n') };

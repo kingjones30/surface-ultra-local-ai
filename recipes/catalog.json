@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-12T00:30:00Z",
+  "updatedAt": "2026-12-12T02:00:00Z",
   "trustedPublishers": [
     "ggml-org",
     "unsloth",
@@ -65,6 +65,7 @@
         "fit": "off",
         "ctx-size": 131072,
         "ubatch-size": 1024,
+        "image-min-tokens": 1024,
         "temp": 0.6,
         "top-k": 20,
         "top-p": 0.95,
