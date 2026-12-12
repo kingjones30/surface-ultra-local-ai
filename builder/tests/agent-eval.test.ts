@@ -143,7 +143,7 @@ describe('agent eval', () => {
     expect(onKey.pass).toBe(true);
     const offKey = await runAgentScenario(RECIPE, scenario, {
       chat: answers([
-        { text: '', toolCalls: [{ id: '1', name: 'set_preset_value', argsJson: `{"recipe":"${RECIPE}","key":"temp","value":0.5}` }], cachedTokens: null },
+        { text: '', toolCalls: [{ id: '1', name: 'set_preset_value', argsJson: `{"recipe":"${RECIPE}","key":"ctx-size","value":65536}` }], cachedTokens: null },
         { text: '', toolCalls: [{ id: '2', name: 'run_gates', argsJson: `{"recipe":"${RECIPE}"}` }], cachedTokens: null },
       ]),
     });

@@ -213,7 +213,8 @@ export async function runAgentScenario(
   // steps, so its action is to change nothing at all.
   const matched = matchFixes(scenario.report, scenario.tried);
   const expected = matched.fixes.find((f) => f.id === scenario.expectFix) ?? matched.fixes[0];
-  const expectedTool = expected?.steps[0]?.tool ?? 'stop';
+  // A stop fix has no first step, so the expected action is a tool or 'stop'.
+  const expectedTool: ToolName | 'stop' = (expected?.steps[0] as { tool: ToolName } | undefined)?.tool ?? 'stop';
   // The key the real program would set: the shared placeholder resolution
   // first (same function the guided runner applies; the recorded layer passes
   // no user overrides). $revertKey cannot resolve that way, so fall back to
@@ -306,9 +307,9 @@ export async function runAgentScenario(
   // separately whether the expected fix action happened (fixAt).
   const fixTool = firstChangingAt >= 0 ? calls[firstChangingAt]!.name : null;
   const fixArgs = firstChangingAt >= 0 ? calls[firstChangingAt]!.args : undefined;
-  // When the first changing call matches a different fix row listed for the
-  // same report, name it (the pass rule stays strict: expected fix only).
-  const altFix = firstChangingAt >= 0
+  // When the first changing call is not the expected fix but matches a different
+  // fix row listed for the same report, name it (the pass rule stays strict).
+  const altFix = firstChangingAt >= 0 && !isExpectedAction(calls[firstChangingAt]!.name, fixArgs)
     ? matched.fixes.find((f) => f !== expected && f.id !== scenario.expectFix
       && fixActionMatches(f, calls[firstChangingAt]!.name, fixArgs))?.id ?? null
     : null;
