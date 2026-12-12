@@ -33,7 +33,8 @@ $buildNumber = '12974'
 # engine workflow then publishes engine-<build>-<revision>, because a published engine release is never replaced.
 # Revision 2: engine-12974 needed OpenSSL DLLs it did not carry.
 # Revision 3: thinking fixes (short answers left in an unclosed thinking block, thinking off next to a preset effort,
-# template refusals as 400, Inkling thinking limit 0, a load a client gave up on).
+# effort none/off as thinking off, thinking off on templates without a switch, thinking limits on Inkling, Nemotron
+# and Muse Glimmer, template refusals as 400, a load a client gave up on, a presets reload while a model answers).
 $engineRevision = '3'
 
 $missing = @()

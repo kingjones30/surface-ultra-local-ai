@@ -71,11 +71,144 @@ index 082bd86..879cf18 100644
  
      data.message_delimiters = {
          { COMMON_CHAT_ROLE_ASSISTANT, HEADER               },
+diff --git a/common/parsers/muse-glimmer.cpp b/common/parsers/muse-glimmer.cpp
+index a1ee40f..3395226 100644
+--- a/common/parsers/muse-glimmer.cpp
++++ b/common/parsers/muse-glimmer.cpp
+@@ -23,6 +23,10 @@ common_chat_params common_chat_params_init_muse_glimmer(const common_chat_templa
+         "</atem:invoke>", "</atem:function_calls>",
+     };
+ 
++    // the to=self channel is the thinking block: forcing <|eom|> closes it
++    data.thinking_start_tag = " to=self<|message|>";
++    data.thinking_end_tags  = { "<|eom|>" };
++
+     data.message_delimiters = {
+         { COMMON_CHAT_ROLE_ASSISTANT, "<|start|>assistant" },
+         { COMMON_CHAT_ROLE_USER,      "<|start|>user"      },
+diff --git a/common/reasoning-budget.cpp b/common/reasoning-budget.cpp
+index ac2cd26..41e1a91 100644
+--- a/common/reasoning-budget.cpp
++++ b/common/reasoning-budget.cpp
+@@ -41,10 +41,12 @@ struct token_matcher {
+     }
+ 
+     // returns the index into seqs of the longest sequence ending at this token, or -1
+-    int32_t advance(llama_token token) {
++    // with reset=false the matcher keeps its state after a match (used while forcing,
++    // where an intermediate match must not consume the longer sequence being forced)
++    int32_t advance(llama_token token, bool reset = true) {
+         state = ac.next(state, common_trie::symbol::token(token));
+         const int32_t p = ac.match_pattern(state);
+-        if (p >= 0) {
++        if (p >= 0 && reset) {
+             state = 0;
+         }
+         return p;
+@@ -65,6 +67,10 @@ struct common_reasoning_budget_ctx {
+ 
+     common_reasoning_budget_state state;
+ 
++    // while true, accepted tokens are fixed prompt text, not generated output:
++    // they must not consume the forced sequence, only a completed end tag ends forcing
++    bool prefill = false;
++
+     // for forcing
+     size_t force_pos;         // next position in forced_tokens to force
+ 
+@@ -137,11 +143,23 @@ static void common_reasoning_budget_accept(struct llama_sampler * smpl, llama_to
+         }
+         case REASONING_BUDGET_FORCING:
+         {
+-            // track the end sequence within forced_tokens so it is also reported on DONE
+-            const int32_t match = ctx->end_matcher.advance(token);
+-            ctx->force_pos++;
+-            // an end tag that is already in the prompt (e.g. "<think></think>") also ends forcing
+-            if (match >= 0 || ctx->force_pos >= ctx->forced_tokens.size()) {
++            // the accepted token is prompt text while prefilling, generated output
++            // while decoding (the logits force it, so it always continues the sequence)
++            const bool advances_forced = ctx->force_pos < ctx->forced_tokens.size() &&
++                token == ctx->forced_tokens[ctx->force_pos];
++            // no reset: a shorter end tag prefixing the forced sequence (e.g. the bare
++            // end tag before a steered force sequence) must not end forcing early,
++            // or the rest of the steer never emits
++            const int32_t match = ctx->end_matcher.advance(token, false);
++            if (!ctx->prefill && advances_forced) {
++                ctx->force_pos++;
++            }
++            // ends when the forced (front) sequence completes, when every forced
++            // token is consumed, or when prompt text closes thinking on its own
++            // (e.g. "<think></think>" already in the prompt)
++            if (match == 0 ||
++                (!ctx->prefill && ctx->force_pos >= ctx->forced_tokens.size()) ||
++                (match >= 0 && !advances_forced)) {
+                 ctx->state = REASONING_BUDGET_DONE;
+                 ctx->end_match = match;
+                 COM_TRC("%s", "forced sequence complete, done\n");
+@@ -257,6 +275,7 @@ static struct llama_sampler * common_reasoning_budget_init_state(
+             /* .budget        = */ budget,
+             /* .remaining     = */ budget,
+             /* .state         = */ initial_state,
++            /* .prefill       = */ false,
+             /* .force_pos     = */ 0,
+             /* .end_match     = */ -1,
+         }
+@@ -313,3 +332,11 @@ bool common_reasoning_budget_force(struct llama_sampler * smpl) {
+ 
+     return true;
+ }
++
++void common_reasoning_budget_set_prefill(struct llama_sampler * smpl, bool prefill) {
++    if (!smpl) {
++        return;
++    }
++
++    ((common_reasoning_budget_ctx *) smpl->ctx)->prefill = prefill;
++}
+diff --git a/common/reasoning-budget.h b/common/reasoning-budget.h
+index 1b89a04..82731ed 100644
+--- a/common/reasoning-budget.h
++++ b/common/reasoning-budget.h
+@@ -50,3 +50,7 @@ const llama_tokens * common_reasoning_budget_get_end_match(const struct llama_sa
+ // Manually transition the reasoning budget sampler into the FORCING state.
+ // Returns true if the transition occurred.
+ bool common_reasoning_budget_force(struct llama_sampler * smpl);
++
++// While prefill is set, accepted tokens are fixed prompt text, not generated output:
++// they still activate counting and complete end sequences, but never consume FORCING.
++void common_reasoning_budget_set_prefill(struct llama_sampler * smpl, bool prefill);
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 078bfd9..43d4979 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -328,10 +328,14 @@ struct common_sampler * common_sampler_init(
+             params.reasoning_budget_forced,
+             params.reasoning_budget_tokens < 0 ? INT_MAX : params.reasoning_budget_tokens);
+ 
++        // prefill tokens are fixed prompt text: they activate counting and close
++        // naturally ended blocks, but must not consume an open forcing sequence
++        common_reasoning_budget_set_prefill(rbudget, true);
+         for (const auto & token : prefill_tokens) {
+             llama_sampler_accept(rbudget, token);
+             LOG_DBG("%s: reasoning-budget accepted prefill token (%d)\n", __func__, token);
+         }
++        common_reasoning_budget_set_prefill(rbudget, false);
+     }
+ 
+     // logit bias: user biases + model suppress tokens (-INFINITY)
 diff --git a/tests/test-chat.cpp b/tests/test-chat.cpp
-index fcd9bde..f2a08a5 100644
+index fcd9bde..04b0a7b 100644
 --- a/tests/test-chat.cpp
 +++ b/tests/test-chat.cpp
-@@ -9740,6 +9740,58 @@ static void test_qwen4_chat_session() {
+@@ -10,6 +10,7 @@
+ #include "../tools/server/server-chat.h"
+ #include "chat-auto-parser.h"
+ #include "chat.h"
++#include "reasoning-budget.h"
+ #include "json-schema-to-grammar.h"
+ #include "json-schema.h"
+ #include "common.h"
+@@ -9740,6 +9741,58 @@ static void test_qwen4_chat_session() {
      }
  }
  
@@ -134,7 +267,7 @@ index fcd9bde..f2a08a5 100644
  static void test_chat_json_depth() {
      LOG_DBG("%s\n", __func__);
      const auto arrays = [](size_t n) {
-@@ -9859,6 +9911,200 @@ static void test_reasoning_budget_message_per_request() {
+@@ -9859,6 +9912,532 @@ static void test_reasoning_budget_message_per_request() {
      }
  }
  
@@ -264,6 +397,338 @@ index fcd9bde..f2a08a5 100644
 +    }
 +}
 +
++static void test_reasoning_effort_none_means_off() {
++    LOG_DBG("%s\n", __func__);
++    // no levels (Qwen3 0.6B ignores reasoning_effort): effort none renders thinking off
++    {
++        auto tmpls = read_templates("models/templates/Qwen-Qwen3-0.6B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        for (const std::string & effort : { "none", "off" }) {
++            json body = {
++                {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++                {"reasoning_effort", effort},
++            };
++            std::vector<raw_buffer> out_files;
++            common_chat_session     out_session;
++            oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++            if (out_session.generation_prompt().find("<think>") == std::string::npos) {
++                throw std::runtime_error("effort " + effort + " did not turn thinking off");
++            }
++        }
++    }
++
++    // Qwen4-style levels without none: effort none/off drops the preset and renders off
++    for (const std::string & effort : { "none", "off" }) {
++        auto tmpls = read_templates("models/templates/Qwen4-35B-A3B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++        opt.chat_template_kwargs = { {"reasoning_effort", json("low").dump()} };
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"reasoning_effort", effort},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        assert_equals(std::string("<|im_start|>assistant\n<think></think>"), out_session.generation_prompt());
++    }
++
++    // Inkling-style levels with none: the level passes through to the template
++    {
++        auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"reasoning_effort", "none"},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (out_session.prompt().str().find("Thinking effort level: 0<|end_message|>") == std::string::npos) {
++            throw std::runtime_error("Inkling effort none was not passed through");
++        }
++    }
++
++    // explicit thinking-on plus effort none (not a listed level) is a conflicting request
++    {
++        auto tmpls = read_templates("models/templates/Qwen4-35B-A3B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", true}}},
++            {"reasoning_effort", "none"},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        try {
++            oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++        } catch (const std::invalid_argument & e) {
++            if (std::string(e.what()).find("Conflicting thinking settings") == std::string::npos) {
++                throw std::runtime_error(std::string("wrong invalid_argument message: ") + e.what());
++            }
++            return;
++        }
++        throw std::runtime_error("explicit thinking-on with effort none did not throw");
++    }
++}
++
++static void test_thinking_off_budget_fallback() {
++    LOG_DBG("%s\n", __func__);
++    // Glimmer: the to=self channel is the thinking block, closed by <|eom|>
++    {
++        auto tmpls = read_templates("models/templates/muse-glimmer.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        assert_equals(std::string(" to=self<|message|>"), out_session.thinking_start_tag());
++        const std::vector<std::string> expected_ends = { "<|eom|>" };
++        assert_equals(json(expected_ends).dump(), json(out_session.thinking_end_tags()).dump());
++        if (llama_params["reasoning_budget_tokens"].get<int>() != 0) {
++            throw std::runtime_error("Glimmer thinking-off did not fall back to budget 0");
++        }
++    }
++
++    // Inkling ignores enable_thinking: thinking off falls back to budget 0
++    // (the mapped none level alone still thinks)
++    {
++        auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (llama_params["reasoning_budget_tokens"].get<int>() != 0) {
++            throw std::runtime_error("Inkling thinking-off did not fall back to budget 0");
++        }
++        if (out_session.prompt().str().find("Thinking effort level: 0<|end_message|>") == std::string::npos) {
++            throw std::runtime_error("Inkling none mapping lost by the budget fallback");
++        }
++    }
++
++    // LFM2.5 ignores enable_thinking: thinking off falls back to budget 0
++    {
++        auto tmpls = read_templates("models/templates/LFM2.5-8B-A1B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        assert_equals(std::string("<think>"), out_session.thinking_start_tag());
++        if (llama_params["reasoning_budget_tokens"].get<int>() != 0) {
++            throw std::runtime_error("LFM2.5 thinking-off did not fall back to budget 0");
++        }
++    }
++
++    // Qwen4 honors enable_thinking in the prompt: no budget fallback
++    {
++        auto tmpls = read_templates("models/templates/Qwen4-35B-A3B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (llama_params["reasoning_budget_tokens"].get<int>() != -1) {
++            throw std::runtime_error("Qwen4 thinking-off must not touch the budget");
++        }
++    }
++
++    // Inkling effort none is a listed level: thinking stays on, no fallback
++    {
++        auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"reasoning_effort", "none"},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (llama_params["reasoning_budget_tokens"].get<int>() != -1) {
++            throw std::runtime_error("Inkling effort none must pass through without a budget");
++        }
++    }
++
++    // Nemotron Nano (qwen3-coder parser): the budget tags exist, budget 0 flows through
++    {
++        auto tmpls = read_templates("models/templates/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"thinking_budget_tokens", 0},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        assert_equals(std::string("<think>"), out_session.thinking_start_tag());
++        if (out_session.thinking_end_tags().empty()) {
++            throw std::runtime_error("Nemotron has no budget end tags");
++        }
++        if (llama_params["reasoning_budget_tokens"].get<int>() != 0) {
++            throw std::runtime_error("Nemotron budget 0 did not flow through");
++        }
++    }
++}
++
++static void test_reasoning_budget_sampler_states() {
++    LOG_DBG("%s\n", __func__);
++    // steered forcing (Inkling live shape: end tags {steer, bare}, forced = steer):
++    // the bare end tag on the first forced token must not end forcing early
++    {
++        const std::vector<llama_tokens> start = {{100}};
++        const std::vector<llama_tokens> end   = {{10, 11, 12}, {10}};
++
++        auto * sampler = common_reasoning_budget_init(nullptr, start, end, {10, 11, 12}, 0, REASONING_BUDGET_FORCING);
++
++        llama_sampler_accept(sampler, 10);
++        if (common_reasoning_budget_get_state(sampler) != REASONING_BUDGET_FORCING) {
++            throw std::runtime_error("steered forcing ended early on the bare end tag");
++        }
++        llama_sampler_accept(sampler, 11);
++        if (common_reasoning_budget_get_state(sampler) != REASONING_BUDGET_FORCING) {
++            throw std::runtime_error("steered forcing ended before the full sequence");
++        }
++        llama_sampler_accept(sampler, 12);
++        if (common_reasoning_budget_get_state(sampler) != REASONING_BUDGET_DONE) {
++            throw std::runtime_error("steered forcing did not finish on the full sequence");
++        }
++        const llama_tokens * matched = common_reasoning_budget_get_end_match(sampler);
++        if (matched == nullptr || *matched != llama_tokens({10, 11, 12})) {
++            throw std::runtime_error("steered forcing recorded the wrong end sequence");
++        }
++
++        llama_sampler_free(sampler);
++    }
++
++    // prefill with an open thinking block (Nemotron live shape): fixed prompt text
++    // must not consume the budget-0 forcing
++    {
++        const std::vector<llama_tokens> start = {{100}};
++        const std::vector<llama_tokens> end   = {{102, 101}, {101}};
++
++        auto * sampler = common_reasoning_budget_init(nullptr, start, end, {102, 101}, 0, REASONING_BUDGET_IDLE);
++
++        common_reasoning_budget_set_prefill(sampler, true);
++        llama_sampler_accept(sampler, 100); // COUNTING -> FORCING (budget 0)
++        llama_sampler_accept(sampler, 102); // prompt text: stays FORCING, unconsumed
++        common_reasoning_budget_set_prefill(sampler, false);
++        if (common_reasoning_budget_get_state(sampler) != REASONING_BUDGET_FORCING) {
++            throw std::runtime_error("prefill consumed the budget-0 forcing");
++        }
++
++        llama_sampler_free(sampler);
++    }
++
++    // thinking already closed in the prompt: the end tag ends forcing at prefill
++    {
++        const std::vector<llama_tokens> start = {{100}};
++        const std::vector<llama_tokens> end   = {{101}};
++
++        auto * sampler = common_reasoning_budget_init(nullptr, start, end, {101}, 0, REASONING_BUDGET_IDLE);
++
++        common_reasoning_budget_set_prefill(sampler, true);
++        llama_sampler_accept(sampler, 100); // FORCING
++        llama_sampler_accept(sampler, 101); // prompt closes thinking -> DONE
++        common_reasoning_budget_set_prefill(sampler, false);
++        if (common_reasoning_budget_get_state(sampler) != REASONING_BUDGET_DONE) {
++            throw std::runtime_error("prompt-closed thinking did not end forcing");
++        }
++
++        llama_sampler_free(sampler);
++    }
++}
++
 +static void test_template_raise_is_invalid_request() {
 +    LOG_DBG("%s\n", __func__);
 +    // Qwen4 raising on an effort combo the model does not take must surface as
@@ -335,7 +800,7 @@ index fcd9bde..f2a08a5 100644
  static void test_reasoning_effort_caps() {
      LOG_DBG("%s\n", __func__);
  
-@@ -10076,9 +10322,13 @@ int main(int argc, char ** argv) {
+@@ -10076,9 +10655,16 @@ int main(int argc, char ** argv) {
          test_prompt_parts();
          test_chat_session();
          test_qwen4_chat_session();
@@ -344,16 +809,167 @@ index fcd9bde..f2a08a5 100644
          test_reasoning_budget_tokens_per_request();
          test_reasoning_budget_message_per_request();
 +        test_thinking_off_beats_preset();
++        test_reasoning_effort_none_means_off();
++        test_thinking_off_budget_fallback();
++        test_reasoning_budget_sampler_states();
 +        test_template_raise_is_invalid_request();
 +        test_inkling_budget_zero_steering();
          test_template_output_peg_parsers(detailed_debug);
          std::cout << "\n[chat] All tests passed!" << '\n';
      }
+diff --git a/tests/test-reasoning-budget.cpp b/tests/test-reasoning-budget.cpp
+index a50a108..ebc529a 100644
+--- a/tests/test-reasoning-budget.cpp
++++ b/tests/test-reasoning-budget.cpp
+@@ -350,6 +350,99 @@ static void test_reasoning_budget_end_match() {
+     fprintf(stderr, "  Test 'matched end sequence' passed\n");
+ }
+ 
++static void test_reasoning_budget_steered_forcing() {
++    // Inkling live shape: end tags {steer, bare}, forced = steer. The bare end
++    // tag matching the first forced token must not end forcing early, or the
++    // rest of the steer never emits and the model re-opens thinking forever.
++    const std::vector<llama_tokens> start = {{100}};
++    const std::vector<llama_tokens> end   = {{10, 11, 12}, {10}};
++
++    auto * sampler = common_reasoning_budget_init(nullptr, start, end, {10, 11, 12}, 0, REASONING_BUDGET_FORCING);
++
++    GGML_ASSERT(get_forced_token(sampler, 12) == 10);
++    llama_sampler_accept(sampler, 10);
++    GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_FORCING);
++
++    GGML_ASSERT(get_forced_token(sampler, 12) == 11);
++    llama_sampler_accept(sampler, 11);
++    GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_FORCING);
++
++    GGML_ASSERT(get_forced_token(sampler, 12) == 12);
++    llama_sampler_accept(sampler, 12);
++    GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_DONE);
++
++    const llama_tokens * matched = common_reasoning_budget_get_end_match(sampler);
++    GGML_ASSERT(matched != nullptr && *matched == llama_tokens({10, 11, 12}));
++
++    llama_sampler_free(sampler);
++
++    fprintf(stderr, "  Test 'steered forcing completes' passed\n");
++}
++
++static void test_reasoning_budget_prefill() {
++    // Nemotron live shape: the generation prompt opens thinking with a trailing
++    // token. Prefill must not consume the budget-0 forcing.
++    {
++        const std::vector<llama_tokens> start = {{100}};
++        const std::vector<llama_tokens> end   = {{102, 101}, {101}};
++
++        auto * sampler = common_reasoning_budget_init(nullptr, start, end, {102, 101}, 0, REASONING_BUDGET_IDLE);
++
++        common_reasoning_budget_set_prefill(sampler, true);
++        llama_sampler_accept(sampler, 100); // COUNTING -> FORCING (budget 0)
++        llama_sampler_accept(sampler, 102); // prompt text: stays FORCING, unconsumed
++        common_reasoning_budget_set_prefill(sampler, false);
++        GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_FORCING);
++
++        GGML_ASSERT(get_forced_token(sampler, 102) == 102);
++        llama_sampler_accept(sampler, 102);
++        GGML_ASSERT(get_forced_token(sampler, 102) == 101);
++        llama_sampler_accept(sampler, 101);
++        GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_DONE);
++
++        llama_sampler_free(sampler);
++    }
++
++    // thinking already closed in the prompt: the end tag ends forcing at prefill
++    {
++        const std::vector<llama_tokens> start = {{100}};
++        const std::vector<llama_tokens> end   = {{101}};
++
++        auto * sampler = common_reasoning_budget_init(nullptr, start, end, {101}, 0, REASONING_BUDGET_IDLE);
++
++        common_reasoning_budget_set_prefill(sampler, true);
++        llama_sampler_accept(sampler, 100); // FORCING
++        llama_sampler_accept(sampler, 101); // prompt closes thinking -> DONE
++        common_reasoning_budget_set_prefill(sampler, false);
++        GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_DONE);
++
++        llama_sampler_free(sampler);
++    }
++
++    // history thinking still counts down during prefill; a natural end works
++    {
++        const std::vector<llama_tokens> start = {{100}};
++        const std::vector<llama_tokens> end   = {{101}};
++
++        auto * sampler = common_reasoning_budget_init(nullptr, start, end, {101}, 5, REASONING_BUDGET_IDLE);
++
++        common_reasoning_budget_set_prefill(sampler, true);
++        llama_sampler_accept(sampler, 100); // COUNTING, remaining=5
++        llama_sampler_accept(sampler, 50);
++        llama_sampler_accept(sampler, 51);
++        llama_sampler_accept(sampler, 101); // natural end -> DONE
++        common_reasoning_budget_set_prefill(sampler, false);
++        GGML_ASSERT(common_reasoning_budget_get_state(sampler) == REASONING_BUDGET_DONE);
++
++        llama_sampler_free(sampler);
++    }
++
++    // a null sampler is safely ignored
++    common_reasoning_budget_set_prefill(nullptr, true);
++
++    fprintf(stderr, "  Test 'prefill handling' passed\n");
++}
++
+ // UTF-8 boundary detection unit test
+ // Tests common_utf8_is_complete() from reasoning-budget.h
+ static void test_utf8_boundary_detection() {
+@@ -511,8 +604,10 @@ int main(void) {
+     test_reasoning_budget_clone_mid_forcing();
+     test_reasoning_budget_force_manual();
+     test_reasoning_budget_end_match();
++    test_reasoning_budget_steered_forcing();
++    test_reasoning_budget_prefill();
+ 
+-    printf("OK (12 tests passed)\n");
++    printf("OK (14 tests passed)\n");
+ 
+     printf("Testing UTF-8 boundary detection... ");
+     test_utf8_boundary_detection();
 diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
-index af3ecd6..c602f72 100644
+index af3ecd6..ae200ba 100644
 --- a/tools/server/server-common.cpp
 +++ b/tools/server/server-common.cpp
-@@ -1671,12 +1671,54 @@ json oaicompat_chat_params_parse(
+@@ -1650,17 +1650,28 @@ json oaicompat_chat_params_parse(
+         throw std::invalid_argument("invalid type for \"enable_thinking\" (expected boolean, got string)");
+     }
+ 
+-    // Parse the OAI "reasoning_effort" field; "none" (or "off") disables reasoning.
++    // the request explicitly asked for thinking on (preset defaults do not count)
++    const bool explicit_thinking_on = chat_template_kwargs_object.contains("enable_thinking") &&
++        chat_template_kwargs_object.at("enable_thinking").is_boolean() &&
++        chat_template_kwargs_object.at("enable_thinking").get<bool>();
++
++    // Parse the OAI "reasoning_effort" field. "none"/"off" is a real level only when the
++    // template lists it (e.g. Inkling lists "none"); otherwise it means thinking off.
++    bool thinking_off_from_effort = false;
+     if (body.contains("reasoning_effort")) {
+         auto reasoning_effort = json_value(body, "reasoning_effort", std::string(""));
+         const auto levels = caps.at("reasoning_effort_levels").get<std::vector<std::string>>();
+         if (reasoning_effort == "none" || reasoning_effort == "off") {
+-            inputs.enable_thinking = false;
+-            // Some models use reasoning_effort = none and some throw an exception, so check the model's list of effort levels first
+             if (std::find(levels.begin(), levels.end(), reasoning_effort) != levels.end()) {
+                 inputs.chat_template_kwargs["reasoning_effort"] = json(reasoning_effort).dump();
+             } else {
++                if (explicit_thinking_on) {
++                    throw std::invalid_argument("Conflicting thinking settings: enable_thinking=true with reasoning_effort=" + reasoning_effort + ".");
++                }
++                inputs.enable_thinking = false;
++                inputs.chat_template_kwargs["enable_thinking"] = json(false).dump();
+                 inputs.chat_template_kwargs.erase("reasoning_effort");
++                thinking_off_from_effort = true;
+             }
+         } else if (!reasoning_effort.empty()) {
+             const auto rejected = caps.at("reasoning_effort_rejected").get<std::vector<std::string>>();
+@@ -1671,12 +1682,54 @@ json oaicompat_chat_params_parse(
          }
      }
  
@@ -362,7 +978,12 @@ index af3ecd6..c602f72 100644
 +    // Drop it, or swap it for the template's own off level when caps list one. A template
 +    // that ignores enable_thinking (e.g. Inkling reads only reasoning_effort) gets the off
 +    // level mapped in even when the request sent no effort, or thinking-off stays ignored.
-+    if (!inputs.enable_thinking && !body.contains("reasoning_effort")) {
++    const std::string tmpl_src       = common_chat_templates_source(opt.tmpls.get());
++    const std::string tmpl_src_tools = common_chat_templates_source(opt.tmpls.get(), "tool_use");
++    // no prompt-level off switch: the budget fallback below must close thinking instead
++    const bool template_ignores_thinking = tmpl_src.find("enable_thinking") == std::string::npos &&
++        tmpl_src_tools.find("enable_thinking") == std::string::npos;
++    if (!inputs.enable_thinking && (!body.contains("reasoning_effort") || thinking_off_from_effort)) {
 +        const auto levels  = caps.at("reasoning_effort_levels").get<std::vector<std::string>>();
 +        const bool has_off  = std::find(levels.begin(), levels.end(), "off")  != levels.end();
 +        const bool has_none = std::find(levels.begin(), levels.end(), "none") != levels.end();
@@ -375,13 +996,8 @@ index af3ecd6..c602f72 100644
 +            } else {
 +                inputs.chat_template_kwargs.erase(it);
 +            }
-+        } else if (has_off || has_none) {
-+            const std::string src       = common_chat_templates_source(opt.tmpls.get());
-+            const std::string src_tools = common_chat_templates_source(opt.tmpls.get(), "tool_use");
-+            if (src.find("enable_thinking") == std::string::npos &&
-+                src_tools.find("enable_thinking") == std::string::npos) {
-+                inputs.chat_template_kwargs["reasoning_effort"] = json(has_off ? "off" : "none").dump();
-+            }
++        } else if ((has_off || has_none) && template_ignores_thinking) {
++            inputs.chat_template_kwargs["reasoning_effort"] = json(has_off ? "off" : "none").dump();
 +        }
 +    }
 +
@@ -409,11 +1025,44 @@ index af3ecd6..c602f72 100644
  
      llama_params["prompt"] = out_session.prompt().str();
  
+@@ -1687,6 +1740,12 @@ json oaicompat_chat_params_parse(
+         if (reasoning_budget == -1) {
+             reasoning_budget = opt.reasoning_budget;
+         }
++        // thinking off with no prompt-level off switch (template ignores
++        // enable_thinking): close thinking with the budget instead, it wins
++        // over any budget the request or preset asked for
++        if (!inputs.enable_thinking && template_ignores_thinking) {
++            reasoning_budget = 0;
++        }
+ 
+         if (!out_session.thinking_end_tags().empty()) {
+             llama_params["reasoning_budget_tokens"] = reasoning_budget;
 diff --git a/tools/server/server-models.cpp b/tools/server/server-models.cpp
-index a8077bd..9ba86f4 100644
+index a8077bd..198aa4b 100644
 --- a/tools/server/server-models.cpp
 +++ b/tools/server/server-models.cpp
-@@ -1664,10 +1664,16 @@ bool server_models::ensure_model_ready(const std::string & name, const std::func
+@@ -943,6 +943,10 @@ void server_models::load_models() {
+         std::vector<std::string> to_unload;
+         for (const auto & [name, inst] : mapping) {
+             if (!inst.meta.is_running()) continue;
++            if (inst.req_count > 0) {
++                SRV_INF("(reload) deferring reload of busy model name=%s, will retry on next reload\n", name.c_str());
++                continue;
++            }
+             auto it = final_presets.find(name);
+             if (it == final_presets.end()) {
+                 to_unload.push_back(name); // removed from source
+@@ -975,6 +979,8 @@ void server_models::load_models() {
+             } else if (it->second.meta.status == SERVER_MODEL_STATUS_DOWNLOADED) {
+                 // download finished, safe to erase
+                 it = mapping.erase(it);
++            } else if (it->second.req_count > 0) {
++                ++it; // reload deferred above, the stream still owns it
+             } else if (final_presets.find(it->first) == final_presets.end()) {
+                 SRV_INF("(reload) removing model name=%s (no longer in source)\n", it->first.c_str());
+                 it = mapping.erase(it);
+@@ -1664,10 +1670,16 @@ bool server_models::ensure_model_ready(const std::string & name, const std::func
                      if (it->second.meta.is_failed()) {
                          throw std::runtime_error("model name=" + name + " failed to load");
                      }

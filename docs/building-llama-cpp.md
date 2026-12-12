@@ -46,20 +46,40 @@ thinking and the reply comes back empty, so a thinking recipe failed its chat ch
 the reply when the model stopped on its own, streamed or not. A reply cut off by the token limit keeps its text as
 thinking, as before.
 
-The same patch (7 files, about 460 lines with tests) also makes thinking settings safe on every model:
+The same patch (12 files, about 860 lines with tests) also makes thinking settings safe on every model:
 
 - **Thinking off beats a preset effort.** A request (or the model card) that turns thinking off while the recipe sets
   an effort (Qwen 4 fast: `reasoning-effort = low`) made the Qwen 4 template refuse every request ("Conflicting
   thinking settings", HTTP 500). The engine now drops that effort, or uses the template's own off level when it has
-  one. A template that only reads the effort (Inkling 2 Mini) gets its `none` level, so thinking off works there too.
+  one.
+- **Effort `none` or `off` means thinking off**, unless the template lists `none` as a real level of its own (Inkling 2
+  Mini and Muse Glimmer do). Before, 12 of the 20 recipes measured ignored `none` and thought anyway. Asking for
+  thinking on and effort `none` together answers 400.
+- **Thinking off works on templates with no off switch.** LFM2.5, Inkling 2 Mini and Muse Glimmer ignore
+  `enable_thinking`; for them the engine closes thinking with a limit of 0 instead, so off is really off.
+- **Thinking limits work on every thinking recipe.** Inkling 2 Mini with a limit of 0 used to think until the token cap
+  and never answer: a shorter end tag cut the forced closing text short. Nemotron 3.5 Lightning and Bolt 74B ignored a
+  limit of 0, because their prompt opens the thinking block and that prompt text used up the limit. Muse Glimmer
+  ignored every limit: its thinking block had no tags for the limit to use.
 - **A template that refuses a setting answers 400 with its message**, not 500: the request asked for something the
   model does not take.
-- **Inkling 2 Mini with a thinking limit of 0** used to reopen thinking forever and never answer. When the limit runs
-  out, the engine now closes the thinking block and opens the answer block.
 - **A model load a client gave up on** no longer leaves the next request with "model is not running": that request
   starts the load again. A model that failed to load still reports the failure.
+- **Reloading the presets while a model answers** no longer stops it mid-answer. A busy model keeps its old settings
+  until it is idle; the next reload applies the new ones.
 
-Prompt handling for the cache and sampling are unchanged.
+Prompt caching is unchanged: on all 20 recipes measured, the second turn of a conversation reuses 96-99% of the prompt.
+
+Thinking characters before the answer, 20 recipes on Jones 2 ("What is 17 times 3?", temperature 0; every answer was
+51 on both engines):
+
+| Request | b12974 + unit-scale patch + first thinking fixes | + all thinking fixes |
+|---|---|---|
+| Effort `none` (recipes without a `none` level) | 12 of 18 still thought (99-559 characters) | 0 on all 18 |
+| `enable_thinking` false: LFM2.5, Inkling 2 Mini, Muse Glimmer | 274, 119, 110 | 0, 0, 0 |
+| Limit 0: Inkling 2 Mini | no answer (thought to the token cap) | 0, answered |
+| Limit 0: Nemotron Lightning, Bolt 74B, Muse Glimmer | 401, 99, 386 | 0, 0, 0 |
+| Limit 64 tokens: Muse Glimmer | 386 (ignored) | 260 (cut at the limit) |
 
 Measured on Jones 2 with MiniCPM-V 4.7 thinking, same prompts on both engines:
 
