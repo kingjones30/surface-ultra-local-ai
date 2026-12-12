@@ -125,6 +125,34 @@ describe('parseArgs', () => {
     expect(parseArgs(['builder-eval', '--model', 'x', '--mode', 'wrong']).ok).toBe(false);
   });
 
+  it('parses a script deploy: no model, no attempts', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--script']);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.request.kind !== 'run') throw new Error('expected a run request');
+    expect(parsed.request.options).toEqual({
+      recipe: 'gemma-4-26b-a4b-fast',
+      model: '',
+      maxAttempts: 0,
+      timeBudgetMin: 90,
+      registerCopilot: true,
+      dryRun: false,
+      localAgent: false,
+      script: true,
+    });
+    const timed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--script', '--time-budget', '30', '--dry-run']);
+    expect(timed.ok && timed.request.kind === 'run' && timed.request.options.timeBudgetMin === 30 && timed.request.options.dryRun).toBe(true);
+  });
+
+  it('rejects a script deploy combined with a model or repair flags', () => {
+    for (const extra of [['--model', 'm'], ['--builder-model', 'lfm3-1.7b-fast'], ['--local-agent'], ['--max-attempts', '2'], ['--tune-speed']]) {
+      const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--script', ...extra]);
+      expect(parsed.ok, extra.join(' ')).toBe(false);
+      if (parsed.ok) continue;
+      expect(parsed.message).toContain('--script asks no model');
+    }
+    expect(parseArgs(['gates', '--recipe', 'gemma-4-26b-a4b-fast', '--script']).ok).toBe(false);
+  });
+
   it('parses --builder-mode agent|guided|auto and rejects the rest', () => {
     for (const mode of ['agent', 'guided', 'auto']) {
       const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast', '--builder-mode', mode]);

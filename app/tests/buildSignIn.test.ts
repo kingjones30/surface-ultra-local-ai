@@ -65,10 +65,13 @@ describe('Build with Copilot sign-in', () => {
 
   it('refuses a real build with no sign-in before installing anything, and hands the token only to the builder', () => {
     const run = read('electron/buildRun.ts');
-    // A local builder model needs no sign-in; Copilot builds still refuse first.
-    const refuse = run.indexOf('if (!request.dryRun && !request.builderModel && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true }');
+    // A local builder model and a script deploy need no sign-in; Copilot builds still refuse first.
+    const refuse = run.indexOf('if (!request.dryRun && !request.script && !request.builderModel && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true }');
     expect(refuse).toBeGreaterThan(0);
     expect(refuse).toBeLessThan(run.indexOf('await host.ensureEngine()'));
+    // A script deploy sends nothing to GitHub, so no token is read for it, and it takes no model.
+    expect(run).toContain('const token = scripted ? undefined : buildToken();');
+    expect(run).toContain("if (scripted && (body.builderModel || body.model)) return { ok: false, error: 'A script deploy uses no model. Pick Script or a model, not both.' };");
     expect(run).toMatch(/builderChildEnv\(process\.env, \{\s+githubToken: token,/);
     const env = builderChildEnv({ PATH: 'p', GH_TOKEN: 'broad', COPILOT_GITHUB_TOKEN: 'old' }, { repoRoot: 'r', modelsDir: 'm', llamaServer: 'l', routerPort: 1, githubToken: fine });
     expect(env.COPILOT_GITHUB_TOKEN).toBe(fine);

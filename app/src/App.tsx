@@ -184,7 +184,8 @@ export default function App() {
         </div>
         <AnimatePresence>{logOpen && <Drawer key="logs" title={shellCopy.logs} close={() => setLogOpen(false)}><pre className="log">{logs.length ? logs.join('\n') : shellCopy.logsEmpty}</pre></Drawer>}</AnimatePresence>
         <AnimatePresence>{guideOpen && <Drawer key="guide" title={shellCopy.guide} close={() => setGuideOpen(false)}><Guide /></Drawer>}</AnimatePresence>
-        <AnimatePresence>{detail && <Drawer key="detail" wide title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} progress={progress} /></Drawer>}</AnimatePresence>
+        <AnimatePresence>{detail && <Drawer key="detail" wide title={detail.title} close={() => setDetail(null)}><ModelDetails recipe={detail} fileState={fileState} brand={brand} progress={progress}
+          deploy={{ recipes, downloaded, onStarted: () => { setDetail(null); setPage('build'); }, openBuild: () => { setDetail(null); setPage('build'); } }} /></Drawer>}</AnimatePresence>
         <AnimatePresence>{showUpdateToast && (
           <Toast key="update-toast" title={shellCopy.updateTitle} body={`${shellCopy.updateDownloaded(updateState?.availableVersion ?? null)}${updateState && updateState.signed !== true ? shellCopy.unsigned : ''}`}>
             <div className="row">

@@ -34,6 +34,7 @@ describe('Build with Copilot screen', () => {
     expect(html).toContain('Build with');
     expect(html).toContain('GitHub Copilot');
     expect(html).toContain('A model on this PC');
+    expect(html).toContain('Script (no AI)');
     // The builder picker shows when the local option is picked; the source holds it.
     const page = fs.readFileSync(path.join(__dirname, '..', 'src', 'features', 'build', 'Build.tsx'), 'utf8');
     expect(page).toContain('{buildCopy.builderModel}');

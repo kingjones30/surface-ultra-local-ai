@@ -22,6 +22,7 @@ import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
 import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
+import { parseSignInResult, signInValuesChanged, type SignInResult } from './signInStart';
 import { COPILOT_CLOSE_SCRIPT, copilotLeft } from './copilotApp';
 import { fetchThinkingProps, parseEngineBuild, readEngineVersion, readRecipeOverrides, reloadModel, routerModels, saveModelSetting, tryRecipeSettings } from './features/models/settings';
 import { runCaptured } from './features/monitor/proc';
@@ -52,7 +53,21 @@ function loadSettings(): Settings {
     return fallback.ok ? fallback.settings : defaults;
   } catch { return defaults; }
 }
-function saveSettings(s: Settings) { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(s, null, 2)); }
+function saveSettings(s: Settings) {
+  const before = loadSettings();
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(s, null, 2));
+  // The sign-in shortcut carries the engine, models folder and port; follow a change (signInStart.ts).
+  if (signInValuesChanged(before, s)) refreshSignInStart();
+}
+/** Rewrites the "Start with Windows" shortcut and its saved values when it is on (signInStart.ts). */
+function refreshSignInStart() {
+  if (app.isPackaged && startupStatus()) void runScript('Install-Startup.ps1');
+}
+/** What the last sign-in start did (logs\sign-in.json from Start-At-SignIn.ps1), or null. */
+function startupLast(): SignInResult | null {
+  try { return parseSignInResult(fs.readFileSync(path.join(repoRoot(), 'logs', 'sign-in.json'), 'utf8')); } catch { return null; }
+}
 
 // Scripts, recipes, services and Copilot Build Mode run from the user's own copy of the bundled repo, because they
 // write next to themselves. Files only the user creates there (config/settings.json, overrides, custom recipes,
@@ -902,7 +917,8 @@ function onReady() {
   if (!app.isPackaged) return;
   // Once the window is on screen, bring the user's copy of the repo up to date: the small files, then Build Mode's
   // packages in the background. Anything that needs them sooner copies what it needs (repoRoot, builderReady).
-  const prepareRepo = () => setImmediate(() => { void builderReady().catch(() => undefined); });
+  // Then rewrite the sign-in shortcut when it is on, so one made by an older version starts the router again.
+  const prepareRepo = () => setImmediate(() => { refreshSignInStart(); void builderReady().catch(() => undefined); });
   if (win && !win.isVisible()) win.once('show', prepareRepo); else prepareRepo();
   void checkForUpdates();
   // An app left open for days still finds new versions: every 30 minutes it looks again if the last check is
@@ -963,6 +979,7 @@ export interface Host {
   npuSetStartup: typeof npuSetStartup;
   routerStatus: typeof routerStatus;
   startupStatus: typeof startupStatus;
+  startupLast: typeof startupLast;
   copilotStatus: typeof copilotStatus;
   copilotClose: typeof copilotClose;
   copilotOpen: typeof copilotOpen;
@@ -984,7 +1001,7 @@ export function createHost(): Host {
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     modelSettingsGet, modelSettingsSet, modelThinkingProps, modelTrySettings,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
-    npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,
+    npuStartupStatus, npuSetStartup, routerStatus, startupStatus, startupLast, copilotStatus, copilotClose, copilotOpen,
     dialogModelsDir, windowAction, servicePaths, stopTracked, installUpdateOnQuit, builderReady,
   };
 }

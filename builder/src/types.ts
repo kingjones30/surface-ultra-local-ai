@@ -152,6 +152,11 @@ export interface BuildOptions {
   registerCopilot: boolean; // run the copilot gate + register at the end, default true
   dryRun: boolean;          // print the plan and the Copilot command lines, change nothing
   tuneSpeed?: boolean;      // speed below the bar fails, so Copilot works on it; otherwise it only warns
+  /**
+   * Script deploy: the same steps with no AI repair. No model is asked anything and no sign-in is needed; the first
+   * failed download, router start or gate ends the deploy (maxAttempts is 0).
+   */
+  script?: boolean;
 }
 
 export type BuildEvent =

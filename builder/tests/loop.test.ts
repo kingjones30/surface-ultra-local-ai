@@ -370,6 +370,39 @@ describe('runBuild', () => {
     expect(h.order).toContain('rollback');
   });
 
+  it('deploys by script: every step, registration, and no model asked', async () => {
+    const h = harness([gate(true), gate(true, 'copilot')], false);
+    const done = await run(h, options({ script: true, model: '', maxAttempts: 0 }));
+    expect(done.pass).toBe(true);
+    expect(h.order).toEqual([
+      'check_pc', 'files', 'download:gemma-4-26b-a4b-fast', 'start_router',
+      `gates:gemma-4-26b-a4b-fast:${mainGateList}`, 'register:gemma-4-26b-a4b-fast', 'gates:gemma-4-26b-a4b-fast:copilot',
+    ]);
+    expect(h.agentRequests).toEqual([]);
+  });
+
+  it('stops a script deploy at the first failed gate and asks no model', async () => {
+    const h = harness([gate(false)]);
+    const done = await run(h, options({ script: true, model: '', maxAttempts: 5 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe('A script deploy stops at the first failed check. Deploy again with a model on this PC or with Copilot to have it repaired.');
+    expect(h.agentRequests).toEqual([]);
+    expect(h.order).toContain('rollback');
+    expect(h.order.some((step) => step.startsWith('register:'))).toBe(false);
+  });
+
+  it('plans a script deploy with no Copilot command', async () => {
+    const h = harness([]);
+    const done = await run(h, options({ script: true, model: '', maxAttempts: 0, dryRun: true }));
+    expect(done.summary).toBe('Dry run: nothing was changed');
+    const plan = h.logs.join('\n');
+    expect(plan).toContain('script deploy, no AI');
+    expect(plan).toContain('No model is asked to repair it');
+    expect(plan).toContain('super-ultra-build run --recipe gemma-4-26b-a4b-fast --script --time-budget 90');
+    expect(plan).not.toContain('Copilot command');
+    expect(h.order).toEqual([]);
+  });
+
   it('passes localAgent through to the Copilot request', async () => {
     const h = harness([gate(false), gate(true), gate(true, 'copilot')]);
     await run(h, options({ model: 'gemma-4-26b-a4b-fast', localAgent: true, maxAttempts: 1 }));

@@ -13,6 +13,8 @@ import type { Page, RunFn } from '../../types';
 export function Home({ settings, downloaded, customRecipes = [], run, go }: { settings: Settings; downloaded: Recipe[]; customRecipes?: Recipe[]; run: RunFn; go: (p: Page) => void }) {
   const [router, setRouter] = useState<any>(null);
   const [startup, setStartup] = useState<boolean | null>(null);
+  // What the last sign-in start did (scripts/Start-At-SignIn.ps1 writes logs/sign-in.json).
+  const [lastSignIn, setLastSignIn] = useState<{ at: string; ok: boolean; detail: string } | null>(null);
   const [voiceHealth, setVoiceHealth] = useState<{ running: boolean; npuReady?: boolean; npuError?: string | null; error?: string } | null>(null);
   const [chat, setChat] = useState<{ role: string; text: string }[]>([]);
   const [input, setInput] = useState('');
@@ -35,6 +37,7 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
     if (preview) return;
     invoke('router:status').then(setRouter).catch(() => setRouter({ running: false, loaded: [] }));
     invoke<boolean>('startup:status').then(setStartup).catch(() => setStartup(null));
+    invoke<{ at: string; ok: boolean; detail: string } | null>('startup:last').then(setLastSignIn).catch(() => setLastSignIn(null));
     invoke<any>('services:health').then(setVoiceHealth).catch(() => setVoiceHealth({ running: false }));
   }, []);
   useEffect(() => { refresh(); const t = setInterval(refresh, 8000); return () => clearInterval(t); }, [refresh]);
@@ -111,6 +114,11 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
             <Switch checked={startup === true} disabled={startup === null} label={homeCopy.startup} onChange={(next) => { void run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', next ? [] : ['-Remove']); refresh(); }, { log: true }); }} />
           </div>
           <p className="status-text">{startup === null ? homeCopy.startupUnknown : startup ? homeCopy.startupOn : homeCopy.startupOff}</p>
+          {startup === true && lastSignIn && (
+            <p className={`status-text fine ${lastSignIn.ok ? 'muted' : 'warn'}`}>
+              {lastSignIn.ok ? homeCopy.lastSignInOk(new Date(lastSignIn.at).toLocaleString()) : homeCopy.lastSignInFailed(new Date(lastSignIn.at).toLocaleString(), lastSignIn.detail)}
+            </p>
+          )}
         </Card>
       </div>
 

@@ -95,7 +95,7 @@ export function PaletteOverlay() {
         <ul className="pal-list" role="listbox">
           {results.length === 0 && <li className="muted" style={{ padding: 12 }}>{copy.empty}</li>}
           {results.map((item, index) => (
-            <li key={item.id}>
+            <li key={`${item.kind}:${item.id}`}>
               <button type="button" role="option" aria-selected={index === active} className={index === active ? 'on' : ''} onMouseEnter={() => setActive(index)} onClick={() => run(item)}>
                 <span>{item.title}</span>
                 <span className="pal-kind">{item.hint}</span>

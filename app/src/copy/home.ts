@@ -21,6 +21,8 @@ export const homeCopy = {
   startupUnknown: '—',
   startupOn: 'On — the router starts when you sign in (no local model loaded).',
   startupOff: 'Off',
+  lastSignInOk: (when: string) => `Last sign-in (${when}): the router started.`,
+  lastSignInFailed: (when: string, detail: string) => `Last sign-in (${when}): the router did not start. ${detail}`,
   turnOff: 'Turn off',
   turnOn: 'Turn on',
   copilot: 'GitHub Copilot',
