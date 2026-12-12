@@ -279,6 +279,100 @@ export async function fetchThinkingProps(routerBase: string, recipeId: string): 
   return res && res.status === 200 ? res.json : null;
 }
 
+export interface TrySettingsResult {
+  ok: boolean;
+  /** The model's answer text (empty when it said nothing). */
+  answer: string;
+  /** How long the thinking was, in characters. */
+  thinkingChars: number;
+  /** Completion tokens the router reported, when it did. */
+  completionTokens: number | null;
+  /** Seconds the request took. */
+  seconds: number;
+  /** The router's own error text, or why the request never ran. Null on success. */
+  error: string | null;
+  /** The router's HTTP status. Null when it never answered. */
+  status: number | null;
+}
+
+const TRY_PROMPT = 'What is 17 times 3? Answer with the number only.';
+const TRY_MAX_TOKENS = 2048;
+const TRY_TIMEOUT_MS = 120_000;
+
+function tryFailed(seconds: number, error: string, status: number | null): TrySettingsResult {
+  return { ok: false, answer: '', thinkingChars: 0, completionTokens: null, seconds, error, status };
+}
+
+/**
+ * Sends one real chat request through the router to the recipe as it is saved, and
+ * reports what came back. Main process only, 120 s timeout, no retries, nothing
+ * stored.
+ */
+export function tryRecipeSettings(routerBase: string, recipeId: string): Promise<TrySettingsResult> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 100) / 10;
+    const gate = settled<TrySettingsResult>(resolve);
+    let url: URL;
+    try {
+      url = new URL('/v1/chat/completions', routerBase);
+    } catch {
+      gate.finish(tryFailed(seconds(), 'The router address is not valid.', null));
+      return;
+    }
+    const data = Buffer.from(JSON.stringify({
+      model: recipeId,
+      messages: [{ role: 'user', content: TRY_PROMPT }],
+      max_tokens: TRY_MAX_TOKENS,
+      stream: false,
+    }), 'utf8');
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: Number(url.port) || 80,
+        path: url.pathname,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(data.length) },
+        timeout: TRY_TIMEOUT_MS,
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('end', () => {
+          const status = res.statusCode ?? 0;
+          if (status < 200 || status >= 300) {
+            gate.finish(tryFailed(seconds(), text.slice(0, 500) || `The router answered HTTP ${status}.`, status));
+            return;
+          }
+          let json: { choices?: { message?: { content?: unknown; reasoning_content?: unknown } }[]; usage?: { completion_tokens?: unknown } };
+          try {
+            json = JSON.parse(text) as typeof json;
+          } catch {
+            gate.finish(tryFailed(seconds(), 'The router answered, but not in JSON.', status));
+            return;
+          }
+          const message = Array.isArray(json.choices) ? json.choices[0]?.message : undefined;
+          const content = typeof message?.content === 'string' ? message.content : '';
+          const reasoning = typeof message?.reasoning_content === 'string' ? message.reasoning_content : '';
+          gate.finish({
+            ok: true,
+            answer: content.trim(),
+            thinkingChars: reasoning.length,
+            completionTokens: typeof json.usage?.completion_tokens === 'number' ? json.usage.completion_tokens : null,
+            seconds: seconds(),
+            error: null,
+            status,
+          });
+        });
+      },
+    );
+    req.on('error', () => gate.finish(tryFailed(seconds(), 'Could not reach the router. Start it on the Home page.', null)));
+    req.on('timeout', () => { req.destroy(); gate.finish(tryFailed(seconds(), 'The router did not answer within 120 s.', null)); });
+    req.write(data);
+    req.end();
+  });
+}
+
 export interface RouterModel {
   id: string;
   state: string;
@@ -333,7 +427,9 @@ export interface SettingsSaveResult {
 /**
  * Validates one card change, saves it to config/overrides.json, rewrites the presets
  * file the normal way, and reloads the router. value null resets the key; key null
- * resets every setting on the recipe.
+ * resets every setting on the recipe. thinking is the recipe's catalog thinking block:
+ * a budget-method recipe turns thinking off through a zero token limit (the presets
+ * writer keeps reasoning on), so the saved message says so.
  */
 export async function saveModelSetting(
   deps: SettingsSaveDeps,
@@ -341,6 +437,7 @@ export async function saveModelSetting(
   preset: Record<string, unknown>,
   key: string | null,
   value: unknown,
+  thinking?: unknown,
 ): Promise<SettingsSaveResult> {
   if (!RECIPE_RE.test(recipeId)) return { ok: false, detail: `'${recipeId}' is not a recipe id.`, applied: 'none', engineBuild: null };
   const spec = key === null ? null : specFor(key);
@@ -390,7 +487,9 @@ export async function saveModelSetting(
   let head: string;
   if (key === null) head = `All settings for ${recipeId} are back to the recommendations.`;
   else if (value === null) head = `Reset ${spec?.label ?? key} to ${recommendedText(preset, key).toLowerCase()} for ${recipeId}.`;
-  else head = `Saved ${spec?.label ?? key} = ${formatValue(checked as string | number)} for ${recipeId}.`;
+  else if (key === 'reasoning' && checked === 'off' && isPlain(thinking) && thinking.off === 'budget') {
+    head = `Saved Thinking = off for ${recipeId}: thinking ends at once, reasoning stays on with a 0-token limit.`;
+  } else head = `Saved ${spec?.label ?? key} = ${formatValue(checked as string | number)} for ${recipeId}.`;
   if (key === 'ctx-size') head += ' If this model is registered in GitHub Copilot, register it again so its prompt cap follows the new context size.';
   return { ok: true, detail: `${head}${suffix}`, applied, engineBuild: build };
 }

@@ -15,4 +15,8 @@ export const settingsCopy = {
   unlimited: 'Unlimited',
   endAtOnce: 'End thinking at once',
   custom: 'Custom…',
+  budgetOff: 'Off ends thinking at once through a 0-token limit; reasoning stays on.',
+  trySettings: 'Try these settings',
+  trying: 'Asking the model…',
+  noAnswer: 'no answer',
 };

@@ -15,8 +15,10 @@ describe('catalog mirror (electron)', () => {
     const ok = JSON.parse(JSON.stringify(bundled));
     ok.recipes[0].thinking = { toggle: true, efforts: ['low', 'medium', 'high'] };
     ok.recipes[1].thinking = { toggle: false };
+    ok.recipes[2].thinking = { toggle: true, efforts: ['low'], off: 'switch' };
+    ok.recipes[3].thinking = { toggle: true, off: 'budget' };
     expect(validateCatalogShape(ok)).toEqual({ ok: true, errors: [] });
-    for (const thinking of [{ toggle: 'yes' }, { efforts: ['low'] }, { toggle: true, efforts: [] }, 'switchable']) {
+    for (const thinking of [{ toggle: 'yes' }, { efforts: ['low'] }, { toggle: true, efforts: [] }, { toggle: true, off: 'sometimes' }, 'switchable']) {
       const bad = JSON.parse(JSON.stringify(bundled));
       bad.recipes[0].thinking = thinking;
       const result = validateCatalogShape(bad);

@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import * as os from 'os';
 import * as path from 'path';
 import {
   parseEngineBuild,
   readRecipeOverrides,
   saveModelSetting,
+  tryRecipeSettings,
   validateSettingInput,
   writeRecipeOverrides,
   type SettingsSaveDeps,
@@ -79,11 +82,96 @@ describe('main-process setting validation', () => {
     await expect(saveModelSetting(deps, 'tiny', {}, 'temp', 1)).resolves.toMatchObject({ ok: false });
     expect(() => readRecipeOverrides(deps.repoRoot, 'tiny')).toThrow(/not valid JSON/);
   });
+  it('says what a budget-method off does', async () => {
+    const deps = stubDeps();
+    const result = await saveModelSetting(deps, 'tiny', { reasoning: 'on' }, 'reasoning', 'off', { toggle: true, off: 'budget' });
+    expect(result.ok).toBe(true);
+    expect(result.detail).toMatch(/thinking ends at once/);
+    expect(readRecipeOverrides(deps.repoRoot, 'tiny')).toEqual({ reasoning: 'off' });
+  });
   it('reloads presets without reloading a model that is not loaded', async () => {
     const deps = stubDeps({ routerModels: async () => [{ id: 'tiny', state: 'unloaded' }] });
     const result = await saveModelSetting(deps, 'tiny', {}, 'temp', 0.5);
     expect(result.applied).toBe('presets');
     expect(result.detail).toMatch(/applies when tiny loads/);
     expect(deps.written).toEqual([]);
+  });
+});
+
+describe('try these settings', () => {
+  async function withRouter(status: number, text: string) {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+      req.on('end', () => {
+        requests.push(`${req.method} ${req.url} ${body}`);
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(text);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    return {
+      base: `http://127.0.0.1:${port}`,
+      requests,
+      close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    };
+  }
+
+  it('reports the answer, the thinking length, the tokens and the seconds', async () => {
+    const router = await withRouter(200, JSON.stringify({
+      choices: [{ message: { content: ' 51 ', reasoning_content: 'x'.repeat(40) } }],
+      usage: { completion_tokens: 7 },
+    }));
+    try {
+      const result = await tryRecipeSettings(router.base, 'tiny');
+      expect(result.ok).toBe(true);
+      expect(result.answer).toBe('51');
+      expect(result.thinkingChars).toBe(40);
+      expect(result.completionTokens).toBe(7);
+      expect(result.status).toBe(200);
+      expect(router.requests).toHaveLength(1);
+      const [line] = router.requests;
+      expect(line).toMatch(/^POST \/v1\/chat\/completions /);
+      const body = JSON.parse(line.slice(line.indexOf(' {')));
+      expect(body).toMatchObject({ model: 'tiny', max_tokens: 2048, stream: false });
+      expect(body.messages).toEqual([{ role: 'user', content: 'What is 17 times 3? Answer with the number only.' }]);
+    } finally {
+      await router.close();
+    }
+  });
+
+  it('says no answer when the model says nothing', async () => {
+    const router = await withRouter(200, JSON.stringify({ choices: [{ message: {} }] }));
+    try {
+      const result = await tryRecipeSettings(router.base, 'tiny');
+      expect(result.ok).toBe(true);
+      expect(result.answer).toBe('');
+      expect(result.thinkingChars).toBe(0);
+      expect(result.completionTokens).toBeNull();
+    } finally {
+      await router.close();
+    }
+  });
+
+  it('shows the router error text with its HTTP status', async () => {
+    const router = await withRouter(500, 'Conflicting thinking settings');
+    try {
+      const result = await tryRecipeSettings(router.base, 'tiny');
+      expect(result).toMatchObject({ ok: false, status: 500, error: 'Conflicting thinking settings' });
+    } finally {
+      await router.close();
+    }
+  });
+
+  it('says when the router never answers', async () => {
+    const router = await withRouter(200, '{}');
+    const base = router.base;
+    await router.close();
+    const result = await tryRecipeSettings(base, 'tiny');
+    expect(result.ok).toBe(false);
+    expect(result.status).toBeNull();
+    expect(result.error).toMatch(/Could not reach the router/);
   });
 });

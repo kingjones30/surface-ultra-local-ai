@@ -23,7 +23,7 @@ import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } 
 import { externalOpenAllowed } from './linkPolicy';
 import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
 import { COPILOT_CLOSE_SCRIPT, copilotLeft } from './copilotApp';
-import { fetchThinkingProps, parseEngineBuild, readEngineVersion, readRecipeOverrides, reloadModel, routerModels, saveModelSetting } from './features/models/settings';
+import { fetchThinkingProps, parseEngineBuild, readEngineVersion, readRecipeOverrides, reloadModel, routerModels, saveModelSetting, tryRecipeSettings } from './features/models/settings';
 import { runCaptured } from './features/monitor/proc';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
@@ -818,7 +818,7 @@ async function modelSettingsGet(recipeId: unknown) {
   }
 }
 /** Saves one card change (value null resets the key, key null resets all), rewrites the presets and reloads. */
-async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown, value: unknown) {
+async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown, value: unknown, thinking: unknown) {
   if (typeof recipeId !== 'string' || !recipeId) return { ok: false as const, detail: 'That recipe is not valid.', applied: 'none' as const, engineBuild: null };
   if (key !== null && typeof key !== 'string') return { ok: false as const, detail: 'That setting is not valid.', applied: 'none' as const, engineBuild: null };
   const catalogPreset = preset && typeof preset === 'object' && !Array.isArray(preset) ? preset as Record<string, unknown> : {};
@@ -840,6 +840,7 @@ async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown
     catalogPreset,
     key,
     value === undefined ? null : value,
+    thinking,
   );
 }
 /** What the router reports about one model's template (its chat_template_caps). */
@@ -847,6 +848,13 @@ async function modelThinkingProps(recipeId: unknown) {
   if (typeof recipeId !== 'string' || !recipeId) return { ok: false as const, error: 'That recipe is not valid.' };
   const props = await fetchThinkingProps(routerBaseOf(), recipeId);
   return { ok: true as const, props };
+}
+/** One real chat request through the router to the recipe as it is saved. */
+async function modelTrySettings(recipeId: unknown) {
+  if (typeof recipeId !== 'string' || !recipeId) {
+    return { ok: false as const, answer: '', thinkingChars: 0, completionTokens: null, seconds: 0, error: 'That recipe is not valid.', status: null };
+  }
+  return tryRecipeSettings(routerBaseOf(), recipeId);
 }
 function startupStatus() { return fs.existsSync(path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Surface Ultra Local Models Router.lnk')); }
 async function copilotStatus() {
@@ -942,6 +950,7 @@ export interface Host {
   modelSettingsGet: typeof modelSettingsGet;
   modelSettingsSet: typeof modelSettingsSet;
   modelThinkingProps: typeof modelThinkingProps;
+  modelTrySettings: typeof modelTrySettings;
   scriptRun: typeof scriptRun;
   npuState: typeof npuFileState;
   npuPickZip: typeof npuPickZip;
@@ -973,7 +982,7 @@ export function createHost(): Host {
     wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineEnsure,
     engineSmartAppControl, engineOpenSmartAppControl, engineUseRecommended,
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
-    modelSettingsGet, modelSettingsSet, modelThinkingProps,
+    modelSettingsGet, modelSettingsSet, modelThinkingProps, modelTrySettings,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,
     dialogModelsDir, windowAction, servicePaths, stopTracked, installUpdateOnQuit, builderReady,

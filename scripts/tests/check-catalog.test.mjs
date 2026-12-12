@@ -1,7 +1,7 @@
 // node --test scripts/tests/check-catalog.test.mjs  (no network: Hugging Face is a fake here)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFixes, checkCatalog, needsPerson, renamedRepos, repoFiles } from '../check-catalog.mjs';
+import { applyFixes, checkCatalog, needsPerson, renamedRepos, repoFiles, thinkingIssues } from '../check-catalog.mjs';
 
 const sha = (c) => c.repeat(64);
 const fakeHub = (repos) => async (url) => {
@@ -98,6 +98,27 @@ test('only a plain owner/name reaches Hugging Face, and only its own next-page l
   const ok = await repoFiles('ggml-org/M-GGUF-old', hub);
   assert.equal(ok.status, 200);
   assert.deepEqual(asked, ['https://huggingface.co/api/models/ggml-org/M-GGUF-old/tree/main?recursive=true']);
+});
+
+test('a thinking block names a real off method', () => {
+  const good = { recipes: [
+    { id: 'a', thinking: { toggle: true, efforts: ['low', 'high'], off: 'switch' } },
+    { id: 'b', thinking: { toggle: true, off: 'budget' } },
+    { id: 'c', thinking: { toggle: false } },
+    { id: 'd' },
+  ] };
+  assert.deepEqual(thinkingIssues(good), []);
+  const bad = { recipes: [
+    { id: 'a', thinking: { toggle: 'yes' } },
+    { id: 'b', thinking: { toggle: true, efforts: [] } },
+    { id: 'c', thinking: { toggle: true, efforts: ['low', 'low'] } },
+    { id: 'd', thinking: { toggle: true, off: 'sometimes' } },
+    { id: 'e', thinking: 'switchable' },
+  ] };
+  const issues = thinkingIssues(bad);
+  assert.equal(issues.length, 5);
+  assert.ok(issues.every((i) => /recipe [a-e]: thinking/.test(i.error)));
+  assert.ok(issues.some((i) => i.error.includes('thinking.off must be "switch" or "budget"')));
 });
 
 test('a file moved inside its repo is followed', async () => {

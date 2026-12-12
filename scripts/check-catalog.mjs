@@ -169,6 +169,32 @@ export function needsPerson(r) {
   return r.state !== 'unreadable';
 }
 
+/** Shape errors for every recipe thinking block, so a bad toggle, efforts or off value fails the run for a person. */
+export function thinkingIssues(catalog) {
+  const issues = [];
+  for (const recipe of catalog.recipes ?? []) {
+    const thinking = recipe.thinking;
+    if (thinking === undefined) continue;
+    const at = `recipe ${recipe.id}`;
+    if (!thinking || typeof thinking !== 'object' || Array.isArray(thinking)) {
+      issues.push({ recipe: recipe.id, error: `${at}: thinking must be an object` });
+      continue;
+    }
+    if (typeof thinking.toggle !== 'boolean') issues.push({ recipe: recipe.id, error: `${at}: thinking.toggle must be a boolean` });
+    if (thinking.efforts !== undefined) {
+      const levels = thinking.efforts;
+      const ok = Array.isArray(levels) && levels.length > 0 && levels.length <= 8
+        && levels.every((e) => typeof e === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/.test(e))
+        && new Set(levels).size === levels.length;
+      if (!ok) issues.push({ recipe: recipe.id, error: `${at}: thinking.efforts must be 1 to 8 unique level names` });
+    }
+    if (thinking.off !== undefined && thinking.off !== 'switch' && thinking.off !== 'budget') {
+      issues.push({ recipe: recipe.id, error: `${at}: thinking.off must be "switch" or "budget"` });
+    }
+  }
+  return issues;
+}
+
 export function reportTable(results) {
   const rows = results.filter((r) => r.state !== 'ok' || !r.trusted);
   const lines = ['| Recipe | Role | File | State | Publisher | Note |', '|---|---|---|---|---|---|'];
@@ -201,9 +227,12 @@ async function main(argv) {
   process.stdout.write(report);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Recipe files\n\n${report}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed ? 'true' : 'false'}\n`);
+  const badThinking = thinkingIssues(catalog);
+  for (const issue of badThinking) process.stderr.write(`${issue.error}\n`);
   const open = results.filter(needsPerson);
-  if (open.length) {
-    process.stderr.write(`${open.length} recipe file(s) need a person: ${open.map((r) => `${r.recipe} ${r.role} (${r.state})`).join(', ')}\n`);
+  const attention = [...open.map((r) => `${r.recipe} ${r.role} (${r.state})`), ...badThinking.map((i) => `${i.recipe} thinking`)];
+  if (attention.length) {
+    process.stderr.write(`${attention.length} recipe file(s) need a person: ${attention.join(', ')}\n`);
     process.exitCode = 1;
   }
 }

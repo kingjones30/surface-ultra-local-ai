@@ -420,6 +420,26 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
             $entries += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value }
         }
     }
+    # The engine answers HTTP 500 to thinking off next to an effort ("Conflicting thinking
+    # settings"), so an effective reasoning of off never carries reasoning-effort along,
+    # whatever the catalog or the overrides say. A recipe whose catalog thinking block
+    # says off "budget" cannot switch thinking off at all: keep reasoning on, end
+    # thinking at once with a zero token limit, and drop the effort.
+    $effectiveReasoning = $null
+    foreach ($entry in $entries) {
+        if ($entry.Name -eq 'reasoning') { $effectiveReasoning = $entry.Value }
+    }
+    if ([string]$effectiveReasoning -eq 'off') {
+        $thinkingOff = $null
+        if ($null -ne $Recipe.thinking -and $null -ne $Recipe.thinking.off) { $thinkingOff = [string]$Recipe.thinking.off }
+        if ($thinkingOff -eq 'budget') {
+            $entries = @($entries | Where-Object { $_.Name -ne 'reasoning-effort' -and $_.Name -ne 'reasoning' -and $_.Name -ne 'reasoning-budget' })
+            $entries += [pscustomobject]@{ Name = 'reasoning'; Value = 'on' }
+            $entries += [pscustomobject]@{ Name = 'reasoning-budget'; Value = 0 }
+        } else {
+            $entries = @($entries | Where-Object { $_.Name -ne 'reasoning-effort' })
+        }
+    }
     return $entries
 }
 

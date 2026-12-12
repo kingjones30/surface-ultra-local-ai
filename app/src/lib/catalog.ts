@@ -18,6 +18,8 @@ function checkThinking(value: unknown, at: string, errors: string[]): void {
   // Optional per-recipe capability: toggle true = thinking can be switched on/off,
   // toggle false = the model always thinks, absent = the model never thinks.
   // efforts lists the levels its template accepts (e.g. low, medium, high).
+  // off says how the card turns thinking off: "switch" writes reasoning off,
+  // "budget" keeps reasoning on, writes reasoning-budget 0 and drops the effort.
   if (value === undefined) return;
   if (!isRecord(value)) { errors.push(`${at}.thinking must be an object`); return; }
   if (typeof value.toggle !== 'boolean') errors.push(`${at}.thinking.toggle must be a boolean`);
@@ -32,6 +34,9 @@ function checkThinking(value: unknown, at: string, errors: string[]): void {
         else seen.add(effort);
       });
     }
+  }
+  if (value.off !== undefined && value.off !== 'switch' && value.off !== 'budget') {
+    errors.push(`${at}.thinking.off must be "switch" or "budget"`);
   }
 }
 
