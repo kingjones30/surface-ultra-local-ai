@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { benchPrompts } from '../src/gates/bench-prompts.js';
 import { runGates } from '../src/gates/index.js';
-import { VISION_MAX_TOKENS } from '../src/gates/service.js';
+import { FIXED_ANSWER_MAX_TOKENS, TOOL_CALL_MAX_TOKENS, VISION_MAX_TOKENS } from '../src/gates/service.js';
 import { compileExpect, GATE_ORDER, loadStandard } from '../src/gates/standard.js';
 import type { GateId, GateReport, GateResult } from '../src/types.js';
 
@@ -433,6 +433,13 @@ describe('runGates', () => {
       // A thinking model spent all of 64 tokens on reasoning and returned no text; the vision question gets 512.
       expect((imageHit?.body as { max_tokens?: number }).max_tokens).toBe(VISION_MAX_TOKENS);
       expect(VISION_MAX_TOKENS).toBeGreaterThanOrEqual(512);
+      // MiniCPM-V 4.7 thinking needed 536 tokens for a right answer to the trip question and was cut off at 400.
+      const tripHit = hits.find((hit) => JSON.stringify(hit.body).includes('14:35'));
+      expect((tripHit?.body as { max_tokens?: number }).max_tokens).toBe(FIXED_ANSWER_MAX_TOKENS);
+      expect(FIXED_ANSWER_MAX_TOKENS).toBeGreaterThanOrEqual(1024);
+      const toolHit = hits.find((hit) => JSON.stringify(hit.body).includes('get_weather'));
+      expect((toolHit?.body as { max_tokens?: number }).max_tokens).toBe(TOOL_CALL_MAX_TOKENS);
+      expect(TOOL_CALL_MAX_TOKENS).toBeGreaterThanOrEqual(512);
       const log = fs.readFileSync(path.join(world.state, 'builder.log'), 'utf8');
       expect(log.trim().split('\n')).toHaveLength(1);
       expect(log).toContain('fixture PASS');
