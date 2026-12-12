@@ -99,8 +99,13 @@ if ($Model) {
     if ($state -ne 'loaded') {
         Write-Host "Loading $Model (unloads any other model) ..."
         $sw = [Diagnostics.Stopwatch]::StartNew()
+        $nextNote = 15
         try { Invoke-RestMethod "$base/models/load" -Method Post -ContentType 'application/json' -Body (@{ model = $Model } | ConvertTo-Json) | Out-Null } catch {}
-        do { Start-Sleep 1; $state = Get-LoadedModelState $settings $Model } while (-not (Test-ModelLoadSettled $state) -and $sw.Elapsed.TotalSeconds -lt 300)
+        do {
+            Start-Sleep 1
+            $state = Get-LoadedModelState $settings $Model
+            if ($sw.Elapsed.TotalSeconds -ge $nextNote) { Write-Host ("Still loading $Model ({0:N0}s elapsed) ..." -f $sw.Elapsed.TotalSeconds); $nextNote += 15 }
+        } while (-not (Test-ModelLoadSettled $state) -and $sw.Elapsed.TotalSeconds -lt 300)
         if ($state -ne 'loaded') {
             Write-Host "$Model did not load (state: $state). Last log lines ($log):" -ForegroundColor Red
             if (Test-Path $log) { Get-Content $log -Tail 25 }

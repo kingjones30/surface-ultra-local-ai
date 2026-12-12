@@ -111,6 +111,56 @@ try {
     Remove-Work $iniWork
 }
 
+Write-Host "User settings keys and bad ports"
+$userWork = New-Work
+try {
+    $models = Join-Path $userWork 'models'
+    $config = Join-Path $userWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $userWork 'logs') | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'u.bin') -Value 'x' -Encoding ascii
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{}
+        recipes = @(
+            [pscustomobject]@{
+                id = 'user-tuned'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'u.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 32768; temp = 0.7 }
+            }
+        )
+    }
+    @{ 'user-tuned' = @{ 'reasoning' = 'on'; 'reasoning-effort' = 'low'; 'reasoning-budget' = 512; 'reasoning-budget-message' = 'Brief wrap-up.'; temp = 1.4 } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $userWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+        CatalogPath = (Join-Path $userWork 'catalog.json')
+        RepoRoot = $userWork
+    }
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $ok = $ini -match 'reasoning = on' -and $ini -match 'reasoning-effort = low' -and $ini -match 'reasoning-budget = 512' -and $ini -match 'reasoning-budget-message = Brief wrap-up\.' -and $ini -match 'temp = 1\.4'
+    if ($ok) { Pass 'user settings reach the presets file' } else { Fail 'user settings reach the presets file' $ini }
+    @{ 'user-tuned' = @{ 'reasoning-budget-message' = "a`nb" } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    if ($ini -notmatch 'reasoning-budget-message') { Pass 'bad limit message is skipped' } else { Fail 'bad limit message is skipped' $ini }
+} catch {
+    Fail 'user settings keys' $_.Exception.Message
+} finally {
+    Remove-Work $userWork
+}
+try {
+    $env:SURFACE_ULTRA_ROUTERPORT = 'abc'
+    $warn = @()
+    $s = Get-SurfaceUltraSettings -WarningVariable warn
+    if ($s.RouterPort -eq 9930 -and (($warn -join "`n") -match "RouterPort 'abc'")) { Pass 'bad router port falls back with a warning' } else { Fail 'bad router port falls back with a warning' "port=$($s.RouterPort) warn=$($warn -join ';')" }
+} catch {
+    Fail 'bad router port falls back with a warning' $_.Exception.Message
+} finally {
+    Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
+}
+
 Write-Host "Live catalog shape and ready-file sizes"
 $shapeWork = New-Work
 try {
