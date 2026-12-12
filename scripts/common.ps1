@@ -15,6 +15,32 @@ function ConvertTo-AbsolutePath([string]$Path, [string]$Base) {
     Join-Path $Base $expanded
 }
 
+# True when a decoded catalog has the shape the app and the scripts need: recipes with ids, each with files
+# that name a download size and a SHA-256. A live copy from disk that fails this is ignored in favour of the
+# bundled list, instead of failing later steps with a cryptic error.
+function Test-CatalogShape($Catalog) {
+    if ($null -eq $Catalog) { return $false }
+    $recipes = @($Catalog.recipes)
+    if ($recipes.Count -eq 0) { return $false }
+    foreach ($r in $recipes) {
+        if ([string]::IsNullOrWhiteSpace([string]$r.id)) { return $false }
+        $files = @($r.files)
+        if ($files.Count -eq 0) { return $false }
+        foreach ($f in $files) {
+            if ([string]::IsNullOrWhiteSpace([string]$f.saveAs)) { return $false }
+            if ([string]::IsNullOrWhiteSpace([string]$f.sha256)) { return $false }
+            $size = 0
+            if (-not [int64]::TryParse([string]$f.size, [ref]$size) -or $size -le 0) { return $false }
+        }
+    }
+    return $true
+}
+
+# True on Windows on Arm64, including from a 32-bit PowerShell running on an Arm64 PC (PROCESSOR_ARCHITEW6432).
+function Test-WindowsArm64 {
+    return ("$env:PROCESSOR_ARCHITECTURE $env:PROCESSOR_ARCHITEW6432" -match 'ARM64')
+}
+
 # The recipe list to use: config\live-catalog.json when the app has saved one (a newer catalog fetched from the
 # project's main branch, so a recipe whose files were moved is fixed without reinstalling), else recipes\catalog.json.
 # The app writes the live copy only after checking its shape and that it is newer than the bundled one.
@@ -23,7 +49,8 @@ function Get-CatalogPath([string]$Root) {
     if (Test-Path -LiteralPath $live) {
         try {
             $doc = Get-Content -LiteralPath $live -Raw | ConvertFrom-Json
-            if ($null -ne $doc -and @($doc.recipes).Count -gt 0) { return $live }
+            if (Test-CatalogShape $doc) { return $live }
+            Write-Warning "config\live-catalog.json is not a valid recipe list, so recipes\catalog.json is used."
         } catch { Write-Warning "config\live-catalog.json could not be read, so recipes\catalog.json is used. $($_.Exception.Message)" }
     }
     Join-Path $Root 'recipes\catalog.json'
@@ -163,7 +190,12 @@ function Test-RecipeFilesPresent($Settings, $Recipe) {
     foreach ($f in $files) {
         $path = Get-RecipeFilePath $Settings $f
         if (-not $path) { return $false }
-        if (-not (Test-Path -LiteralPath $path)) { return $false }
+        try {
+            $full = ConvertTo-ExtendedPath $path
+            if (-not (Test-Path -LiteralPath $full)) { return $false }
+            # A file with a known size must match it: a partial copy or a replaced file is not ready.
+            if ($f.size -and ([int64]$f.size) -gt 0 -and ([int64](Get-Item -LiteralPath $full).Length) -ne ([int64]$f.size)) { return $false }
+        } catch { return $false }
     }
     return $true
 }

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copilotAppControl, copilotAppOpenState } from '../src/tools/copilot-app.js';
-import { appendEntry, journalHead, markResult, readJournal, rollback, rollbackFloor, setRollbackFloor } from '../src/journal.js';
+import { appendEntry, journalHead, markResult, readJournal, rollback, rollbackFloor, setRollbackFloor, writeFileAtomic } from '../src/journal.js';
 import { rollbackTool } from '../src/tools/rollback.js';
 import { loadSettings } from '../src/settings.js';
 import { makeTempRepo, pushEnv, removeTemp, worktreeRoot } from './helpers.js';
@@ -52,6 +52,16 @@ describe('journal', () => {
     expect(stored[0].result).toBe('ok');
     expect(stored[0].tool).toBe('set_preset_value');
     expect(stored[0].undo[0].previous).toBe('before\n');
+  });
+
+  it('writes state files over an existing file without leaving a partial copy', () => {
+    const file = path.join(root, 'config', 'overrides.json');
+    fs.writeFileSync(file, '{"old":true}\n', 'utf8');
+    writeFileAtomic(file, '{"new":true}\n');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"new":true}\n');
+    expect(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    writeFileAtomic(file, '{"newer":true}\n');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"newer":true}\n');
   });
 
   it('restores files newest first and appends a note', () => {

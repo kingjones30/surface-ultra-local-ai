@@ -3,7 +3,7 @@
 // { "<recipe>": { "<key>": value } }.
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendEntry, fileSnapshot, markResult } from '../journal.js';
+import { appendEntry, fileSnapshot, markResult, writeFileAtomic } from '../journal.js';
 import { getRecipe, loadSettings, type Settings } from '../settings.js';
 import { PresetValidationError, validatePresetValue } from '../validate.js';
 
@@ -26,11 +26,7 @@ export function readOverrides(file: string): Record<string, unknown> {
 }
 
 function writeText(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, 'utf8');
-  fs.copyFileSync(tmp, file);
-  fs.rmSync(tmp, { force: true });
+  writeFileAtomic(file, text);
 }
 
 function formatValue(value: string | number): string {

@@ -59,6 +59,22 @@ test('an untrusted publisher\'s re-upload is reported, not followed', async () =
   assert.deepEqual(results.filter(needsPerson).map((r) => r.path), ['x.gguf']);
 });
 
+test('a file block in another key order is still pinned, keeping CRLF', async () => {
+  const text = `{\r\n  "updatedAt": "2026-12-01T00:00:00Z",\r\n  "trustedPublishers": [\r\n    "ggml-org"\r\n  ],\r\n  "recipes": [\r\n    {\r\n      "id": "a",\r\n      "files": [\r\n        {\r\n          "sha256": "${sha('a')}",\r\n          "size": 10,\r\n          "saveAs": "m.gguf",\r\n          "path": "m.gguf",\r\n          "repo": "ggml-org/M-GGUF-old",\r\n          "role": "model"\r\n        }\r\n      ]\r\n    }\r\n  ]\r\n}\r\n`;
+  const catalog = JSON.parse(text);
+  const results = await checkCatalog(catalog, { fetchImpl: fakeHub({
+    'ggml-org/M-GGUF-old': 401,
+    'ggml-org/M-GGUF': [['m.gguf', 11, sha('d')]],
+  }) });
+  assert.equal(results[0].state, 'moved');
+  const fixed = applyFixes(text, catalog, results, new Date('2026-12-12T01:02:03.456Z'));
+  assert.equal(fixed.changed, 1);
+  const doc = JSON.parse(fixed.text);
+  assert.deepEqual([doc.recipes[0].files[0].repo, doc.recipes[0].files[0].size], ['ggml-org/M-GGUF', 11]);
+  assert.equal(doc.updatedAt, '2026-12-12T01:02:03Z');
+  assert.ok(!/[^\r]\n/.test(fixed.text), 'CRLF line endings are kept');
+});
+
 test('Hugging Face trouble is not mistaken for a missing file', async () => {
   const catalog = JSON.parse(catalogText);
   const results = await checkCatalog(catalog, { fetchImpl: fakeHub({ 'ggml-org/M-GGUF-old': 503, 'someone/X-GGUF': 429 }) });

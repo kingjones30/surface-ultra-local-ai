@@ -47,12 +47,19 @@ function sha256File(file: string): Promise<string> {
   });
 }
 
-function fetchTo(url: string, part: string, log: (line: string) => void, redirects = 0, progress: Progress = noProgress): Promise<void> {
+function fetchTo(url: string, part: string, log: (line: string) => void, redirects = 0, progress: Progress = noProgress, stallMs = 60_000): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!downloadUrlAllowed(url)) { reject(new Error('That engine address is not allowed.')); return; }
     const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
     const lib = url.startsWith('https:') ? https : http;
     const req = lib.get(url, { headers: have ? { Range: `bytes=${have}-` } : {} }, (res) => {
+      if (res.statusCode === 416 && have > 0) {
+        // The server will not resume this partial (the file behind the link changed): start it again.
+        res.resume();
+        try { fs.rmSync(part, { force: true }); } catch { /* already gone */ }
+        resolve(fetchTo(url, part, log, redirects, progress, stallMs));
+        return;
+      }
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirects > 5) { reject(new Error('Too many redirects')); return; }
@@ -90,11 +97,14 @@ function fetchTo(url: string, part: string, log: (line: string) => void, redirec
       out.on('error', reject);
       res.on('error', reject);
     });
+    // A dropped connection delivers nothing: stop it so the install fails with a resume message instead of hanging.
+    // The .part file stays, so trying again resumes from where it stopped.
+    req.setTimeout(stallMs, () => req.destroy(new Error(`The engine download stalled for ${Math.round(stallMs / 1000)} s with no data. Check the internet connection, then try again; it resumes.`)));
     req.on('error', reject);
   });
 }
 
-async function install(dir: string, source: EngineSource, log: (line: string) => void, progress: Progress): Promise<EngineResult> {
+async function install(dir: string, source: EngineSource, log: (line: string) => void, progress: Progress, stallMs: number): Promise<EngineResult> {
   const failed = (error: string): EngineResult => { progress({ phase: 'failed', percent: null, totalMB: null }); return { ok: false, error }; };
   if (!downloadUrlAllowed(source.url)) return failed('That engine address is not allowed.');
   if (!/^[0-9a-f]{64}$/i.test(source.sha256 || '')) return failed('The engine download has no SHA-256, so it was not used.');
@@ -103,7 +113,7 @@ async function install(dir: string, source: EngineSource, log: (line: string) =>
     const zip = path.join(dir, 'engine.zip');
     const part = `${zip}.part`;
     log(`Installing the AI engine in ${dir}.`);
-    await fetchTo(source.url, part, log, 0, progress);
+    await fetchTo(source.url, part, log, 0, progress, stallMs);
     log('Checking the engine download (SHA-256).');
     progress({ phase: 'check', percent: 100, totalMB: null });
     const got = await sha256File(part);
@@ -127,7 +137,7 @@ const inFlight = new Map<string, Promise<EngineResult>>();
 const listeners = new Map<string, Set<Progress>>();
 
 /** Downloads, checks and unpacks the engine. Calls for the same folder while one runs share it (and its progress). */
-export function installEngine(dir: string, source: EngineSource, log: (line: string) => void, progress: Progress = noProgress): Promise<EngineResult> {
+export function installEngine(dir: string, source: EngineSource, log: (line: string) => void, progress: Progress = noProgress, opts: { stallMs?: number } = {}): Promise<EngineResult> {
   const key = path.resolve(dir).toLowerCase();
   const watchers = listeners.get(key) ?? new Set<Progress>();
   watchers.add(progress);
@@ -135,15 +145,15 @@ export function installEngine(dir: string, source: EngineSource, log: (line: str
   const running = inFlight.get(key);
   if (running) return running;
   const fanOut: Progress = (p) => { for (const watcher of listeners.get(key) ?? []) watcher(p); };
-  const job = install(dir, source, log, fanOut).finally(() => { inFlight.delete(key); listeners.delete(key); });
+  const job = install(dir, source, log, fanOut, opts.stallMs ?? 60_000).finally(() => { inFlight.delete(key); listeners.delete(key); });
   inFlight.set(key, job);
   return job;
 }
 
 /** The engine is there, or it is installed now from `source`. Without a source the error says what to do. */
-export async function ensureEngine(dir: string, source: EngineSource | null, log: (line: string) => void, progress: Progress = noProgress): Promise<EngineResult> {
+export async function ensureEngine(dir: string, source: EngineSource | null, log: (line: string) => void, progress: Progress = noProgress, opts: { stallMs?: number } = {}): Promise<EngineResult> {
   if (enginePresent(dir)) return { ok: true, installed: false };
   if (!source || !source.url) return { ok: false, error: engineNotPublishedMessage(dir) };
   log(`The AI engine is not installed yet, so it is being installed first. This happens once.`);
-  return installEngine(dir, source, log, progress);
+  return installEngine(dir, source, log, progress, opts);
 }

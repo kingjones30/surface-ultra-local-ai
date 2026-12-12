@@ -959,6 +959,24 @@ describe('runGates', () => {
     });
   });
 
+  it('tells the agent to retry when the Copilot database is locked by a writer', async () => {
+    await session({ copilot: 'match' }, async ({ world }) => {
+      const dbPath = path.join(world.home, '.copilot', 'data.db');
+      const writer = new DatabaseSync(dbPath);
+      writer.exec('BEGIN EXCLUSIVE');
+      try {
+        const report = await runGates('fixture', { gates: ['copilot'] });
+        expect(byId(report, 'copilot').status).toBe('fail');
+        expect(byId(report, 'copilot').detail).toMatch(/try run_gates again/);
+      } finally {
+        writer.exec('ROLLBACK');
+        writer.close();
+      }
+      const report = await runGates('fixture', { gates: ['copilot'] });
+      expect(byId(report, 'copilot').status).toBe('pass');
+    });
+  });
+
   it('stops early when a prerequisite has not passed', async () => {
     await session({
       handler: (req, _body, res) => {

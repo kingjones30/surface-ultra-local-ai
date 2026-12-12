@@ -121,8 +121,14 @@ export function applyFixes(text, catalog, results, now = new Date()) {
       'g',
     );
     const next = out.replace(block, (_m, a, b, c, d) => `${a}"${r.fix.repo}"${b}"${r.fix.path}"${c}${r.fix.size}${d}"${r.fix.sha256}"`);
-    if (next === out) continue; // the file block is not in the usual key order: left for a person
-    out = next;
+    if (next === out) {
+      // The file block is not in the usual key order: parse and patch the entry instead of leaving it for a person.
+      const patched = patchJsonEntry(out, file, r.fix);
+      if (!patched) continue;
+      out = patched;
+    } else {
+      out = next;
+    }
     for (const same of results) {
       const f = fileOf(same);
       if (f && f.repo === file.repo && f.path === file.path && f.saveAs === file.saveAs && f.size === file.size && f.sha256 === file.sha256) { same.applied = true; changed += 1; }
@@ -135,6 +141,26 @@ export function applyFixes(text, catalog, results, now = new Date()) {
       : out.replace(/^\{(\r?\n)/, `{$1  "updatedAt": "${stamp}",$1`);
   }
   return { text: out, changed };
+}
+
+/** Backup patch for a file block the pin regex cannot match (keys in another order): parse the catalog, update
+ * every entry that names this exact file, and reserialize with the file's own line endings. Null when it cannot. */
+function patchJsonEntry(text, file, fix) {
+  let doc;
+  try { doc = JSON.parse(text); } catch { return null; }
+  let hit = false;
+  for (const recipe of doc.recipes ?? []) {
+    for (const f of recipe.files ?? []) {
+      if (f && f.repo === file.repo && f.path === file.path && f.saveAs === file.saveAs
+        && Number(f.size) === Number(file.size) && String(f.sha256) === String(file.sha256)) {
+        f.repo = fix.repo; f.path = fix.path; f.size = fix.size; f.sha256 = fix.sha256;
+        hit = true;
+      }
+    }
+  }
+  if (!hit) return null;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  return `${JSON.stringify(doc, null, 2).replaceAll('\n', eol)}${eol}`;
 }
 
 /** True when a result still needs a person after --write. */

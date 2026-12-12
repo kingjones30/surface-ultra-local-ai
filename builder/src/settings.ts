@@ -34,12 +34,34 @@ export function repoRoot(): string {
  * has saved one (a newer catalog from the project's main branch, so a recipe whose files moved is fixed without a
  * reinstall), else recipes/catalog.json.
  */
+/** The live copy wins only when it still has the shape every reader needs: recipes with ids, each with files
+ * that name a download size and a SHA-256. A corrupt copy falls back to the bundled list instead of failing later
+ * steps with a cryptic error (same rule as Get-CatalogPath in scripts/common.ps1). */
+function catalogShapeOk(doc: unknown): boolean {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+  const recipes = (doc as { recipes?: unknown }).recipes;
+  if (!Array.isArray(recipes) || recipes.length === 0) return false;
+  return recipes.every((recipe) => {
+    if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) return false;
+    const entry = recipe as { id?: unknown; files?: unknown };
+    if (typeof entry.id !== 'string' || !entry.id) return false;
+    if (!Array.isArray(entry.files) || entry.files.length === 0) return false;
+    return entry.files.every((file) => {
+      if (!file || typeof file !== 'object' || Array.isArray(file)) return false;
+      const item = file as { saveAs?: unknown; size?: unknown; sha256?: unknown };
+      return typeof item.saveAs === 'string' && !!item.saveAs
+        && typeof item.size === 'number' && item.size > 0
+        && typeof item.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(item.sha256);
+    });
+  });
+}
+
 export function catalogPathFor(root: string): string {
   const live = path.join(root, 'config', 'live-catalog.json');
   try {
-    const doc = JSON.parse(fs.readFileSync(live, 'utf8').replace(/^﻿/, '')) as { recipes?: unknown };
-    if (Array.isArray(doc.recipes) && doc.recipes.length > 0) return live;
-  } catch { /* none, or unreadable: the bundled list */ }
+    const doc = JSON.parse(fs.readFileSync(live, 'utf8').replace(/^﻿/, '')) as unknown;
+    if (catalogShapeOk(doc)) return live;
+  } catch { /* none, unreadable, or broken: the bundled list */ }
   return path.join(root, 'recipes', 'catalog.json');
 }
 
@@ -98,7 +120,8 @@ export function loadCatalog(s: Settings = loadSettings()): Catalog {
 
 export function getRecipe(id: RecipeId, s: Settings = loadSettings()): CatalogRecipe {
   const r = loadCatalog(s).recipes.find((x) => x.id === id);
-  if (!r) throw new Error(`No recipe named '${id}' in recipes/catalog.json`);
+  // Name the list that was actually searched: with a live pin active it is config/live-catalog.json, not the bundled one.
+  if (!r) throw new Error(`No recipe named '${id}' in ${s.catalogPath.endsWith('live-catalog.json') ? 'config/live-catalog.json' : 'recipes/catalog.json'}`);
   return r;
 }
 

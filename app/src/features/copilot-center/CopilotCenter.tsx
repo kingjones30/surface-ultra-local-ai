@@ -62,15 +62,15 @@ export function CopilotCenter() {
   const remove = async (id: string) => {
     setBusy(id);
     try {
-      const result = await invoke<{ ok: boolean; error?: string }>('copilot-center:remove', id);
-      setNotice(result.ok ? copy.removed : (result.error ?? copy.closeFirst));
+      const result = await invoke<{ ok: boolean; error?: string; reopened?: boolean }>('copilot-center:remove', id);
+      setNotice(result.ok ? (result.reopened === false ? copy.reopenedFail : copy.removed) : (result.error ?? copy.closeFirst));
       await load();
     } finally { setBusy(''); }
   };
 
   const repairAll = () => shell.run('copilot', async () => {
-    const result = await invoke<{ ok: boolean; error?: string }>('copilot-center:repair-all');
-    setNotice(result.ok ? copy.repairDone : (result.error ?? copy.closeFirst));
+    const result = await invoke<{ ok: boolean; error?: string; reopened?: boolean }>('copilot-center:repair-all');
+    setNotice(result.ok ? (result.reopened === false ? copy.reopenedFail : copy.repairDone) : (result.error ?? copy.closeFirst));
     await load();
     if (result.ok) shell.markCopilotConnected();
   });
@@ -78,8 +78,8 @@ export function CopilotCenter() {
   const addTool = async (id: string) => {
     setBusy(id);
     try {
-      const result = await invoke<{ ok: boolean; error?: string; changed?: boolean }>('copilot-center:mcp-add', id);
-      setNotice(result.ok ? (result.changed ? copy.added : copy.kept) : (result.error ?? copy.closeFirst));
+      const result = await invoke<{ ok: boolean; error?: string; changed?: boolean; reopened?: boolean }>('copilot-center:mcp-add', id);
+      setNotice(result.ok ? (result.reopened === false ? copy.reopenedFail : result.changed ? copy.added : copy.kept) : (result.error ?? copy.closeFirst));
       await load();
     } finally { setBusy(''); }
   };
