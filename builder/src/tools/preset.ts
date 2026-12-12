@@ -100,6 +100,31 @@ function sameIniValue(ini: string, value: unknown): boolean {
   return text === String(value);
 }
 
+/**
+ * Entries the presets writer emits for one recipe: the catalog preset first, then
+ * overrides replacing the same key or appending new ones. When the effective reasoning
+ * is off, reasoning-effort is left out: the engine answers HTTP 500 to thinking off
+ * next to an effort. Mirrors Get-RecipePresetEntries in scripts/common.ps1.
+ */
+export function effectivePresetEntries(
+  catalogPreset: Record<string, unknown>,
+  overrides: Record<string, unknown>,
+): [string, unknown][] {
+  const entries: [string, unknown][] = [];
+  const written = new Set<string>();
+  for (const [name, value] of Object.entries(catalogPreset)) {
+    entries.push([name, name in overrides ? overrides[name] : value]);
+    written.add(name);
+  }
+  for (const [name, value] of Object.entries(overrides)) {
+    if (written.has(name) || value === null || value === undefined) continue;
+    entries.push([name, value]);
+  }
+  const reasoning = entries.find(([name]) => name === 'reasoning')?.[1];
+  if (reasoning === 'off') return entries.filter(([name]) => name !== 'reasoning-effort');
+  return entries;
+}
+
 /** True when overrides.json is not already reflected in config/local-models.ini. */
 export function overridesDifferFromIni(settings: Settings = loadSettings()): boolean {
   if (!fs.existsSync(settings.overridesPath)) return false;
@@ -117,11 +142,23 @@ export function overridesDifferFromIni(settings: Settings = loadSettings()): boo
   for (const recipeId of recipeIds) {
     const values = overrides[recipeId];
     if (!isPlain(values)) return true;
+    let catalogPreset: Record<string, unknown>;
+    try {
+      catalogPreset = getRecipe(recipeId, settings).preset as Record<string, unknown>;
+    } catch {
+      return true;
+    }
+    const expected = new Map(effectivePresetEntries(catalogPreset, values));
     const section = sections[recipeId] ?? {};
-    for (const [key, value] of Object.entries(values)) {
+    for (const key of Object.keys(values)) {
+      // The writer leaves this out (an effort next to thinking off): not a difference.
+      if (!expected.has(key)) continue;
+      const value = expected.get(key);
       if (value === null || value === undefined) continue;
       if (!(key in section) || !sameIniValue(section[key], value)) return true;
     }
+    // The writer never emits an effort next to thinking off, so one in the file is stale.
+    if (expected.get('reasoning') === 'off' && 'reasoning-effort' in section) return true;
   }
   return false;
 }

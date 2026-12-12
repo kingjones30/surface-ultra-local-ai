@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readJournal } from '../src/journal.js';
 import { getRecipe, loadSettings } from '../src/settings.js';
 import { checkPc, describeEngine, modelBudgetGB, parseNvidiaSmiCsv } from '../src/tools/check-pc.js';
-import { overridesDifferFromIni, getPreset, setPresetValue } from '../src/tools/preset.js';
+import { overridesDifferFromIni, effectivePresetEntries, getPreset, setPresetValue } from '../src/tools/preset.js';
 import { readLog } from '../src/tools/read-log.js';
 import { downloadRecipe, listRecipes } from '../src/tools/recipes.js';
 import { backupFileFromOutput, newestBackupSince } from '../src/tools/register-copilot.js';
@@ -172,6 +172,35 @@ describe('overrides compared with the ini', () => {
     expect(overridesDifferFromIni()).toBe(true);
 
     fs.writeFileSync(settings.overridesPath, '{', 'utf8');
+    expect(overridesDifferFromIni()).toBe(true);
+  });
+
+  it('leaves reasoning-effort out of the written preset when thinking is off', () => {
+    const settings = loadSettings();
+    // The real Qwen4 fast preset: thinking on with a low effort.
+    const recipe = getRecipe('qwen4-35b-a3b-fast', settings);
+    expect(recipe.preset['reasoning']).toBe('on');
+    expect(recipe.preset['reasoning-effort']).toBe('low');
+    const preset = recipe.preset as Record<string, unknown>;
+    const off = new Map(effectivePresetEntries(preset, { reasoning: 'off' }));
+    expect(off.get('reasoning')).toBe('off');
+    expect(off.has('reasoning-effort')).toBe(false);
+    const overrideOnly = new Map(effectivePresetEntries({ reasoning: 'off' }, { 'reasoning-effort': 'low' }));
+    expect(overrideOnly.has('reasoning-effort')).toBe(false);
+    const on = new Map(effectivePresetEntries(preset, { temp: 0.5 }));
+    expect(on.get('reasoning-effort')).toBe('low');
+  });
+
+  it('matches a presets file the writer produced for thinking off', () => {
+    const settings = loadSettings();
+    fs.writeFileSync(settings.overridesPath, JSON.stringify({
+      'qwen4-35b-a3b-fast': { reasoning: 'off', 'reasoning-effort': 'low' },
+    }) + '\n', 'utf8');
+    const ini = path.join(settings.configDir, 'local-models.ini');
+    fs.writeFileSync(ini, '[qwen4-35b-a3b-fast]\nreasoning = off\n', 'utf8');
+    expect(overridesDifferFromIni()).toBe(false);
+    // A stale effort next to thinking off still needs a rewrite.
+    fs.writeFileSync(ini, '[qwen4-35b-a3b-fast]\nreasoning = off\nreasoning-effort = low\n', 'utf8');
     expect(overridesDifferFromIni()).toBe(true);
   });
 });
@@ -490,6 +519,29 @@ describe('powershell scripts', () => {
     expect(presentAgain).toMatch(/ctx-size = 131072(\.0)?/);
     expect(presentAgain).toMatch(/temp = 1(\.0)?/);
     expect(presentAgain).not.toMatch(/flash-attn/);
+  }, 40_000);
+
+  it('writes thinking off without the effort to local-models.ini', async () => {
+    // The real Qwen4 fast preset: thinking on with a low effort.
+    fs.writeFileSync(path.join(root, 'recipes', 'catalog.json'), JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'qwen4-35b-a3b-fast',
+        files: [{ role: 'model', saveAs: 'qwen4.bin' }],
+        preset: { 'ctx-size': 262144, reasoning: 'on', 'reasoning-effort': 'low', temp: 1 },
+      }],
+    }), 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'qwen4.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'config', 'overrides.json'), JSON.stringify({
+      'qwen4-35b-a3b-fast': { reasoning: 'off' },
+    }), 'utf8');
+
+    const first = await runIni(root);
+    expect(first.code).toBe(0);
+    const iniPath = path.join(root, 'config', 'local-models.ini');
+    const ini = fs.readFileSync(iniPath, 'ascii');
+    expect(ini).toMatch(/reasoning = off/);
+    expect(ini).not.toMatch(/reasoning-effort/);
   }, 40_000);
 
   it('decodes powershell output and stops a script that exceeds its timeout', async () => {

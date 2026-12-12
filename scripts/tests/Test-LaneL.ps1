@@ -150,6 +150,61 @@ try {
 } finally {
     Remove-Work $userWork
 }
+
+Write-Host "Thinking off drops the effort"
+$thinkWork = New-Work
+try {
+    $models = Join-Path $thinkWork 'models'
+    $config = Join-Path $thinkWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $thinkWork 'logs') | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'qwen4.bin') -Value 'x' -Encoding ascii
+    # The real Qwen4 fast preset: thinking on with a low effort.
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{}
+        recipes = @(
+            [pscustomobject]@{
+                id = 'qwen4-35b-a3b-fast'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'qwen4.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 262144; 'reasoning' = 'on'; 'reasoning-effort' = 'low'; temp = 1.0 }
+            },
+            [pscustomobject]@{
+                id = 'qwen3.8-27b-fast'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'qwen4.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 131072; 'reasoning' = 'off'; temp = 0.7 }
+            }
+        )
+    }
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $thinkWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+        CatalogPath = (Join-Path $thinkWork 'catalog.json')
+        RepoRoot = $thinkWork
+    }
+    # Overriding reasoning to off leaves the catalog effort out of the presets file.
+    @{ 'qwen4-35b-a3b-fast' = @{ 'reasoning' = 'off' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
+    if ($fast -match 'reasoning = off' -and $fast -notmatch 'reasoning-effort') { Pass 'thinking off drops the catalog effort' } else { Fail 'thinking off drops the catalog effort' $fast }
+    # An override-only effort next to a catalog off is dropped too.
+    @{ 'qwen3.8-27b-fast' = @{ 'reasoning-effort' = 'low' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast38 = ($ini -split '\[qwen3.8-27b-fast\]')[1]
+    if ($fast38 -match 'reasoning = off' -and $fast38 -notmatch 'reasoning-effort') { Pass 'thinking off drops the override effort' } else { Fail 'thinking off drops the override effort' $fast38 }
+    # Thinking on keeps the effort.
+    @{ 'qwen4-35b-a3b-fast' = @{ temp = 0.5 } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
+    if ($fast -match 'reasoning-effort = low') { Pass 'thinking on keeps the effort' } else { Fail 'thinking on keeps the effort' $fast }
+} catch {
+    Fail 'thinking off drops the effort' $_.Exception.Message
+} finally {
+    Remove-Work $thinkWork
+}
 try {
     $env:SURFACE_ULTRA_ROUTERPORT = 'abc'
     # Get-SurfaceUltraSettings is a plain function, so -WarningVariable is not honored; read the warning stream instead.

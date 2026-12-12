@@ -420,6 +420,16 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
             $entries += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value }
         }
     }
+    # The engine answers HTTP 500 to thinking off next to an effort ("Conflicting thinking
+    # settings"), so an effective reasoning of off never carries reasoning-effort along,
+    # whatever the catalog or the overrides say.
+    $effectiveReasoning = $null
+    foreach ($entry in $entries) {
+        if ($entry.Name -eq 'reasoning') { $effectiveReasoning = $entry.Value }
+    }
+    if ([string]$effectiveReasoning -eq 'off') {
+        $entries = @($entries | Where-Object { $_.Name -ne 'reasoning-effort' })
+    }
     return $entries
 }
 
