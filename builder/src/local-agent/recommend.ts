@@ -1,5 +1,5 @@
 // "Recommended for this PC": among recipes that fit this PC's model budget at the
-// builder's minCtx, agent-verified first, then guided-verified, by score.
+// builder's minCtx, best measured score first (each recipe in its better mode).
 //
 // A recipe is verified only when its catalog `builder` record is filled from measured
 // `builder-eval` runs. Unmeasured recipes are never recommended; the UI says so.
@@ -35,10 +35,16 @@ export function scoreRatio(score: string | undefined): number | null {
   return got / total;
 }
 
-function entryScore(builder: BuilderRecord | undefined): { mode: 'agent' | 'guided'; score: string; ratio: number } | null {
+/**
+ * The mode a recipe's measured builder-eval scores support: the higher-scoring of
+ * agent and guided, agent on a tie (it can also handle failures the fix table does
+ * not list). Null when neither is measured. Auto mode and the ranking both use it,
+ * so a model never runs in its weaker mode just because the other one was measured.
+ */
+export function bestBuilderMode(builder: BuilderRecord | undefined): { mode: 'agent' | 'guided'; score: string; ratio: number } | null {
   const agent = scoreRatio(builder?.agent?.score);
-  if (agent !== null) return { mode: 'agent', score: builder?.agent?.score?.trim() ?? '', ratio: agent };
   const guided = scoreRatio(builder?.guided?.score);
+  if (agent !== null && (guided === null || agent >= guided)) return { mode: 'agent', score: builder?.agent?.score?.trim() ?? '', ratio: agent };
   if (guided !== null) return { mode: 'guided', score: builder?.guided?.score?.trim() ?? '', ratio: guided };
   return null;
 }
@@ -53,7 +59,7 @@ export function recommendBuilders(recipes: RecommendInput[], budget: GpuBudget |
   const byId = new Map(recipes.map((r) => [r.id, r]));
   const out: Recommended[] = [];
   for (const recipe of recipes) {
-    const scored = entryScore(recipe.builder);
+    const scored = bestBuilderMode(recipe.builder);
     if (!scored) continue;
     if (recipe.editionOf) {
       const full = byId.get(recipe.editionOf);
@@ -64,7 +70,7 @@ export function recommendBuilders(recipes: RecommendInput[], budget: GpuBudget |
     if (fit.status === 'too-big' || fit.status === 'unknown' || fit.needGB === null) continue;
     out.push({ id: recipe.id, mode: scored.mode, score: scored.score, ratio: scored.ratio, context: fit.context, needGB: fit.needGB });
   }
-  // Agent-verified first, then guided-verified, each by score ratio, then by id.
-  out.sort((a, b) => (a.mode === b.mode ? (b.ratio - a.ratio || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) : a.mode === 'agent' ? -1 : 1));
+  // Best score first; on a tie agent before guided, then by id.
+  out.sort((a, b) => b.ratio - a.ratio || (a.mode === b.mode ? 0 : a.mode === 'agent' ? -1 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return out;
 }

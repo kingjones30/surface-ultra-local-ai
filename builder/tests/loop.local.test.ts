@@ -268,8 +268,8 @@ describe('runBuild local menu round trip (unsandboxed, fake router)', () => {
 });
 
 describe('builder mode', () => {
-  it('resolves auto to guided until a catalog record verifies agent', () => {
-    // Recipes now carry guided scores, but only an agent score flips auto to agent.
+  it('resolves auto to the better measured mode, guided when only guided is measured', () => {
+    // An agent score flips auto to agent only when it is at least the guided score (bestBuilderMode).
     expect(resolveBuilderMode('gemma-4-26b-a4b-fast', loadSettings())).toBe('guided');
     expect(resolveBuilderMode('no-such-recipe', loadSettings())).toBe('guided');
   });

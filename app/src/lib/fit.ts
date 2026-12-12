@@ -117,9 +117,9 @@ export function builderRunContext(recipe: FitRecipe & { builder?: BuilderMarkLik
 }
 
 /**
- * Rank measured builders that fit the budget at their builder context. Agent-verified
- * first, then guided-verified, each by score. Editions show only where their full
- * recipe does not fit at full context.
+ * Rank measured builders that fit the budget at their builder context, best measured
+ * score first, each recipe in its better mode (agent on a tie, as auto mode picks).
+ * Editions show only where their full recipe does not fit at full context.
  */
 export function recommendBuilders(recipes: BuilderRecommendInput[], budget: GpuBudget | null): BuilderRecommended[] {
   if (!budget) return [];
@@ -128,7 +128,7 @@ export function recommendBuilders(recipes: BuilderRecommendInput[], budget: GpuB
   for (const recipe of recipes) {
     const agent = builderScoreRatio(recipe.builder?.agent?.score);
     const guided = builderScoreRatio(recipe.builder?.guided?.score);
-    const scored = agent !== null
+    const scored = agent !== null && (guided === null || agent >= guided)
       ? { mode: 'agent' as const, score: recipe.builder?.agent?.score?.trim() ?? '', ratio: agent }
       : guided !== null
         ? { mode: 'guided' as const, score: recipe.builder?.guided?.score?.trim() ?? '', ratio: guided }
@@ -143,6 +143,6 @@ export function recommendBuilders(recipes: BuilderRecommendInput[], budget: GpuB
     if (fit.status === 'too-big' || fit.status === 'unknown' || fit.needGB === null) continue;
     out.push({ id: recipe.id, mode: scored.mode, score: scored.score, ratio: scored.ratio, context: fit.context, needGB: fit.needGB });
   }
-  out.sort((a, b) => (a.mode === b.mode ? (b.ratio - a.ratio || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) : a.mode === 'agent' ? -1 : 1));
+  out.sort((a, b) => b.ratio - a.ratio || (a.mode === b.mode ? 0 : a.mode === 'agent' ? -1 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return out;
 }

@@ -6,6 +6,7 @@ import { buildPrompt } from '../copilot/prompt.js';
 import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch, sandboxStartRefused, sandboxStartSummary } from '../mxc/decision.js';
 import { previewIsolation } from '../mxc/runtime.js';
 import { setToolStrictSpeed } from '../tools/run-gates.js';
+import { bestBuilderMode } from '../local-agent/recommend.js';
 import { matchFixes } from '../local-agent/fixes.js';
 import { runAgentAttempt, type AgentRunRequest } from '../local-agent/agentRun.js';
 import { runLocalAttempt, verifyBuilderModel, type LocalAgentDeps } from '../local-agent/run.js';
@@ -63,12 +64,12 @@ export function setupFailureReport(recipe: RecipeId, id: 'files' | 'router', det
   };
 }
 
-/** `auto` = agent when the builder recipe's catalog record says agent is verified, else guided. */
+/** `auto` = the mode with the better measured builder-eval score in the builder recipe's catalog record (agent on a tie), else guided. */
 export function resolveBuilderMode(builderModel: string, settings: ReturnType<typeof loadSettings>): 'agent' | 'guided' {
   if (settings === undefined) return 'guided';
   try {
     const entry = getRecipe(builderModel, settings);
-    return entry.builder?.agent ? 'agent' : 'guided';
+    return bestBuilderMode(entry.builder)?.mode ?? 'guided';
   } catch {
     return 'guided';
   }

@@ -143,8 +143,8 @@ export interface BuildOptions {
   builderModel?: string;
   /**
    * Which local protocol to use with `builderModel`: `agent` (the same tools Copilot
-   * gets), `guided` (one small question at a time), or `auto` (agent when the builder
-   * recipe's catalog record says agent is verified, else guided). Default `auto`.
+   * gets), `guided` (one small question at a time), or `auto` (the mode with the better
+   * measured score in the builder recipe's catalog record, agent on a tie, else guided). Default `auto`.
    */
   builderMode?: 'agent' | 'guided' | 'auto';
   maxAttempts: number;      // per failing gate set, default 5

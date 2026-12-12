@@ -22,8 +22,8 @@ super-ultra-build builder-eval --model <id> [--recipe <id>] [--mode guided|agent
 
 run    Set up a recipe. Copilot may change presets only through the builder MCP tools. runGates() decides what passed.
 run with --builder-model  Repair with a local builder model instead of Copilot: --builder-mode agent (the same tools
-       Copilot gets), guided (one small question at a time), or auto (agent when the builder recipe's catalog record
-       says agent is verified, else guided). Cannot combine with --local-agent.
+       Copilot gets), guided (one small question at a time), or auto (the mode with the better measured score in the
+       builder recipe's catalog record, agent on a tie, else guided). Cannot combine with --local-agent.
 gates  Run runGates once and print the report.
 builder-eval  Replay recorded failure scenarios against a live model and score whether it picks the right action.
 --local-agent  Use the router as the Copilot model. --model must be the same recipe id.

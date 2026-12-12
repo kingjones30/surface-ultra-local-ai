@@ -250,7 +250,7 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
   const [builderMode, setBuilderMode] = useState<'agent' | 'guided' | 'auto'>('auto');
   const [pcBudget, setPcBudget] = useState<GpuBudget | null>(null);
   const downloadedIds = useMemo(() => new Set(downloaded.map((recipe) => recipe.id)), [downloaded]);
-  // Measured builders first (agent-verified, then guided-verified, by score); the rest say so honestly.
+  // Measured builders first (best measured score, each in its better mode); the rest say so honestly.
   const recommended = useMemo(() => recommendBuilders(recipes, pcBudget), [recipes, pcBudget]);
   const recommendedIds = useMemo(() => new Set(recommended.map((r) => r.id)), [recommended]);
   const verified = useMemo(() => recommended.map((r) => recipes.find((x) => x.id === r.id)!).filter(Boolean), [recommended, recipes]);

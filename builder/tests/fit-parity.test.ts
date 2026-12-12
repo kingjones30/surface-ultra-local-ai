@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gpuBudget, memoryAt, recipeContext, recipeFit } from '../src/local-agent/fit.js';
 import { builderContext, fitsTogether, needAt } from '../src/local-agent/modelSwap.js';
-import { recommendBuilders, scoreRatio } from '../src/local-agent/recommend.js';
+import { bestBuilderMode, recommendBuilders, scoreRatio } from '../src/local-agent/recommend.js';
 
 describe('builder fit mirror', () => {
   it('matches the 64 GB test PC (40,960 MiB dedicated, 24.4 GB seen by Windows)', () => {
@@ -55,15 +55,20 @@ describe('recommended builders', () => {
     expect(scoreRatio('13 of 12')).toBeNull();
   });
 
-  it('ranks agent-verified first, then guided-verified, by score', () => {
+  it('ranks by the best measured score, each recipe in its better mode', () => {
     const budget = gpuBudget('40960 MiB', 24.4)!;
     const out = recommendBuilders([
       mk('guided-high', { guided: { score: '12 of 12' } }),
       mk('agent-low', { agent: { score: '6 of 12' } }),
+      mk('both-guided-wins', { guided: { score: '10 of 12' }, agent: { score: '8 of 12' } }),
+      mk('both-tie', { guided: { score: '9 of 12' }, agent: { score: '9 of 12' } }),
       mk('plain'),
     ], budget);
-    expect(out.map((r) => r.id)).toEqual(['agent-low', 'guided-high']);
-    expect(out[0].mode).toBe('agent');
+    expect(out.map((r) => r.id)).toEqual(['guided-high', 'both-guided-wins', 'both-tie', 'agent-low']);
+    expect(out.map((r) => r.mode)).toEqual(['guided', 'guided', 'agent', 'agent']);
+    expect(bestBuilderMode({ guided: { score: '19 of 23' }, agent: { score: '20 of 23' } })?.mode).toBe('agent');
+    expect(bestBuilderMode({ guided: { score: '19 of 23' }, agent: { score: '17 of 23' } })?.mode).toBe('guided');
+    expect(bestBuilderMode({ agent: { score: 'not measured' } })).toBeNull();
   });
 
   it('leaves out unmeasured recipes and ones that do not fit at minCtx', () => {
