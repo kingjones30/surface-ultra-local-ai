@@ -92,7 +92,7 @@ function routerMemoryScript(pid: number): string {
   ].join('; ');
 }
 
-async function routerMemory(repoRoot: string): Promise<{ bytes: number | null; reason: string | null }> {
+export async function routerMemory(repoRoot: string): Promise<{ bytes: number | null; reason: string | null }> {
   const pidFile = path.join(repoRoot, 'config', 'router.pid');
   let raw: string;
   try { raw = fs.readFileSync(pidFile, 'utf8').trim(); }

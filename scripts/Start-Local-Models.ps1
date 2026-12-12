@@ -19,6 +19,9 @@ $log = Join-Path $settings.LogDir 'local-models.log'
 # Recipes come from recipes\catalog.json plus config\custom-recipes.json.
 # A custom recipe's files are absolute paths. config\overrides.json values replace the preset for the same key.
 $ready = @(Write-LocalModelsIni $settings $catalog)
+$modes = Get-ModelModes $settings
+$alwaysIds = @($ready | Where-Object { $modes[$_] -eq 'always' })
+$modelsMax = Get-ModelsMax $modes $ready
 if ($ready.Count -eq 0) {
     Write-Host "No recipe has all its files yet, so the presets file has no models. Download one first:" -ForegroundColor Yellow
     Write-Host "  .\scripts\Get-Model.ps1 -List"
@@ -68,7 +71,7 @@ if ($needStart) {
     # (it can load models). Desktop apps call it directly, which CORS does not affect.
     # --no-cors-credentials: no cookies or auth headers cross origins (the router uses none).
     # --no-slots: /slots would show the text of every conversation in the router's slots; nothing here uses it.
-    $routerArgs = @('--host', $settings.ListenAddress, '--port', "$($settings.RouterPort)", '--models-preset', $settings.PresetPath, '--models-max', '1', '--cors-origins', 'localhost', '--no-cors-credentials', '--no-slots')
+    $routerArgs = @('--host', $settings.ListenAddress, '--port', "$($settings.RouterPort)", '--models-preset', $settings.PresetPath, '--models-max', "$modelsMax", '--cors-origins', 'localhost', '--no-cors-credentials', '--no-slots')
     Write-Host "Starting the local model router on $($settings.ListenAddress):$($settings.RouterPort) ..."
     # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
     $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru
@@ -91,6 +94,45 @@ if ($needStart) {
     }
     Write-Host "Router ready: $base/v1 (PID $($proc.Id)). Models:" -ForegroundColor Green
     (Invoke-RestMethod "$base/models").data | Where-Object { $_.id -notmatch '/' } | ForEach-Object { Write-Host "  $($_.id)" }
+}
+
+# Always-on models load now and stay loaded: --models-max above leaves them their own slots, so a swap load
+# never pushes one out. Before one loads, a model that needs more than the free GPU memory asks the AI services
+# to unload their idle models first (the GPU and NPU share one memory pool on this PC, and the services' models
+# reload on their next request).
+$budget = $null
+if ($settings.AutoFit) { $budget = Get-GpuMemoryBudget $settings }
+foreach ($id in $alwaysIds) {
+    $state = Get-LoadedModelState $settings $id
+    if ($state -eq 'loaded') { continue }
+    $recipe = $catalog.recipes | Where-Object { $_.id -eq $id } | Select-Object -First 1
+    if ($recipe -and $budget) {
+        $need = (Get-RecipeRunContext $settings $recipe (Get-PresetOverrides $settings) $budget).NeedGB
+        $freeGB = $null
+        try {
+            $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
+            if (Test-Path -LiteralPath $smi) {
+                $freeMiB = & $smi --query-gpu=memory.free --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+                $freeGB = ([double]$freeMiB) * 1048576 / 1e9
+            }
+        } catch { $freeGB = $null }
+        if ($null -ne $need -and $null -ne $freeGB -and $need -gt $freeGB) {
+            Write-Host "$id needs about $need GB and $freeGB GB of GPU memory is free, so the AI services are asked to unload their idle models first."
+            if (Invoke-ServicesUnloadIdle $settings) { Start-Sleep -Milliseconds 500 }
+        }
+    }
+    Write-Host "Loading always-on $id ..."
+    try { Invoke-RestMethod "$base/models/load" -Method Post -ContentType 'application/json' -Body (@{ model = $id } | ConvertTo-Json) | Out-Null } catch {}
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep 1
+        $state = Get-LoadedModelState $settings $id
+    } while (-not (Test-ModelLoadSettled $state) -and $sw.Elapsed.TotalSeconds -lt 300)
+    if ($state -ne 'loaded') {
+        Write-Host "Always-on $id did not load (state: $state). Last log lines ($log):" -ForegroundColor Yellow
+        if (Test-Path $log) { Get-Content $log -Tail 10 }
+    }
+    else { Write-Host ("{0} loaded in {1:N0}s (always on)." -f $id, $sw.Elapsed.TotalSeconds) -ForegroundColor Green }
 }
 
 if ($Model) {

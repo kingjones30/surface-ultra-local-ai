@@ -5,7 +5,7 @@ const SCRIPTS: Record<string, { switches: string[]; values: string[] }> = {
   'Stop-Local-Models.ps1': { switches: [], values: [] },
   'Build-LlamaCpp.ps1': { switches: [], values: [] },
   'Install-Startup.ps1': { switches: ['-Remove'], values: [] },
-  'Add-Copilot-Provider.ps1': { switches: [], values: ['-Recipe'] },
+  'Add-Copilot-Provider.ps1': { switches: ['-Remove'], values: ['-Recipe'] },
   'Setup-NPU.ps1': { switches: ['-AllModels'], values: ['-TensorRtZip'] },
   'Start-AI-Services.ps1': { switches: [], values: [] },
   'Stop-AI-Services.ps1': { switches: [], values: [] },

@@ -549,10 +549,53 @@ function Get-RecipeRunContext($Settings, $Recipe, $Overrides, $Budget) {
     Get-RecipeFit $Recipe $Budget
 }
 
+# Per-model router modes from config\model-modes.json, which the app writes from its settings (the same pattern as
+# config\overrides.json): swap (load on demand, the default), always (load at router start and keep loaded) or iced
+# (parked: left out of the presets, not served and not offered to Copilot). A missing or broken file means every
+# model is in swap mode, so a bad modes file can never hide a model by accident.
+function Get-ModelModes($Settings) {
+    $modes = @{}
+    $path = Join-Path $Settings.ConfigDir 'model-modes.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $modes }
+    try {
+        $raw = Get-Content -LiteralPath $path -Raw
+        if ([string]::IsNullOrWhiteSpace($raw)) { return $modes }
+        if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
+        $doc = $raw | ConvertFrom-Json
+        foreach ($prop in $doc.PSObject.Properties) {
+            if ((Test-RecipeId ([string]$prop.Name)) -and @('swap', 'always', 'iced') -contains [string]$prop.Value) {
+                $modes[[string]$prop.Name] = [string]$prop.Value
+            }
+        }
+    } catch {
+        Write-Warning "Model modes were skipped because config\model-modes.json could not be read. $($_.Exception.Message)"
+    }
+    return $modes
+}
+
+# The router's --models-max for these modes: one loaded slot per always-on model, plus one swap slot, so a swap
+# load can never push an always-on model out.
+function Get-ModelsMax($Modes, $ReadyIds) {
+    $always = @($ReadyIds | Where-Object { $Modes[$_] -eq 'always' }).Count
+    return $always + 1
+}
+
+# Asks the AI services to unload their idle models (they reload on their next request), so a router model that
+# needs the shared GPU/NPU memory can take its turn. True when the services answered; a stopped service is fine.
+function Invoke-ServicesUnloadIdle($Settings) {
+    try {
+        $body = @{ idle_seconds = 0 } | ConvertTo-Json
+        $null = Invoke-RestMethod "$(Get-ServicesBase $Settings)/admin/unload-idle" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 30
+        return $true
+    } catch { return $false }
+}
+
 # Writes config\local-models.ini for recipes whose files all exist. Returns the ready recipe ids. With auto-fit on (the
 # default), a recipe too big for this PC's GPU memory is left out and one that fits only with less context gets it.
+# Iced recipes are left out whatever their files look like.
 function Write-LocalModelsIni($Settings, $Catalog) {
     $overrides = Get-PresetOverrides $Settings
+    $modes = Get-ModelModes $Settings
     $budget = $null
     if ($Settings.AutoFit) { $budget = Get-GpuMemoryBudget $Settings }
     if ($budget) { Write-Host ("Fitting models to this PC: {0} GB of GPU memory, up to {1} GB per model ({2})." -f $budget.UsableGB, $budget.BudgetGB, $budget.Source) }
@@ -572,6 +615,7 @@ function Write-LocalModelsIni($Settings, $Catalog) {
     # from next to the first one, which the 'model' file names.
     $roleKey = @{ model = 'model'; mmproj = 'mmproj'; draft = 'spec-draft-model' }
     foreach ($recipe in $Catalog.recipes) {
+        if ($modes[[string]$recipe.id] -eq 'iced') { continue }
         if (-not (Test-RecipeFilesPresent $Settings $recipe)) { continue }
         $recipeOverrides = $overrides
         $run = Get-RecipeRunContext $Settings $recipe $overrides $budget

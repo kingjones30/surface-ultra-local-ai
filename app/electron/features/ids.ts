@@ -4,7 +4,7 @@ export const FEATURE_IDS = [
   'home', 'router', 'startup', 'chat', 'settings', 'updates', 'update', 'dialog',
   'script', 'shell', 'log', 'window',
   'library', 'copilot-center', 'palette', 'tour',
-  'monitor', 'bench', 'doctor', 'local',
+  'monitor', 'bench', 'doctor', 'local', 'dashboard',
 ] as const;
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
@@ -32,6 +32,7 @@ export const UI_CHANNELS = [
   'log',
   'models:cancel', 'models:delete', 'models:download', 'models:pause', 'models:state',
   'models:get-settings', 'models:set-setting', 'models:thinking-props', 'models:try-settings',
+  'dashboard:engine', 'dashboard:load', 'dashboard:set-mode', 'dashboard:snapshot', 'dashboard:unload',
   'monitor:sample',
   'npu:openTensorRt', 'npu:pickZip', 'npu:setStartup', 'npu:startupStatus', 'npu:state',
   'router:status',

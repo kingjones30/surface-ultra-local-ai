@@ -11,6 +11,8 @@ const settings: Settings = {
   updateChannel: 'stable',
   lastUpdateCheckAt: null,
   copilotConnected: false,
+  modelModes: {},
+  keepInTray: true,
 };
 
 describe('chat screen', () => {
