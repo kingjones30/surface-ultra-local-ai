@@ -26,10 +26,35 @@ if ($ready.Count -eq 0) {
 else { Write-Host "Presets written for: $($ready -join ', ')" }
 
 # --- Start the router, or reuse the one already running ---
-if (Test-RouterRunning $settings) {
-    Write-Host "The local model router is already running at $base/v1."
+$needStart = -not (Test-RouterRunning $settings)
+if (-not $needStart) {
+    # The router reads the presets file when it starts, and again when GET /models?reload=1 asks it to. Ask, so a
+    # model downloaded or changed since it started is listed now. The loaded model stays loaded unless its preset changed.
+    $listed = @()
+    try { $listed = @((Invoke-RestMethod "$base/models?reload=1" -TimeoutSec 60).data | ForEach-Object { [string]$_.id }) } catch {}
+    $missing = @($ready | Where-Object { $listed -notcontains $_ })
+    if ($missing.Count -eq 0) { Write-Host "The local model router is already running at $base/v1. It reloaded the presets file." }
+    else {
+        # An engine without reload support: restart the router, but only one this repo started (Stop-Local-Models.ps1
+        # checks the saved PID runs this repo's presets file). Never stop someone else's server.
+        $owned = $false
+        $savedPid = 0
+        if ((Test-Path -LiteralPath $settings.PidPath) -and [int]::TryParse((Get-Content $settings.PidPath -TotalCount 1).Trim(), [ref]$savedPid)) {
+            $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
+            $owned = $info -and $info.Name -eq 'llama-server.exe' -and (Test-CommandOwnsPreset ([string]$info.CommandLine) $settings.PresetPath)
+        }
+        if ($owned) {
+            Write-Host "The running router does not list $($missing -join ', ') after reloading, so it is being restarted." -ForegroundColor Yellow
+            & (Join-Path $PSScriptRoot 'Stop-Local-Models.ps1') | Out-Host
+            $needStart = $true
+        }
+        else {
+            Write-Host "The router at $base/v1 was not started by these scripts and does not list $($missing -join ', '). Restart it so it reads $($settings.PresetPath), or stop it and run this script again." -ForegroundColor Yellow
+            exit 1
+        }
+    }
 }
-else {
+if ($needStart) {
     foreach ($f in $settings.LlamaServer, $settings.PresetPath) {
         if (-not (Test-Path $f)) { Write-Host "Missing file: $f" -ForegroundColor Red; exit 1 }
     }

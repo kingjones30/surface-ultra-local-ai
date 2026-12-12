@@ -434,6 +434,76 @@ try {
     Remove-Work $loadWork
 }
 
+Write-Host "Running router reloads the presets"
+# A router started before a model was downloaded lists it only after GET /models?reload=1. Start-Local-Models.ps1 must
+# ask, and a router these scripts did not start (no saved PID) must never be stopped, only reported.
+$reloadWork = New-Work
+$reloadPs = $null
+try {
+    Copy-ScriptTree $reloadWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Start-Local-Models.ps1') -Destination (Join-Path $reloadWork 'scripts\Start-Local-Models.ps1')
+    Set-Content -LiteralPath (Join-Path $reloadWork 'models\new.bin') -Value 'x' -Encoding ascii
+    @{
+        defaults = @{}
+        recipes = @(@{ id = 'new-model'; title = 'New'; files = @(@{ role = 'model'; saveAs = 'new.bin' }); preset = @{ 'ctx-size' = 8192 } })
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $reloadWork 'recipes\catalog.json') -Encoding utf8
+    $tcp = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $ready = New-Object System.Threading.ManualResetEvent $false
+    $state = [hashtable]::Synchronized(@{ Reloads = 0; Honours = $true })
+    $reloadPs = [powershell]::Create()
+    [void]$reloadPs.AddScript({
+        param($Prefix, $Ready, $State)
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($Prefix)
+        $listener.Start()
+        $Ready.Set() | Out-Null
+        try {
+            while ($listener.IsListening) {
+                $async = $listener.BeginGetContext($null, $null)
+                while (-not $async.AsyncWaitHandle.WaitOne(500)) { if (-not $listener.IsListening) { break } }
+                if (-not $listener.IsListening) { break }
+                try { $ctx = $listener.EndGetContext($async) } catch { break }
+                $json = '{"status":"ok"}'
+                if ($ctx.Request.Url.AbsolutePath -eq '/models') {
+                    $reload = $ctx.Request.QueryString['reload'] -eq '1'
+                    if ($reload) { $State.Reloads = [int]$State.Reloads + 1 }
+                    # Honours reload only while Honours is set: off, it behaves like an engine without reload support.
+                    $json = if ($reload -and $State.Honours) { '{"data":[{"id":"old-model","status":{"value":"loaded"}},{"id":"new-model","status":{"value":"unloaded"}}]}' } else { '{"data":[{"id":"old-model","status":{"value":"loaded"}}]}' }
+                }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+                $ctx.Response.ContentType = 'application/json'
+                $ctx.Response.ContentLength64 = $bytes.Length
+                $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+                $ctx.Response.Close()
+            }
+        } finally { $listener.Close() }
+    }).AddArgument($prefix).AddArgument($ready).AddArgument($state)
+    [void]$reloadPs.BeginInvoke()
+    if (-not $ready.WaitOne(5000)) { throw 'reload listener did not start' }
+    $env:SURFACE_ULTRA_ROUTERPORT = "$port"
+    $start = Join-Path $reloadWork 'scripts\Start-Local-Models.ps1'
+    $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start *>&1 | Out-String)
+    $code = $LASTEXITCODE
+    $ini = Get-Content -LiteralPath (Join-Path $reloadWork 'config\local-models.ini') -Raw
+    if ($code -eq 0 -and [int]$state.Reloads -eq 1 -and $out -match 'reloaded the presets' -and $ini -match '\[new-model\]') { Pass 'running router reloads the presets' } else { Fail 'running router reloads the presets' "exit=$code reloads=$($state.Reloads) out=$out" }
+
+    # An engine that ignores ?reload=1, and no saved PID: the router is not ours, so it is reported and left running.
+    $state.Honours = $false
+    $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start *>&1 | Out-String)
+    $code = $LASTEXITCODE
+    if ($code -eq 1 -and $out -match 'not started by these scripts' -and $out -match 'new-model' -and $out -notmatch 'Stopped the local model router') { Pass 'router it did not start is left running' } else { Fail 'router it did not start is left running' "exit=$code out=$out" }
+} catch {
+    Fail 'running router reloads the presets' $_.Exception.Message
+} finally {
+    Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
+    if ($reloadPs) { try { $reloadPs.Stop() } catch {}; try { $reloadPs.Dispose() } catch {} }
+    Remove-Work $reloadWork
+}
+
 Write-Host "Services port already taken"
 $portWork = New-Work
 $taken = $null

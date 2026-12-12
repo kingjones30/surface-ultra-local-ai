@@ -21,5 +21,7 @@ export default defineConfig({
   ssr: { external: ['pdfjs-dist'] },
   test: {
     server: { deps: { external: ['pdfjs-dist'] } },
+    // Packaging output holds a copy of the repo (scripts/tests included): never collect tests from it.
+    exclude: ['**/node_modules/**', '**/.git/**', 'dist/**', 'dist-electron/**', 'release/**', '.builder-stage/**'],
   },
 });
