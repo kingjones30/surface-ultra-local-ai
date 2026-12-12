@@ -4,11 +4,15 @@ import * as path from 'path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BuildWithCopilot } from '../src/screens/Build';
 import catalog from '../../recipes/catalog.json';
+import type { Recipe } from '../src/bridge';
+
+// A JSON import widens string unions (thinking.off) to string; the catalog checker holds the real values.
+const recipes = catalog.recipes as unknown as Recipe[];
 
 describe('Build with Copilot screen', () => {
   it('explains the safety rules and stays empty in preview', () => {
     expect(typeof window).toBe('undefined');
-    const html = renderToStaticMarkup(<BuildWithCopilot recipes={catalog.recipes} downloaded={catalog.recipes.slice(0, 1)} />);
+    const html = renderToStaticMarkup(<BuildWithCopilot recipes={recipes} downloaded={recipes.slice(0, 1)} />);
     expect(html).toContain('Copilot does the setup work');
     expect(html).toContain('safe tools');
     expect(html).toContain('undoes changes if the standard is not met');
@@ -26,7 +30,7 @@ describe('Build with Copilot screen', () => {
   });
 
   it('offers Copilot or a local model, with the honest unverified note', () => {
-    const html = renderToStaticMarkup(<BuildWithCopilot recipes={catalog.recipes} downloaded={catalog.recipes.slice(0, 1)} />);
+    const html = renderToStaticMarkup(<BuildWithCopilot recipes={recipes} downloaded={recipes.slice(0, 1)} />);
     expect(html).toContain('Build with');
     expect(html).toContain('GitHub Copilot');
     expect(html).toContain('A model on this PC');

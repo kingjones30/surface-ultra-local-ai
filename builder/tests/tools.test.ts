@@ -630,7 +630,8 @@ describe('powershell scripts', () => {
     const ini = fs.readFileSync(iniPath, 'ascii');
     expect(ini).toMatch(/reasoning = on/);
     expect(ini).not.toMatch(/reasoning-budget/);
-    expect(`${first.stdout}\n${first.stderr}`).toMatch(/no limit was written/);
+    // Write-Warning wraps at the console width, so compare with whitespace collapsed.
+    expect(`${first.stdout}\n${first.stderr}`.replace(/\s+/g, ' ')).toMatch(/no limit was written/);
   }, 40_000);
 
   it('decodes powershell output and stops a script that exceeds its timeout', async () => {
