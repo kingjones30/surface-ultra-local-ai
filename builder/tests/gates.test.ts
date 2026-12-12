@@ -861,6 +861,32 @@ describe('runGates', () => {
       const report = await runGates('fixture', { gates: ['quality'] });
       expect(byId(report, 'quality').detail).toMatch(/HERON 6274/);
     });
+    // Qwen3.6 35B-A3B 32 GB answered "heron 6274" on Jones 2 (2026-12-12): the read is right, only the case differs.
+    for (const reply of ['heron 6274', 'The text says: Heron 6274.', 'HERON6274']) {
+      await session({
+        handler: (_req, body, res) => {
+          const record = body as { messages?: { content?: unknown }[] };
+          if (Array.isArray(record.messages?.[0]?.content)) return send(res, 200, completion(reply));
+          send(res, 200, answerChat(body));
+        },
+      }, async () => {
+        const report = await runGates('fixture', { gates: ['quality'] });
+        expect(byId(report, 'quality').status).toBe('pass');
+        expect(byId(report, 'quality').measured.vision).toBe('pass');
+      });
+    }
+    for (const reply of ['heron 627', 'HERON 62745']) {
+      await session({
+        handler: (_req, body, res) => {
+          const record = body as { messages?: { content?: unknown }[] };
+          if (Array.isArray(record.messages?.[0]?.content)) return send(res, 200, completion(reply));
+          send(res, 200, answerChat(body));
+        },
+      }, async () => {
+        const report = await runGates('fixture', { gates: ['quality'] });
+        expect(byId(report, 'quality').measured.vision).toBe('fail');
+      });
+    }
     await session({
       handler: (_req, body, res) => {
         if ((body as { tools?: unknown }).tools) return send(res, 200, completion('It is sunny in Lisbon.'));

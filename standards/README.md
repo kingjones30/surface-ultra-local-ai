@@ -20,7 +20,7 @@ Fixed-answer prompts run at temperature 0:
 3. A Python function named `is_palindrome`.
 4. The capital of France. The answer is Paris. The recipe pages describe a trip, the product 47 x 83, and `is_palindrome`, and this fourth prompt is a single unambiguous fact.
 
-The vision check sends `builder/assets/heron-6274.png` and expects the text HERON 6274. The tool check asks "What is the weather in Lisbon right now?" and expects a `get_weather` tool call whose arguments name Lisbon.
+The vision check sends `builder/assets/heron-6274.png` and expects the text HERON 6274, in any case ("heron 6274" is a correct read). The tool check asks "What is the weather in Lisbon right now?" and expects a `get_weather` tool call whose arguments name Lisbon.
 
 ## Why speedMinRatio is 0.7
 

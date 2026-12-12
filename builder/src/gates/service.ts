@@ -406,7 +406,8 @@ export async function gateQuality(ctx: GateCtx): Promise<GateResult> {
         if (res.status !== 200) {
           failures.push(`vision returned HTTP ${res.status}`);
           measured.vision = 'fail';
-        } else if (text.includes('HERON 6274')) {
+        } else if (/\bheron\s*6274\b/i.test(text)) {
+          // Case and spacing are not part of reading the image: "heron 6274" is a correct read.
           measured.vision = 'pass';
         } else {
           failures.push('vision text did not contain HERON 6274');
