@@ -32,7 +32,8 @@ $buildNumber = '12974'
 # Raised when the released engine is rebuilt from the same llama.cpp commit (build flags or patches changed): the
 # engine workflow then publishes engine-<build>-<revision>, because a published engine release is never replaced.
 # Revision 2: engine-12974 needed OpenSSL DLLs it did not carry.
-# Revision 3: thinking fixes (a short answer that never closed its thinking block came back empty).
+# Revision 3: thinking fixes (short answers left in an unclosed thinking block, thinking off next to a preset effort,
+# template refusals as 400, Inkling thinking limit 0, a load a client gave up on).
 $engineRevision = '3'
 
 $missing = @()
@@ -116,9 +117,9 @@ try {
     if (-not (Test-Path -LiteralPath $unitPatch)) { throw "Patch not found: $unitPatch" }
     & $git.Source apply --ignore-whitespace --whitespace=nowarn $unitPatch
     if ($LASTEXITCODE -ne 0) { throw "Could not apply the NVFP4 unit-scale patch to llama.cpp commit $fullCommit." }
-    # Always: thinking fixes. A model whose template opens a thinking block (MiniCPM-V 4.7 thinking) and that answers
-    # without closing it now gets that answer back as the reply, streamed or not, instead of an empty reply. A reply cut
-    # by the token limit keeps its thinking as thinking.
+    # Always: thinking fixes (docs\building-llama-cpp.md, "The thinking fixes patch"): short answers left in an unclosed
+    # thinking block come back as the reply; thinking off drops a preset effort; a template refusal answers 400; Inkling's
+    # thinking limit 0 ends in an answer; a load a client gave up on starts again for the next request.
     $thinkPatch = Join-Path $root 'patches\llama.cpp\thinking-fixes-b12974.patch'
     if (-not (Test-Path -LiteralPath $thinkPatch)) { throw "Patch not found: $thinkPatch" }
     & $git.Source apply --ignore-whitespace --whitespace=nowarn $thinkPatch

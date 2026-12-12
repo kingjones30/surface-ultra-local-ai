@@ -42,9 +42,24 @@ python .\scripts\add_unit_scales.py <llama.cpp>\gguf-py <in.gguf> <out.gguf>
 
 Some chat templates open a thinking block for the model before it says anything (MiniCPM-V 4.7 with thinking on).
 When the model then gives a short answer and stops without closing that block, b12974 files the whole answer as
-thinking and the reply comes back empty, so a thinking recipe failed its chat check. The patch (4 files, about 150
-lines with tests) returns that text as the reply when the model stopped on its own, streamed or not. A reply cut off
-by the token limit keeps its text as thinking, as before. Prompt handling and sampling are unchanged.
+thinking and the reply comes back empty, so a thinking recipe failed its chat check. The patch returns that text as
+the reply when the model stopped on its own, streamed or not. A reply cut off by the token limit keeps its text as
+thinking, as before.
+
+The same patch (7 files, about 460 lines with tests) also makes thinking settings safe on every model:
+
+- **Thinking off beats a preset effort.** A request (or the model card) that turns thinking off while the recipe sets
+  an effort (Qwen 4 fast: `reasoning-effort = low`) made the Qwen 4 template refuse every request ("Conflicting
+  thinking settings", HTTP 500). The engine now drops that effort, or uses the template's own off level when it has
+  one. A template that only reads the effort (Inkling 2 Mini) gets its `none` level, so thinking off works there too.
+- **A template that refuses a setting answers 400 with its message**, not 500: the request asked for something the
+  model does not take.
+- **Inkling 2 Mini with a thinking limit of 0** used to reopen thinking forever and never answer. When the limit runs
+  out, the engine now closes the thinking block and opens the answer block.
+- **A model load a client gave up on** no longer leaves the next request with "model is not running": that request
+  starts the load again. A model that failed to load still reports the failure.
+
+Prompt handling for the cache and sampling are unchanged.
 
 Measured on Jones 2 with MiniCPM-V 4.7 thinking, same prompts on both engines:
 
