@@ -13,6 +13,39 @@ function isNonEmptyString(value: unknown): value is string {
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 
+const BUILDER_SCORE_RE = /^\d+ of \d+$/;
+
+function checkBuilderScore(value: unknown, at: string, mode: string): string[] {
+  const errors: string[] = [];
+  if (!isRecord(value)) { errors.push(`${at}.builder.${mode} must be an object`); return errors; }
+  if (typeof value.score !== 'string' || !BUILDER_SCORE_RE.test(value.score.trim())) {
+    errors.push(`${at}.builder.${mode}.score must look like "11 of 12"`);
+  }
+  if (value.measuredAt !== undefined && (typeof value.measuredAt !== 'string' || Number.isNaN(Date.parse(value.measuredAt)))) {
+    errors.push(`${at}.builder.${mode}.measuredAt must be a date string`);
+  }
+  if (value.engine !== undefined && !isNonEmptyString(value.engine)) {
+    errors.push(`${at}.builder.${mode}.engine must be a non-empty string`);
+  }
+  return errors;
+}
+
+function checkBuilder(value: unknown, at: string): string[] {
+  if (!isRecord(value)) return [`${at}.builder must be an object`];
+  const errors: string[] = [];
+  if (value.guided !== undefined) errors.push(...checkBuilderScore(value.guided, at, 'guided'));
+  if (value.agent !== undefined) errors.push(...checkBuilderScore(value.agent, at, 'agent'));
+  if (value.minCtx !== undefined) {
+    if (typeof value.minCtx !== 'number' || !Number.isInteger(value.minCtx) || value.minCtx < 8192 || value.minCtx > 262144) {
+      errors.push(`${at}.builder.minCtx must be an integer context from 8192 to 262144`);
+    }
+  }
+  if (value.guided === undefined && value.agent === undefined && value.minCtx === undefined) {
+    errors.push(`${at}.builder must name guided, agent or minCtx`);
+  }
+  return errors;
+}
+
 export function validateCatalogShape(value: unknown): CatalogValidation {
   const errors: string[] = [];
   if (!isRecord(value)) return { ok: false, errors: ['catalog is not an object'] };
@@ -39,6 +72,7 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
         if (!/^[1-9]\d{0,6}$/.test(ctx) || typeof gb !== 'number' || !Number.isFinite(gb) || !(gb > 0)) errors.push(`${at}.fitGB[${ctx}] must map a context to a positive number of GB`);
       }
     }
+    if (recipe.builder !== undefined) errors.push(...checkBuilder(recipe.builder, at));
     if (!Array.isArray(recipe.files) || recipe.files.length === 0) { errors.push(`${at}.files must be a non-empty array`); return; }
     recipe.files.forEach((file, fileIndex) => {
       const fat = `${at}.files[${fileIndex}]`;

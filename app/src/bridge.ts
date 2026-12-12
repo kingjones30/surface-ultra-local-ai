@@ -4,7 +4,8 @@ export interface UpdateState { currentVersion: string; channel: 'stable' | 'nigh
 export interface CatalogMeta { source: 'live' | 'bundled'; updatedAt: string | null }
 export interface RecipeFile { role: string; repo: string; path: string; saveAs: string; size: number; sha256: string }
 /** Measured on real hardware by Jay: which recipes answer builder questions well. Empty until then. */
-export interface BuilderMark { verified?: string; score?: string }
+export interface BuilderScore { score: string; measuredAt?: string; engine?: string }
+export interface BuilderMark { guided?: BuilderScore; agent?: BuilderScore; minCtx?: number; verified?: string; score?: string }
 export interface Recipe { id: string; title: string; family?: string; summary: string; highlight?: string; memoryGB: number; fitGB?: Record<string, number | undefined>; editionOf?: string; preset?: Record<string, unknown>; files: RecipeFile[]; copilot: { name: string; vision: boolean; maxPromptTokens: number }; builder?: BuilderMark }
 export interface Progress { recipeId: string; saveAs: string; received: number; total: number; pct: number; bytesPerSec: number; etaSec: number | null; state: string }
 

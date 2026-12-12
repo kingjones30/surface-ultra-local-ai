@@ -77,4 +77,22 @@ describe('catalog validator', () => {
     expect(parseGitHubRepo('https://github.com/')).toBeNull();
     expect(rawCatalogUrl('https://github.com/KingJones/surface-ultra-local-ai')).toBe('https://raw.githubusercontent.com/KingJones/surface-ultra-local-ai/main/recipes/catalog.json');
   });
+
+  it('accepts a measured builder record and nothing unmeasured', () => {
+    const good = JSON.parse(JSON.stringify(bundled));
+    good.recipes[0].builder = {
+      guided: { score: '11 of 12', measuredAt: '2026-12-12T00:00:00Z', engine: 'b12974-2' },
+      agent: { score: '9 of 12', measuredAt: '2026-12-12T00:00:00Z', engine: 'b12974-2' },
+      minCtx: 32768,
+    };
+    expect(validateCatalogShape(good).ok).toBe(true);
+    expect(validateCatalogShape(bundled).ok).toBe(true);
+    for (const builder of [{ guided: { score: 'good' } }, { agent: { score: '13 of 12' } }, { minCtx: 100 }, {}, { guided: 'yes' }]) {
+      const bad = JSON.parse(JSON.stringify(bundled));
+      bad.recipes[0].builder = builder;
+      const result = validateCatalogShape(bad);
+      expect(result.ok, JSON.stringify(builder)).toBe(false);
+      expect(result.errors.some((e) => e.includes('builder'))).toBe(true);
+    }
+  });
 });

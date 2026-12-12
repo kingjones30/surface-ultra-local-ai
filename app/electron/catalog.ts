@@ -14,6 +14,41 @@ function isNonEmptyString(value: unknown): value is string {
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 
+const BUILDER_SCORE_RE = /^\d+ of \d+$/;
+
+function checkBuilderScore(value: unknown, at: string, mode: string): string[] {
+  const errors: string[] = [];
+  if (!isRecord(value)) { errors.push(`${at}.builder.${mode} must be an object`); return errors; }
+  const record = value as Record<string, unknown>;
+  if (typeof record.score !== 'string' || !BUILDER_SCORE_RE.test(record.score.trim())) {
+    errors.push(`${at}.builder.${mode}.score must look like "11 of 12"`);
+  }
+  if (record.measuredAt !== undefined && (typeof record.measuredAt !== 'string' || Number.isNaN(Date.parse(record.measuredAt)))) {
+    errors.push(`${at}.builder.${mode}.measuredAt must be a date string`);
+  }
+  if (record.engine !== undefined && (typeof record.engine !== 'string' || !record.engine.trim())) {
+    errors.push(`${at}.builder.${mode}.engine must be a non-empty string`);
+  }
+  return errors;
+}
+
+function checkBuilder(value: unknown, at: string): string[] {
+  if (!isRecord(value)) return [`${at}.builder must be an object`];
+  const record = value as Record<string, unknown>;
+  const errors: string[] = [];
+  if (record.guided !== undefined) errors.push(...checkBuilderScore(record.guided, at, 'guided'));
+  if (record.agent !== undefined) errors.push(...checkBuilderScore(record.agent, at, 'agent'));
+  if (record.minCtx !== undefined) {
+    if (typeof record.minCtx !== 'number' || !Number.isInteger(record.minCtx) || record.minCtx < 8192 || record.minCtx > 262144) {
+      errors.push(`${at}.builder.minCtx must be an integer context from 8192 to 262144`);
+    }
+  }
+  if (record.guided === undefined && record.agent === undefined && record.minCtx === undefined) {
+    errors.push(`${at}.builder must name guided, agent or minCtx`);
+  }
+  return errors;
+}
+
 export function validateCatalogShape(value: unknown): CatalogValidation {
   const errors: string[] = [];
   if (!isRecord(value)) return { ok: false, errors: ['catalog is not an object'] };
@@ -39,6 +74,9 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
       else for (const [ctx, gb] of Object.entries(recipe.fitGB)) {
         if (!/^[1-9]\d{0,6}$/.test(ctx) || typeof gb !== 'number' || !Number.isFinite(gb) || !(gb > 0)) errors.push(`${at}.fitGB[${ctx}] must map a context to a positive number of GB`);
       }
+    }
+    if ((recipe as Record<string, unknown>).builder !== undefined) {
+      errors.push(...checkBuilder((recipe as Record<string, unknown>).builder, at));
     }
     if (!Array.isArray(recipe.files) || recipe.files.length === 0) { errors.push(`${at}.files must be a non-empty array`); return; }
     recipe.files.forEach((file, fileIndex) => {
