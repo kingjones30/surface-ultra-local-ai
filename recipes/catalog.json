@@ -72,6 +72,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "16 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Qwen 27B fast",
         "vision": true,
@@ -116,6 +117,7 @@
         "temp": 1.0,
         "top-p": 0.95
       },
+      "builder": { "guided": { "score": "19 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Nemotron Lightning fast",
         "vision": false,
@@ -206,6 +208,7 @@
         "top-k": 0,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "12 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Inkling 2 Mini fast",
         "vision": true,
@@ -262,6 +265,7 @@
         "min-p": 0.0,
         "repeat-penalty": 1.03
       },
+      "builder": { "guided": { "score": "18 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "MiniCPM-V 4.7 fast",
         "vision": true,
@@ -417,6 +421,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "18 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Gemma 4 26B fast",
         "vision": true,
@@ -533,6 +538,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "19 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Ornith 1.5 35B fast (32 GB)",
         "vision": true,
@@ -647,6 +653,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "19 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Ornith 1.5 9B fast",
         "vision": true,
@@ -820,6 +827,7 @@
         "top-p": 0.8,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "19 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Qwen3.6 35B fast (32 GB)",
         "vision": true,
@@ -955,6 +963,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "19 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Qwen4 35B fast",
         "vision": true,
@@ -1165,6 +1174,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "18 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Gemma 4 31B fast",
         "vision": true,
@@ -1222,6 +1232,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "17 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Nemotron Bolt 74B fast",
         "vision": true,
@@ -1278,6 +1289,7 @@
         "top-p": 0.95,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "14 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Nemotron Bolt E4B fast",
         "vision": true,
@@ -1327,6 +1339,7 @@
         "top-p": 0.8,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "21 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "KAT-Coder V2.5 fast",
         "vision": false,
@@ -1378,6 +1391,7 @@
         "top-p": 0.8,
         "min-p": 0.0
       },
+      "builder": { "guided": { "score": "19 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "KAT-Coder V2.5 fast (32 GB)",
         "vision": false,
@@ -1473,6 +1487,7 @@
         "min-p": 0.0,
         "repeat-penalty": 1.05
       },
+      "builder": { "guided": { "score": "0 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "LFM2.5 24B thinking",
         "vision": false,

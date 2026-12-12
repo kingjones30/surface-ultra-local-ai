@@ -113,25 +113,26 @@ Model budgets: a 32 GB laptop gives a model about **21 GB**, a 64 GB PC about **
 (all three measured). A 48 GB PC gives about **33 GB, estimated with the formula until measured on a real 48 GB PC** —
 no 48 GB laptop has been measured yet, so treat that row as planning, not fact.
 
-Builder candidates (scores come only from measured `builder-eval` runs; everything else says "not measured yet"):
+Builder candidates (guided `builder-eval` scores, 23 scenarios each, engine b12974-3 on the Jones 2 64 GB PC,
+2026-12-12; always-pick-1 baseline 9 of 23; the agent column lands when that run ends):
 
 | Builder candidate | 32 GB PC | 48 GB PC | 64 GB PC | 128 GB PC |
 |---|---|---|---|---|
-| qwen3.6-35b-a3b-32gb | not measured yet | not measured yet | not measured yet | not measured yet |
-| kat-coder-v2.5-dev-32gb | not measured yet | not measured yet | not measured yet | not measured yet |
-| ornith-1.5-35b-32gb | not measured yet | not measured yet | not measured yet | not measured yet |
-| gemma-4-26b-a4b-fast | not measured yet | not measured yet | not measured yet | not measured yet |
-| lfm2.5-24b-a2b-thinking | not measured yet | not measured yet | not measured yet | not measured yet |
-| nemotron-3.5-bolt-e4b-fast | not measured yet | not measured yet | not measured yet | not measured yet |
-| ornith-1.5-9b-fast | not measured yet | not measured yet | not measured yet | not measured yet |
-| qwen4-35b-a3b-fast | — | not measured yet | not measured yet | not measured yet |
-| qwen3.8-27b-fast | — | not measured yet | not measured yet | not measured yet |
-| nemotron-3.5-lightning-fast | — | not measured yet | not measured yet | not measured yet |
-| gemma-4-31b-fast | — | not measured yet | not measured yet | not measured yet |
-| kat-coder-v2.5-dev-fast | — | not measured yet | not measured yet | not measured yet |
-| nemotron-3.5-bolt-74b-fast | — | not measured yet | not measured yet | not measured yet |
-| inkling-2-mini-fast | — | not measured yet | not measured yet | not measured yet |
-| minicpm-v-4.7-fast | — | not measured yet | not measured yet | not measured yet |
+| qwen3.6-35b-a3b-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| kat-coder-v2.5-dev-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| ornith-1.5-35b-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| gemma-4-26b-a4b-fast | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+| lfm2.5-24b-a2b-thinking | 0 of 23 guided | 0 of 23 guided | 0 of 23 guided | 0 of 23 guided |
+| nemotron-3.5-bolt-e4b-fast | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided |
+| ornith-1.5-9b-fast | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| qwen4-35b-a3b-fast | — | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| qwen3.8-27b-fast | — | 16 of 23 guided | 16 of 23 guided | 16 of 23 guided |
+| nemotron-3.5-lightning-fast | — | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| gemma-4-31b-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+| kat-coder-v2.5-dev-fast | — | 21 of 23 guided | 21 of 23 guided | 21 of 23 guided |
+| nemotron-3.5-bolt-74b-fast | — | 17 of 23 guided | 17 of 23 guided | 17 of 23 guided |
+| inkling-2-mini-fast | — | 12 of 23 guided | 12 of 23 guided | 12 of 23 guided |
+| minicpm-v-4.7-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
 
 ## How the numbers were measured
 
