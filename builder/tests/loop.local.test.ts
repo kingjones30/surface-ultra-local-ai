@@ -225,6 +225,30 @@ describe('runBuild local menu round trip (unsandboxed, fake router)', () => {
     expect(typeof agent[0]?.budgetMs).toBe('number');
   }, 30_000);
 
+  it('asks an always-thinking builder model with room for its short think', async () => {
+    const port = await fakeRouter('{"choice": 1, "why": "halve the context"}');
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(port);
+    const h = localHarness([
+      gate(false, 'load', 'Load failed: gemma-4-26b-a4b-fast state is failed (out of memory, cudaMalloc failed).'),
+      gate(true, 'chat', 'Chat passed: the completion returned non-empty text.', 'lfm3-1.7b-fast'),
+      gate(true, 'chat', 'passed'),
+    ]);
+    h.deps.settings = loadSettings();
+    const seenFrom = bodies.length;
+    const done = await runBuild({ ...options(), builderModel: 'inkling-2-mini-fast', allowUnsandboxed: true }, h.deps, {
+      emit: (event) => h.events.push(event),
+      log: (line) => h.logs.push(line),
+    });
+    expect(done.pass).toBe(true);
+    const seen = bodies.slice(seenFrom);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const body of seen) {
+      expect(body).toMatchObject({ temperature: 0, max_tokens: 1024, reasoning_effort: 'minimal' });
+      expect((body as { chat_template_kwargs: { enable_thinking: boolean } }).chat_template_kwargs).toEqual({ enable_thinking: true });
+      expect('thinking_budget_tokens' in (body as object)).toBe(false);
+    }
+  }, 30_000);
+
   it('ends the build when the model picks stop', async () => {
     const port = await fakeRouter('{"choice": 2, "why": "nothing fits"}');
     process.env.SURFACE_ULTRA_ROUTERPORT = String(port);
@@ -245,7 +269,7 @@ describe('runBuild local menu round trip (unsandboxed, fake router)', () => {
 
 describe('builder mode', () => {
   it('resolves auto to guided until a catalog record verifies agent', () => {
-    // No recipe carries builder values yet, so every auto resolves to guided.
+    // Recipes now carry guided scores, but only an agent score flips auto to agent.
     expect(resolveBuilderMode('gemma-4-26b-a4b-fast', loadSettings())).toBe('guided');
     expect(resolveBuilderMode('no-such-recipe', loadSettings())).toBe('guided');
   });
@@ -282,5 +306,41 @@ describe('builder-eval', () => {  it('scores the table and a model that always p
     })) as unknown as typeof fetch;
     const summary = await runBuilderEval('lfm3-1.7b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
     expect(summary.modelScore).toBe(`0 of ${summary.turns.length} scenarios`);
+  });
+
+  it('shapes the guided request from the recipe thinking block', async () => {
+    const seen: Record<string, unknown[]> = {};
+    const fetchImpl = (async (_url: unknown, init: unknown) => {
+      const body = JSON.parse(String((init as { body: string }).body)) as Record<string, unknown>;
+      (seen[body.model as string] ??= []).push(body);
+      return {
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: '{"choice": 1, "why": "ok"}' } }] }),
+      };
+    }) as unknown as typeof fetch;
+    // A switchable recipe: thinking off, short answer.
+    await runBuilderEval('gemma-4-26b-a4b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
+    // An always-thinking recipe: lowest real effort, room for the short think, never a zero budget.
+    await runBuilderEval('inkling-2-mini-fast', 'inkling-2-mini-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
+    // A budget-method recipe: reasoning stays on, thinking ends at once, no effort level.
+    await runBuilderEval('lfm2.5-24b-a2b-thinking', 'lfm2.5-24b-a2b-thinking', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
+    for (const body of seen['gemma-4-26b-a4b-fast'] ?? []) {
+      expect(body).toMatchObject({ max_tokens: 200, reasoning_effort: 'none' });
+      expect((body as { chat_template_kwargs: { enable_thinking: boolean } }).chat_template_kwargs).toEqual({ enable_thinking: false });
+      expect('thinking_budget_tokens' in (body as object)).toBe(false);
+    }
+    expect(seen['gemma-4-26b-a4b-fast']?.length).toBeGreaterThan(0);
+    for (const body of seen['inkling-2-mini-fast'] ?? []) {
+      expect(body).toMatchObject({ max_tokens: 1024, reasoning_effort: 'minimal' });
+      expect((body as { chat_template_kwargs: { enable_thinking: boolean } }).chat_template_kwargs).toEqual({ enable_thinking: true });
+      expect('thinking_budget_tokens' in (body as object)).toBe(false);
+    }
+    expect(seen['inkling-2-mini-fast']?.length).toBeGreaterThan(0);
+    for (const body of seen['lfm2.5-24b-a2b-thinking'] ?? []) {
+      expect(body).toMatchObject({ max_tokens: 200, thinking_budget_tokens: 0 });
+      expect((body as { chat_template_kwargs: { enable_thinking: boolean } }).chat_template_kwargs).toEqual({ enable_thinking: true });
+      expect('reasoning_effort' in (body as object)).toBe(false);
+    }
+    expect(seen['lfm2.5-24b-a2b-thinking']?.length).toBeGreaterThan(0);
   });
 });

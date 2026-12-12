@@ -9,6 +9,7 @@ import { getRecipe, loadSettings, type CatalogRecipe } from '../settings.js';
 import type { GateReport } from '../types.js';
 import { ALLOWED_PRESET_KEYS } from '../types.js';
 import { runContainedAsk, runHostAsk, type AskResult } from './ask.js';
+import { guidedRequest } from './guidedThinking.js';
 import { FIX_PLACEHOLDERS, matchFixes, type CandidateFix, type FixStep, type TriedFix } from './fixes.js';
 import { buildMenuPrompt, choiceSchema, isStopChoice, parseChoice } from './prompt.js';
 import { startHttpBroker } from '../server.js';
@@ -57,8 +58,6 @@ export interface LocalAttemptResult {
   cachedTokens: number | null;
   toolCalls: number;
 }
-
-const MENU_MAX_TOKENS = 200;
 
 function clip(text: string, n: number): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
@@ -343,10 +342,19 @@ export async function runLocalAttempt(
   const menu = buildMenuPrompt(recipe, req.report, req.tried, matched.fixes);
   const cwd = deps.agentDir(req.recipe, req.report.finishedAt);
   const schema = choiceSchema(menu.maxChoice);
+  // One guided request shape for every builder model, from the recipe's catalog
+  // thinking block (switch off; zero budget for LFM2.5; lowest effort plus room
+  // for the short think where thinking cannot switch off).
+  const guided = guidedRequest(getRecipe(req.builderModel, settings).thinking);
   let answer: AskResult;
   if (req.unsandboxed) {
     answer = await runHostAsk(
-      { baseUrl: '', model: req.builderModel, prompt: menu.text, maxTokens: MENU_MAX_TOKENS, schema, reasoningEffort: 'none', enableThinking: false },
+      {
+        baseUrl: '', model: req.builderModel, prompt: menu.text, maxTokens: guided.maxTokens, schema,
+        ...(guided.reasoningEffort ? { reasoningEffort: guided.reasoningEffort } : {}),
+        enableThinking: guided.enableThinking,
+        ...(guided.thinkingBudget !== undefined ? { thinkingBudget: guided.thinkingBudget } : {}),
+      },
       settings.routerBase,
       req.timeoutMs,
     );
@@ -357,13 +365,14 @@ export async function runLocalAttempt(
         cwd,
         model: req.builderModel,
         prompt: menu.text,
-        maxTokens: MENU_MAX_TOKENS,
+        maxTokens: guided.maxTokens,
         schema,
         timeoutMs: req.timeoutMs,
         brokerPort: broker.port,
         routerPort: settings.routerPort,
-        reasoningEffort: 'none',
-        enableThinking: false,
+        ...(guided.reasoningEffort ? { reasoningEffort: guided.reasoningEffort } : {}),
+        enableThinking: guided.enableThinking,
+        ...(guided.thinkingBudget !== undefined ? { thinkingBudget: guided.thinkingBudget } : {}),
       });
     } finally {
       await broker.close();

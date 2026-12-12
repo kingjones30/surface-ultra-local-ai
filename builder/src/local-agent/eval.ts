@@ -8,6 +8,7 @@
 import { getRecipe, loadSettings } from '../settings.js';
 import type { GateReport } from '../types.js';
 import { matchFixes } from './fixes.js';
+import { guidedRequest } from './guidedThinking.js';
 import { buildMenuPrompt, choiceSchema, isStopChoice, parseChoice } from './prompt.js';
 import { openAiTools } from './agentTools.js';
 import { agentThinking, AGENT_TURN_CAP, probeThinkingCaps } from './agentRun.js';
@@ -172,14 +173,16 @@ export async function runGuidedEval(
     if (tableOk) {
       const menu = buildMenuPrompt(recipe, scenario.report, scenario.tried, shown);
       try {
+        // The same guided request the live builder sends (guidedThinking.ts).
+        const guided = guidedRequest(recipe.thinking);
         const res = await postChat(fetchImpl, base, {
           model,
           messages: [{ role: 'user', content: menu.text }],
           temperature: 0,
-          max_tokens: 200,
-          // Guided picks: thinking off.
-          reasoning_effort: 'none',
-          chat_template_kwargs: { enable_thinking: false },
+          max_tokens: guided.maxTokens,
+          ...(guided.reasoningEffort ? { reasoning_effort: guided.reasoningEffort } : {}),
+          chat_template_kwargs: { enable_thinking: guided.enableThinking },
+          ...(guided.thinkingBudget !== undefined ? { thinking_budget_tokens: guided.thinkingBudget } : {}),
           response_format: choiceSchema(menu.maxChoice),
           stream: false,
         }, timeoutMs);

@@ -36,14 +36,17 @@ export const ASK_SCRIPT = [
   'let u;',
   "try{u=new URL(s.baseUrl+'/chat/completions')}catch(e){process.stderr.write('ASK:bad input');process.exit(2);return}",
   'const lib=u.protocol===\'https:\'?https:http;',
-  'const body=JSON.stringify({model:s.model,messages:[{role:\'user\',content:s.prompt}],temperature:0,max_tokens:s.maxTokens||200,response_format:s.schema,stream:false,reasoning_effort:s.reasoningEffort||\'none\',chat_template_kwargs:{enable_thinking:s.enableThinking===true}});',
-  'const req=lib.request({hostname:u.hostname,port:u.port||80,path:u.pathname+(u.search||\'\'),method:\'POST\',headers:{\'content-type\':\'application/json\',\'content-length\':Buffer.byteLength(body)},timeout:120000},(res)=>{',
+  'const body={model:s.model,messages:[{role:\'user\',content:s.prompt}],temperature:0,max_tokens:s.maxTokens||200,response_format:s.schema,stream:false,chat_template_kwargs:{enable_thinking:s.enableThinking===true}};',
+  'if(s.reasoningEffort)body.reasoning_effort=s.reasoningEffort;',
+  'if(s.thinkingBudget!==undefined&&s.thinkingBudget!==null)body.thinking_budget_tokens=s.thinkingBudget;',
+  'const text=JSON.stringify(body);',
+  'const req=lib.request({hostname:u.hostname,port:u.port||80,path:u.pathname+(u.search||\'\'),method:\'POST\',headers:{\'content-type\':\'application/json\',\'content-length\':Buffer.byteLength(text)},timeout:120000},(res)=>{',
   "let out='';",
   "res.on('data',(c)=>{out+=c});",
   "res.on('end',()=>{if(res.statusCode!==200){process.stderr.write('ASK:HTTP '+res.statusCode);process.exit(3);return}process.stdout.write(out)})});",
   "req.on('timeout',()=>{req.destroy();process.stderr.write('ASK:timeout');process.exit(3)});",
   "req.on('error',(e)=>{process.stderr.write('ASK:'+String(e&&e.message||e));process.exit(3)});",
-  'req.write(body);',
+  'req.write(text);',
   'req.end();',
   '});',
 ].join('');
@@ -58,9 +61,10 @@ export interface AskPayload {
   prompt: string;
   maxTokens: number;
   schema: Record<string, unknown>;
-  /** Guided picks: thinking off. Defaults to 'none' / false when omitted. */
+  /** Guided picks from guidedThinking(): effort and budget sent only when set. */
   reasoningEffort?: string;
   enableThinking?: boolean;
+  thinkingBudget?: number;
 }
 
 export interface AskResult {
@@ -136,9 +140,10 @@ export interface ContainedAskRequest {
   timeoutMs: number;
   brokerPort: number;
   routerPort: number;
-  /** Guided picks: thinking off. Defaults to 'none' / false when omitted. */
+  /** Guided picks from guidedThinking(). The script sends 'none' / false when omitted. */
   reasoningEffort?: string;
   enableThinking?: boolean;
+  thinkingBudget?: number;
 }
 
 function askError(stdout: string, stderr: string, timedOut: boolean, exitCode: number | null): string | undefined {
@@ -179,8 +184,9 @@ export async function runContainedAsk(request: ContainedAskRequest): Promise<Ask
       prompt: request.prompt,
       maxTokens: request.maxTokens,
       schema: request.schema,
-      reasoningEffort: request.reasoningEffort ?? 'none',
-      enableThinking: request.enableThinking ?? false,
+      ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+      ...(request.enableThinking !== undefined ? { enableThinking: request.enableThinking } : {}),
+      ...(request.thinkingBudget !== undefined ? { thinkingBudget: request.thinkingBudget } : {}),
     });
     const outcome = await executeContained({
       command: askCommand(process.execPath),
