@@ -15,6 +15,7 @@ import { feature as copilotCenter } from './copilot-center';
 import { feature as settings } from './settings';
 import { feature as library } from './library';
 import { feature as monitor } from './monitor';
+import { feature as dashboard } from './dashboard';
 import { feature as doctor } from './doctor';
 import { feature as palette } from './palette';
 import { feature as tour } from './tour';
@@ -22,7 +23,7 @@ import type { FeatureGroup, FeatureModule } from './types';
 
 export const features: FeatureModule[] = [
   welcome, check, essentials, engine, home, chat, models, copilot, voice, docs,
-  build, bench, copilotCenter, settings, library, monitor, doctor, palette, tour,
+  build, bench, copilotCenter, settings, library, monitor, doctor, palette, tour, dashboard,
 ];
 
 /** Sidebar order. `setup` is drawn as its own collapsible section with progress, the rest as plain groups. */
