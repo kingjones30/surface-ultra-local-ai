@@ -22,7 +22,7 @@ const recipeLine = { id: RECIPE, title: 'Gemma 4 26B-A4B fast', memoryGB: 24.4, 
 describe('fixes table', () => {
   it('matches each recorded 2026-12-11 failure to its row', () => {
     for (const scenario of evalScenarios(RECIPE)) {
-      const matched = matchFixes(scenario.report, []);
+      const matched = matchFixes(scenario.report, scenario.tried);
       expect(matched.fixes[0]?.id, scenario.id).toBe(scenario.expectFix);
     }
   });
