@@ -22,7 +22,11 @@ export function publisherOf(repo) { return String(repo).split('/')[0]; }
 /** Every file of a repo as path -> { size, sha256 }, with the HTTP status of the listing (200 when it was read). */
 export async function repoFiles(repo, fetchImpl = fetch) {
   const files = new Map();
-  let url = `${HF}/api/models/${repo}/tree/main?recursive=true`;
+  // Only a plain "owner/name" goes into the URL, and only Hugging Face's own next-page links are followed.
+  const m = /^([A-Za-z0-9][A-Za-z0-9._-]{0,95})\/([A-Za-z0-9][A-Za-z0-9._-]{0,95})$/.exec(String(repo));
+  if (!m) return { status: 0, files, error: `"${repo}" is not a Hugging Face repo name (owner/name)` };
+  const apiBase = `${HF}/api/models/${encodeURIComponent(m[1])}/${encodeURIComponent(m[2])}/tree/main`;
+  let url = `${apiBase}?recursive=true`;
   for (let page = 0; url && page < 50; page++) {
     let res;
     try { res = await fetchImpl(url, { headers: { Accept: 'application/json' } }); } catch (err) { return { status: 0, files, error: String(err?.message ?? err) }; }
@@ -31,7 +35,7 @@ export async function repoFiles(repo, fetchImpl = fetch) {
       if (item?.type === 'file') files.set(item.path, { size: Number(item.size), sha256: item.lfs?.oid ?? null });
     }
     const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') ?? '');
-    url = next ? next[1] : null;
+    url = next && next[1].startsWith(`${apiBase}?`) ? next[1] : null;
   }
   return { status: 200, files };
 }

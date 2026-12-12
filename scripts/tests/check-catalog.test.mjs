@@ -1,7 +1,7 @@
-// node --test scripts/tests/  (no network: Hugging Face is a fake here)
+// node --test scripts/tests/check-catalog.test.mjs  (no network: Hugging Face is a fake here)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFixes, checkCatalog, needsPerson, renamedRepos } from '../check-catalog.mjs';
+import { applyFixes, checkCatalog, needsPerson, renamedRepos, repoFiles } from '../check-catalog.mjs';
 
 const sha = (c) => c.repeat(64);
 const fakeHub = (repos) => async (url) => {
@@ -64,6 +64,24 @@ test('Hugging Face trouble is not mistaken for a missing file', async () => {
   const results = await checkCatalog(catalog, { fetchImpl: fakeHub({ 'ggml-org/M-GGUF-old': 503, 'someone/X-GGUF': 429 }) });
   assert.ok(results.every((r) => r.state === 'unreadable'));
   assert.equal(results.filter(needsPerson).length, 0);
+});
+
+test('only a plain owner/name reaches Hugging Face, and only its own next-page links are followed', async () => {
+  const asked = [];
+  const hub = async (url) => {
+    asked.push(url);
+    const links = { 'link': '<https://evil.example/api/models/a/b/tree/main?cursor=2>; rel="next"' };
+    return { ok: true, status: 200, headers: new Map(Object.entries(links)), json: async () => [{ type: 'file', path: 'f.gguf', size: 1, lfs: { oid: sha('a') } }] };
+  };
+  for (const bad of ['a/b/../../c', '../a/b', 'a/b?x=1', 'a', 'https://evil.example/a/b', 'a/b#c']) {
+    const r = await repoFiles(bad, hub);
+    assert.equal(r.status, 0, bad);
+    assert.match(r.error, /not a Hugging Face repo name/);
+  }
+  assert.equal(asked.length, 0);
+  const ok = await repoFiles('ggml-org/M-GGUF-old', hub);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(asked, ['https://huggingface.co/api/models/ggml-org/M-GGUF-old/tree/main?recursive=true']);
 });
 
 test('a file moved inside its repo is followed', async () => {

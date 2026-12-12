@@ -104,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          node --test scripts/tests/
+          node --test scripts/tests/check-catalog.test.mjs
       - name: Copilot database edit tests
         shell: pwsh
         working-directory: scripts/tests
