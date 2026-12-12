@@ -117,7 +117,9 @@ export function effectivePresetEntries(
   const entries: [string, unknown][] = [];
   const written = new Set<string>();
   for (const [name, value] of Object.entries(catalogPreset)) {
-    entries.push([name, name in overrides ? overrides[name] : value]);
+    // A null override means "no override", as in Get-RecipePresetEntries: the catalog value stays.
+    const ov = overrides[name];
+    entries.push([name, ov === null || ov === undefined ? value : ov]);
     written.add(name);
   }
   for (const [name, value] of Object.entries(overrides)) {
