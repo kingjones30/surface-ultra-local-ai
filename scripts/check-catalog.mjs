@@ -191,6 +191,9 @@ export function thinkingIssues(catalog) {
     if (thinking.off !== undefined && thinking.off !== 'switch' && thinking.off !== 'budget') {
       issues.push({ recipe: recipe.id, error: `${at}: thinking.off must be "switch" or "budget"` });
     }
+    if (thinking.zeroLimit !== undefined && typeof thinking.zeroLimit !== 'boolean') {
+      issues.push({ recipe: recipe.id, error: `${at}: thinking.zeroLimit must be a boolean` });
+    }
   }
   return issues;
 }

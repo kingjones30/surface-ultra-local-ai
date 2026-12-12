@@ -16,6 +16,7 @@ export const settingsCopy = {
   endAtOnce: 'End thinking at once',
   custom: 'Custom…',
   budgetOff: 'Off ends thinking at once through a 0-token limit; reasoning stays on.',
+  zeroLimitSmall: 'This model ignores a thinking limit below 32 tokens, so it was not saved.',
   trySettings: 'Try these settings',
   trying: 'Asking the model…',
   noAnswer: 'no answer',

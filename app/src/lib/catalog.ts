@@ -20,6 +20,8 @@ function checkThinking(value: unknown, at: string, errors: string[]): void {
   // efforts lists the levels its template accepts (e.g. low, medium, high).
   // off says how the card turns thinking off: "switch" writes reasoning off,
   // "budget" keeps reasoning on, writes reasoning-budget 0 and drops the effort.
+  // zeroLimit false = a zero thinking limit breaks or does nothing on this recipe,
+  // so the card never offers it (absent means true).
   if (value === undefined) return;
   if (!isRecord(value)) { errors.push(`${at}.thinking must be an object`); return; }
   if (typeof value.toggle !== 'boolean') errors.push(`${at}.thinking.toggle must be a boolean`);
@@ -37,6 +39,9 @@ function checkThinking(value: unknown, at: string, errors: string[]): void {
   }
   if (value.off !== undefined && value.off !== 'switch' && value.off !== 'budget') {
     errors.push(`${at}.thinking.off must be "switch" or "budget"`);
+  }
+  if (value.zeroLimit !== undefined && typeof value.zeroLimit !== 'boolean') {
+    errors.push(`${at}.thinking.zeroLimit must be a boolean`);
   }
 }
 

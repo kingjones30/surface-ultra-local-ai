@@ -448,6 +448,10 @@ export async function saveModelSetting(
     if (!result.ok) return { ok: false, detail: result.error, applied: 'none', engineBuild: null };
     checked = result.value;
   }
+  if (key === 'reasoning-budget' && typeof checked === 'number' && checked >= 0 && checked < 32
+    && isPlain(thinking) && thinking.zeroLimit === false) {
+    return { ok: false, detail: 'This model ignores a thinking limit below 32 tokens, so it was not saved.', applied: 'none', engineBuild: null };
+  }
   const version = await deps.readEngineVersion();
   if (version === null) {
     return { ok: false, detail: 'The AI engine is not installed, so the setting was not saved. Install it on the Engine page.', applied: 'none', engineBuild: null };

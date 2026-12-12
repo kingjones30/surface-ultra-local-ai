@@ -228,6 +228,21 @@ describe('overrides compared with the ini', () => {
     fs.writeFileSync(ini, '[budget-off-model]\nreasoning = off\nreasoning-effort = low\n', 'utf8');
     expect(overridesDifferFromIni()).toBe(true);
   });
+
+  it('never writes a zero thinking limit for recipes that ignore it', () => {
+    const preset = { reasoning: 'on', 'reasoning-effort': 'low' } as Record<string, unknown>;
+    // An override of 0 becomes no limit.
+    const dropped = new Map(effectivePresetEntries(preset, { 'reasoning-budget': 0 }, { off: 'switch', zeroLimit: false }));
+    expect(dropped.has('reasoning-budget')).toBe(false);
+    expect(dropped.get('reasoning')).toBe('on');
+    // A catalog 0 goes the same way, while other budgets pass through.
+    const catalogZero = new Map(effectivePresetEntries({ ...preset, 'reasoning-budget': 0 }, {}, { zeroLimit: false }));
+    expect(catalogZero.has('reasoning-budget')).toBe(false);
+    const small = new Map(effectivePresetEntries(preset, { 'reasoning-budget': 31 }, { zeroLimit: false }));
+    expect(small.get('reasoning-budget')).toBe(31);
+    const kept = new Map(effectivePresetEntries(preset, { 'reasoning-budget': 0 }, { off: 'switch' }));
+    expect(kept.get('reasoning-budget')).toBe(0);
+  });
 });
 
 describe('recipes, logs, and load', () => {
@@ -591,6 +606,31 @@ describe('powershell scripts', () => {
     expect(ini).toMatch(/reasoning = on/);
     expect(ini).toMatch(/reasoning-budget = 0/);
     expect(ini).not.toMatch(/reasoning-effort/);
+  }, 40_000);
+
+  it('writes no zero thinking limit for recipes that ignore it', async () => {
+    // The real Inkling fast preset with an override of 0: the writer drops it and says so.
+    fs.writeFileSync(path.join(root, 'recipes', 'catalog.json'), JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'inkling-2-mini-fast',
+        files: [{ role: 'model', saveAs: 'inkling.bin' }],
+        preset: { 'ctx-size': 131072, reasoning: 'on', temp: 1 },
+        thinking: { toggle: false, zeroLimit: false },
+      }],
+    }), 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'inkling.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'config', 'overrides.json'), JSON.stringify({
+      'inkling-2-mini-fast': { 'reasoning-budget': 0 },
+    }), 'utf8');
+
+    const first = await runIni(root);
+    expect(first.code).toBe(0);
+    const iniPath = path.join(root, 'config', 'local-models.ini');
+    const ini = fs.readFileSync(iniPath, 'ascii');
+    expect(ini).toMatch(/reasoning = on/);
+    expect(ini).not.toMatch(/reasoning-budget/);
+    expect(`${first.stdout}\n${first.stderr}`).toMatch(/no limit was written/);
   }, 40_000);
 
   it('decodes powershell output and stops a script that exceeds its timeout', async () => {

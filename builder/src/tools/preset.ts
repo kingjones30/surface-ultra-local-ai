@@ -106,13 +106,15 @@ function sameIniValue(ini: string, value: unknown): boolean {
  * is off, reasoning-effort is left out: the engine answers HTTP 500 to thinking off
  * next to an effort. A recipe whose catalog thinking block says off "budget" cannot
  * switch thinking off at all: reasoning stays on, thinking ends at once with a zero
- * token limit, and the effort is dropped. Mirrors Get-RecipePresetEntries in
+ * token limit, and the effort is dropped. A recipe whose thinking block says
+ * zeroLimit false never gets reasoning-budget 0: a zero limit breaks or does nothing
+ * there (an override of 0 becomes no limit). Mirrors Get-RecipePresetEntries in
  * scripts/common.ps1.
  */
 export function effectivePresetEntries(
   catalogPreset: Record<string, unknown>,
   overrides: Record<string, unknown>,
-  thinking?: { off?: unknown },
+  thinking?: { off?: unknown; zeroLimit?: unknown },
 ): [string, unknown][] {
   const entries: [string, unknown][] = [];
   const written = new Set<string>();
@@ -126,16 +128,22 @@ export function effectivePresetEntries(
     if (written.has(name) || value === null || value === undefined) continue;
     entries.push([name, value]);
   }
+  // A recipe whose thinking block says zeroLimit false never gets reasoning-budget 0:
+  // an override of 0 becomes no limit. Applied last, so no path below can re-add one.
+  const dropZero = (list: [string, unknown][]): [string, unknown][] =>
+    thinking?.zeroLimit === false
+      ? list.filter(([name, value]) => !(name === 'reasoning-budget' && value === 0))
+      : list;
   const reasoning = entries.find(([name]) => name === 'reasoning')?.[1];
   if (reasoning === 'off') {
     if (thinking?.off === 'budget') {
       const kept = entries.filter(([name]) => name !== 'reasoning-effort' && name !== 'reasoning' && name !== 'reasoning-budget');
       kept.push(['reasoning', 'on'], ['reasoning-budget', 0]);
-      return kept;
+      return dropZero(kept);
     }
-    return entries.filter(([name]) => name !== 'reasoning-effort');
+    return dropZero(entries.filter(([name]) => name !== 'reasoning-effort'));
   }
-  return entries;
+  return dropZero(entries);
 }
 
 /** True when overrides.json is not already reflected in config/local-models.ini. */

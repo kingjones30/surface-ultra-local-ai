@@ -89,6 +89,25 @@ describe('main-process setting validation', () => {
     expect(result.detail).toMatch(/thinking ends at once/);
     expect(readRecipeOverrides(deps.repoRoot, 'tiny')).toEqual({ reasoning: 'off' });
   });
+  it('refuses a thinking limit below 32 where a zero limit does nothing', async () => {
+    const deps = stubDeps();
+    const noZero = { toggle: true, off: 'switch', zeroLimit: false };
+    for (const small of [0, 1, 31]) {
+      const refused = await saveModelSetting(deps, 'tiny', { reasoning: 'on' }, 'reasoning-budget', small, noZero);
+      expect(refused.ok, `budget ${small}`).toBe(false);
+      expect(refused.detail).toMatch(/below 32 tokens/);
+    }
+    expect(readRecipeOverrides(deps.repoRoot, 'tiny')).toEqual({});
+    const unlimited = await saveModelSetting(deps, 'tiny', {}, 'reasoning-budget', -1, noZero);
+    expect(unlimited.ok).toBe(true);
+    const floor = await saveModelSetting(deps, 'tiny', {}, 'reasoning-budget', 32, noZero);
+    expect(floor.ok).toBe(true);
+    expect(readRecipeOverrides(deps.repoRoot, 'tiny')).toEqual({ 'reasoning-budget': 32 });
+    // A zero limit is fine where the recipe honors it.
+    const allowed = await saveModelSetting(deps, 'other', {}, 'reasoning-budget', 0, { toggle: true, off: 'switch' });
+    expect(allowed.ok).toBe(true);
+    expect(readRecipeOverrides(deps.repoRoot, 'other')).toEqual({ 'reasoning-budget': 0 });
+  });
   it('reloads presets without reloading a model that is not loaded', async () => {
     const deps = stubDeps({ routerModels: async () => [{ id: 'tiny', state: 'unloaded' }] });
     const result = await saveModelSetting(deps, 'tiny', {}, 'temp', 0.5);

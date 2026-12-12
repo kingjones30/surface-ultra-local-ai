@@ -110,6 +110,16 @@ export function capabilityFromCatalog(thinking: unknown): ThinkingCapability | n
   return { mode: toggle ? 'switchable' : 'always', efforts: levels, source: 'catalog' };
 }
 
+/**
+ * Whether a zero thinking limit does something on this recipe. True unless the
+ * catalog says otherwise (Inkling loops forever on 0, Muse and Nemotron ignore
+ * it). Absent, or anything but an explicit false, means true.
+ */
+export function thinkingZeroLimit(thinking: unknown): boolean {
+  if (!thinking || typeof thinking !== 'object' || Array.isArray(thinking)) return true;
+  return (thinking as { zeroLimit?: unknown }).zeroLimit !== false;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }

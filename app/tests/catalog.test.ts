@@ -78,8 +78,10 @@ describe('catalog validator', () => {
     ok.recipes[1].thinking = { toggle: false };
     ok.recipes[2].thinking = { toggle: true, efforts: ['low'], off: 'switch' };
     ok.recipes[3].thinking = { toggle: true, off: 'budget' };
+    ok.recipes[4].thinking = { toggle: true, off: 'switch', zeroLimit: false };
+    ok.recipes[5].thinking = { toggle: false, zeroLimit: true };
     expect(validateCatalogShape(ok)).toEqual({ ok: true, errors: [] });
-    for (const thinking of [{ toggle: 'yes' }, { efforts: ['low'] }, { toggle: true, efforts: [] }, { toggle: true, efforts: ['low', 'low'] }, { toggle: true, off: 'sometimes' }, { toggle: true, off: '' }, 'switchable']) {
+    for (const thinking of [{ toggle: 'yes' }, { efforts: ['low'] }, { toggle: true, efforts: [] }, { toggle: true, efforts: ['low', 'low'] }, { toggle: true, off: 'sometimes' }, { toggle: true, off: '' }, { toggle: true, zeroLimit: 'no' }, { toggle: true, zeroLimit: 0 }, 'switchable']) {
       const bad = JSON.parse(JSON.stringify(bundled));
       bad.recipes[0].thinking = thinking;
       const result = validateCatalogShape(bad);

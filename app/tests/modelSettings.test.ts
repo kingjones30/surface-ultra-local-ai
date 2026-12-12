@@ -5,6 +5,7 @@ import {
   contextOptions,
   recommendedLabel,
   thinkingCapability,
+  thinkingZeroLimit,
   validateUserSetting,
 } from '../src/lib/modelSettings';
 
@@ -88,6 +89,19 @@ describe('thinking capabilities', () => {
     expect(thinkingCapability({ thinking: { toggle: true, efforts: ['low', 'high'] } }, props)).toEqual({ mode: 'switchable', efforts: ['low', 'high'], source: 'catalog' });
     expect(thinkingCapability({}, props).source).toBe('template');
     expect(thinkingCapability({}, undefined)).toEqual({ mode: 'none', efforts: [], source: 'template' });
+  });
+});
+
+describe('zero thinking limits', () => {
+  it('allows zero unless the catalog says it breaks or does nothing', () => {
+    expect(thinkingZeroLimit(undefined)).toBe(true);
+    expect(thinkingZeroLimit(null)).toBe(true);
+    expect(thinkingZeroLimit('switchable')).toBe(true);
+    expect(thinkingZeroLimit({ toggle: true, off: 'switch' })).toBe(true);
+    expect(thinkingZeroLimit({ toggle: true, zeroLimit: true })).toBe(true);
+    // Inkling loops forever on 0; Muse Glimmer and Nemotron ignore it.
+    expect(thinkingZeroLimit({ toggle: false, zeroLimit: false })).toBe(false);
+    expect(thinkingZeroLimit({ toggle: true, off: 'switch', zeroLimit: false })).toBe(false);
   });
 });
 

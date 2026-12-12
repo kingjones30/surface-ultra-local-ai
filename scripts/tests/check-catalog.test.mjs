@@ -106,6 +106,7 @@ test('a thinking block names a real off method', () => {
     { id: 'b', thinking: { toggle: true, off: 'budget' } },
     { id: 'c', thinking: { toggle: false } },
     { id: 'd' },
+    { id: 'e', thinking: { toggle: true, off: 'switch', zeroLimit: false } },
   ] };
   assert.deepEqual(thinkingIssues(good), []);
   const bad = { recipes: [
@@ -114,11 +115,13 @@ test('a thinking block names a real off method', () => {
     { id: 'c', thinking: { toggle: true, efforts: ['low', 'low'] } },
     { id: 'd', thinking: { toggle: true, off: 'sometimes' } },
     { id: 'e', thinking: 'switchable' },
+    { id: 'f', thinking: { toggle: true, zeroLimit: 'no' } },
   ] };
   const issues = thinkingIssues(bad);
-  assert.equal(issues.length, 5);
-  assert.ok(issues.every((i) => /recipe [a-e]: thinking/.test(i.error)));
+  assert.equal(issues.length, 6);
+  assert.ok(issues.every((i) => /recipe [a-f]: thinking/.test(i.error)));
   assert.ok(issues.some((i) => i.error.includes('thinking.off must be "switch" or "budget"')));
+  assert.ok(issues.some((i) => i.error.includes('thinking.zeroLimit must be a boolean')));
 });
 
 test('a file moved inside its repo is followed', async () => {

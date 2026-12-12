@@ -440,6 +440,17 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
             $entries = @($entries | Where-Object { $_.Name -ne 'reasoning-effort' })
         }
     }
+    # A zero thinking limit breaks or does nothing on this recipe (its catalog thinking block says zeroLimit false):
+    # an override of 0 becomes no limit, and the run says so.
+    $zeroLimit = $true
+    if ($null -ne $Recipe.thinking -and $null -ne $Recipe.thinking.zeroLimit) { $zeroLimit = [bool]$Recipe.thinking.zeroLimit }
+    if (-not $zeroLimit) {
+        $kept = @($entries | Where-Object { -not ($_.Name -eq 'reasoning-budget' -and [string]$_.Value -eq '0') })
+        if ($kept.Count -ne $entries.Count) {
+            Write-Warning ("Skipping reasoning-budget 0 for {0}: this model ignores a zero thinking limit, so no limit was written." -f $Recipe.id)
+        }
+        $entries = $kept
+    }
     return $entries
 }
 

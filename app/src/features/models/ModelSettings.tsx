@@ -7,6 +7,7 @@ import {
   recommendedLabel,
   recommendedOf,
   thinkingCapability,
+  thinkingZeroLimit,
   validateUserSetting,
 } from '../../lib/modelSettings';
 import { Button } from '../../components/Button';
@@ -124,6 +125,11 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
       setFieldError(checked.error);
       return;
     }
+    if (key === 'reasoning-budget' && !thinkingZeroLimit(recipe.thinking)
+      && typeof checked.value === 'number' && checked.value >= 0 && checked.value < 32) {
+      setFieldError(settingsCopy.zeroLimitSmall);
+      return;
+    }
     void save(key, checked.value);
   };
 
@@ -193,13 +199,17 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
   };
 
   const budgetValue = current('reasoning-budget');
-  const effectiveBudget = budgetValue ?? recommendedOf(preset, 'reasoning-budget');
+  // A stored 0 on a recipe whose zero limit breaks or does nothing is dead weight
+  // (the presets writer drops it): show the recommendation until it is reset.
+  const storedBudget = !thinkingZeroLimit(recipe.thinking) && budgetValue === 0 ? undefined : budgetValue;
+  const effectiveBudget = storedBudget ?? recommendedOf(preset, 'reasoning-budget');
   const showsMessage = effectiveBudget !== undefined && effectiveBudget !== null && effectiveBudget !== -1;
+  const zeroLimit = thinkingZeroLimit(recipe.thinking);
   const budgetMode = (() => {
     if (budgetCustom) return 'custom';
-    if (budgetValue === undefined) return 'recommended';
-    if (budgetValue === -1) return 'unlimited';
-    if (budgetValue === 0) return 'at-once';
+    if (storedBudget === undefined) return 'recommended';
+    if (storedBudget === -1) return 'unlimited';
+    if (storedBudget === 0) return 'at-once';
     return 'custom';
   })();
 
@@ -262,7 +272,7 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
           >
             <option value="recommended">{recommendedLabel(preset, 'reasoning-budget')}</option>
             <option value="unlimited">{settingsCopy.unlimited}</option>
-            <option value="at-once">{settingsCopy.endAtOnce}</option>
+            {zeroLimit && <option value="at-once">{settingsCopy.endAtOnce}</option>}
             <option value="custom">{settingsCopy.custom}</option>
           </select>
           {budgetMode === 'custom' && (
