@@ -55,13 +55,13 @@ function appendLog(stateDir: string, report: GateReport): void {
   fs.appendFileSync(path.join(stateDir, 'builder.log'), line, 'utf8');
 }
 
-export async function runGates(recipe: RecipeId, opts: { gates?: GateId[] } = {}): Promise<GateReport> {
+export async function runGates(recipe: RecipeId, opts: { gates?: GateId[]; strictSpeed?: boolean } = {}): Promise<GateReport> {
   const startedAt = new Date().toISOString();
   const settings = loadSettings();
   const entry = getRecipe(recipe, settings);
   const standard = loadStandard(recipe, settings.repoRoot);
   const gates = resolveGates(opts.gates, standard.gates);
-  const ctx: GateCtx = { recipe: entry, settings, standard };
+  const ctx: GateCtx = { recipe: entry, settings, standard, strictSpeed: opts.strictSpeed === true };
   const results: GateResult[] = [];
   const status = new Map<GateId, GateResult['status']>();
   let stopBecause = '';
@@ -89,7 +89,7 @@ export async function runGates(recipe: RecipeId, opts: { gates?: GateId[] } = {}
     startedAt,
     finishedAt: new Date().toISOString(),
     gates: results,
-    pass: gates.length > 0 && results.every((gate) => gate.status === 'pass'),
+    pass: gates.length > 0 && results.every((gate) => gate.status === 'pass' || gate.status === 'warn'),
   };
   try {
     appendLog(settings.stateDir, report);

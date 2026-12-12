@@ -20,7 +20,11 @@ export type GateId =
   | 'long-answer'    // a 1,500-token answer finishes without the server exiting
   | 'copilot';       // the recipe is registered as a provider in the GitHub Copilot app database
 
-export type GateStatus = 'pass' | 'fail' | 'skip';
+/**
+ * warn: measured, below target, and not a failure. Only speed warns: other apps or battery power can slow a PC, so a
+ * slow reading is shown to the user, who decides whether to keep it or let Copilot tune speed (--tune-speed).
+ */
+export type GateStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
 export interface GateResult {
   id: GateId;
@@ -73,6 +77,9 @@ export const ALLOWED_PRESET_KEYS = {
   'cache-type-v': { kind: 'enum', values: ['f16', 'q8_0'] },
   'flash-attn': { kind: 'enum', values: ['on', 'off'] },
   'fit': { kind: 'enum', values: ['on', 'off'] },
+  // Image detail for vision models with dynamic resolution. Qwen3.8-27B read a 960x240 label as "HERON 024" with the
+  // model's default (about 300 image tokens) and as "HERON 6274" at 1024 (Surface Laptop Ultra, 2026-12-11).
+  'image-min-tokens': { kind: 'int', min: 256, max: 4096 },
 } as const;
 export type PresetKey = keyof typeof ALLOWED_PRESET_KEYS;
 
@@ -88,7 +95,9 @@ export type ToolName =
   | 'run_gates'          // { recipe, gates?: GateId[] } -> GateReport
   | 'register_copilot'   // { recipe } -> { ok, detail }   (scripts/Add-Copilot-Provider.ps1)
   | 'read_log'           // { source: 'router' | 'services' | 'builder', lines?: number (max 200) } -> { text }
-  | 'rollback';          // { toEntry?: number } -> { ok, reverted: number }
+  | 'rollback'           // { toEntry?: number } -> { ok, reverted: number }
+  | 'check_recipe_files' // { recipe } -> { files: state per file on Hugging Face, summary }
+  | 'use_recipe_file';   // { recipe, saveAs } -> { ok, detail }  (journaled; writes config/live-catalog.json)
 
 export interface PcInfo {
   arm64: boolean;
@@ -131,6 +140,7 @@ export interface BuildOptions {
   timeBudgetMin: number;    // whole build, default 90
   registerCopilot: boolean; // run the copilot gate + register at the end, default true
   dryRun: boolean;          // print the plan and the Copilot command lines, change nothing
+  tuneSpeed?: boolean;      // speed below the bar fails, so Copilot works on it; otherwise it only warns
 }
 
 export type BuildEvent =

@@ -17,6 +17,8 @@ export const AGENT_TOOL_NAMES = [
   'register_copilot',
   'read_log',
   'rollback',
+  'check_recipe_files',
+  'use_recipe_file',
 ] as const;
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];

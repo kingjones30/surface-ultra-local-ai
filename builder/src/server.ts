@@ -14,6 +14,7 @@ import { setPresetValue, getPreset } from './tools/preset.js';
 import { readLog } from './tools/read-log.js';
 import { redactToolOutput } from './tools/redact.js';
 import { listRecipes, downloadRecipe } from './tools/recipes.js';
+import { checkRecipeFiles, useRecipeFile } from './tools/recipe-files.js';
 import { registerCopilot } from './tools/register-copilot.js';
 import { rollbackTool } from './tools/rollback.js';
 import { loadModel, startRouter, stopRouter } from './tools/router.js';
@@ -35,6 +36,8 @@ export const TOOL_NAMES = [
   'register_copilot',
   'read_log',
   'rollback',
+  'check_recipe_files',
+  'use_recipe_file',
 ] as const satisfies readonly ToolName[];
 
 type Listed = (typeof TOOL_NAMES)[number];
@@ -45,7 +48,7 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
   check_pc: 'Check this PC: architecture, memory, free disk on the models drive, and the NVIDIA GPU. Use before a download.',
   list_recipes: 'List every catalog recipe and whether its files are already on disk.',
   download_recipe: 'Download one recipe\'s model files. The download resumes and the catalog SHA-256 is checked.',
-  start_router: 'Write presets, including overrides, and start the local model router. Restart it only when this repo started it and overrides changed.',
+  start_router: 'Write presets, including overrides, and start the local model router. A running router reloads the presets, so a recipe downloaded since it started is listed. Pass restart true to stop and start a router this repo started (it never stops another program\'s server).',
   stop_router: 'Stop the local model router using only the saved PID from this repo\'s scripts.',
   load_model: 'Load one recipe on the router and wait until it is loaded, failed, or the wait times out.',
   get_preset: 'Read one recipe\'s catalog preset and the saved overrides for that recipe.',
@@ -54,6 +57,8 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
   register_copilot: 'Register one recipe in the GitHub Copilot app. The app must be closed; its database is backed up first.',
   read_log: 'Read up to 200 lines from the router log, the services log, or the builder log.',
   rollback: 'Undo journaled file changes back to an entry, newest first. The Copilot database is restored only when the app is closed.',
+  check_recipe_files: 'Ask Hugging Face whether each file of a recipe is still there and unchanged: ok, changed (re-uploaded), moved, gone, or unreadable, with the trusted replacement when there is one. Use when a download fails or the files gate fails. Changes nothing.',
+  use_recipe_file: 'Pin a trusted publisher\'s re-uploaded or moved file (one that check_recipe_files marks canPin) for this PC. The new size and SHA-256 come from Hugging Face. Journaled. Call download_recipe next.',
 };
 
 const emptyArgs = z.object({}).strict();
@@ -67,7 +72,7 @@ export const toolInputSchemas = {
   check_pc: emptyArgs,
   list_recipes: emptyArgs,
   download_recipe: recipeArgs,
-  start_router: emptyArgs,
+  start_router: z.object({ restart: z.boolean().optional() }).strict(),
   stop_router: emptyArgs,
   load_model: recipeArgs,
   get_preset: recipeArgs,
@@ -87,6 +92,11 @@ export const toolInputSchemas = {
   }).strict(),
   rollback: z.object({
     toEntry: z.number().int().min(0).optional(),
+  }).strict(),
+  check_recipe_files: recipeArgs,
+  use_recipe_file: z.object({
+    recipe: recipeId,
+    saveAs: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/),
   }).strict(),
 } satisfies Record<ToolName, z.ZodTypeAny>;
 
@@ -115,7 +125,7 @@ export function createServer(): McpServer {
   server.registerTool('check_pc', { description: DESCRIPTIONS.check_pc, inputSchema: toolInputSchemas.check_pc }, async () => call(() => checkPc()));
   server.registerTool('list_recipes', { description: DESCRIPTIONS.list_recipes, inputSchema: toolInputSchemas.list_recipes }, async () => call(() => Promise.resolve(listRecipes())));
   server.registerTool('download_recipe', { description: DESCRIPTIONS.download_recipe, inputSchema: toolInputSchemas.download_recipe }, async (args) => call(() => downloadRecipe(args.recipe)));
-  server.registerTool('start_router', { description: DESCRIPTIONS.start_router, inputSchema: toolInputSchemas.start_router }, async () => call(() => startRouter()));
+  server.registerTool('start_router', { description: DESCRIPTIONS.start_router, inputSchema: toolInputSchemas.start_router }, async (args) => call(() => startRouter({ restart: args.restart === true })));
   server.registerTool('stop_router', { description: DESCRIPTIONS.stop_router, inputSchema: toolInputSchemas.stop_router }, async () => call(() => stopRouter()));
   server.registerTool('load_model', { description: DESCRIPTIONS.load_model, inputSchema: toolInputSchemas.load_model }, async (args) => call(() => loadModel(args.recipe)));
   server.registerTool('get_preset', { description: DESCRIPTIONS.get_preset, inputSchema: toolInputSchemas.get_preset }, async (args) => call(() => Promise.resolve(getPreset(args.recipe))));
@@ -124,6 +134,8 @@ export function createServer(): McpServer {
   server.registerTool('register_copilot', { description: DESCRIPTIONS.register_copilot, inputSchema: toolInputSchemas.register_copilot }, async (args) => call(() => registerCopilot(args.recipe)));
   server.registerTool('read_log', { description: DESCRIPTIONS.read_log, inputSchema: toolInputSchemas.read_log }, async (args) => call(() => Promise.resolve(readLog(args.source, args.lines ?? 200))));
   server.registerTool('rollback', { description: DESCRIPTIONS.rollback, inputSchema: toolInputSchemas.rollback }, async (args) => call(() => Promise.resolve(rollbackTool(args.toEntry ?? 0))));
+  server.registerTool('check_recipe_files', { description: DESCRIPTIONS.check_recipe_files, inputSchema: toolInputSchemas.check_recipe_files }, async (args) => call(() => checkRecipeFiles(args.recipe)));
+  server.registerTool('use_recipe_file', { description: DESCRIPTIONS.use_recipe_file, inputSchema: toolInputSchemas.use_recipe_file }, async (args) => call(() => useRecipeFile(args.recipe, args.saveAs)));
   return server;
 }
 

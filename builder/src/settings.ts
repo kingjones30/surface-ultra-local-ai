@@ -29,6 +29,20 @@ export function repoRoot(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 }
 
+/**
+ * The recipe list to use, the same rule as Get-CatalogPath in scripts/common.ps1: config/live-catalog.json when the app
+ * has saved one (a newer catalog from the project's main branch, so a recipe whose files moved is fixed without a
+ * reinstall), else recipes/catalog.json.
+ */
+export function catalogPathFor(root: string): string {
+  const live = path.join(root, 'config', 'live-catalog.json');
+  try {
+    const doc = JSON.parse(fs.readFileSync(live, 'utf8').replace(/^﻿/, '')) as { recipes?: unknown };
+    if (Array.isArray(doc.recipes) && doc.recipes.length > 0) return live;
+  } catch { /* none, or unreadable: the bundled list */ }
+  return path.join(root, 'recipes', 'catalog.json');
+}
+
 export function loadSettings(): Settings {
   const root = repoRoot();
   const values: Record<string, string | number> = {
@@ -61,14 +75,16 @@ export function loadSettings(): Settings {
     servicesDir: abs(String(values.ServicesDir), root),
     servicesPort: Number(values.ServicesPort),
     configDir: path.join(root, 'config'),
-    catalogPath: path.join(root, 'recipes', 'catalog.json'),
+    catalogPath: catalogPathFor(root),
     overridesPath: path.join(root, 'config', 'overrides.json'),
     stateDir: process.env.SURFACE_ULTRA_BUILDER_STATE || path.join(root, 'builder', 'state'),
     routerBase: `http://${listen === '0.0.0.0' ? '127.0.0.1' : listen}:${port}`,
   };
 }
 
-export interface CatalogFile { role: 'model' | 'mmproj' | 'draft'; repo: string; path: string; saveAs: string; size: number; sha256: string }
+/** 'part' is a further file of a split model (name-00002-of-0000N.gguf): downloaded and checked, never passed to the
+ * router, because llama.cpp opens the other parts itself from next to the first one. */
+export interface CatalogFile { role: 'model' | 'mmproj' | 'draft' | 'part'; repo: string; path: string; saveAs: string; size: number; sha256: string }
 export interface CatalogRecipe {
   id: RecipeId; title: string; family: string; summary: string; highlight?: string; memoryGB: number;
   files: CatalogFile[]; preset: Record<string, string | number | boolean>;

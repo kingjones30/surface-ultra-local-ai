@@ -1,12 +1,18 @@
 # Downloads one recipe's files (model, projector, draft) from Hugging Face into
 # the models folder, with resume and SHA-256 checks. A file already on disk is
 # kept only when its size and SHA-256 both match the catalog.
+# A dropped or stalled connection is resumed on a new one, with a growing pause,
+# until no data has arrived for MaxStuckTries tries in a row. A file its publisher
+# removed (HTTP 401, 403, 404 or 410) stops at once with a clear message.
 #   .\scripts\Get-Model.ps1 -List
 #   .\scripts\Get-Model.ps1 -Recipe minicpm-v-4.7-fast
 param(
     [string]$Recipe,
     [switch]$List,
-    [int]$MinBytesPerSec = 8000000,
+    # A connection that stays under this speed for StallSeconds is dropped and resumed on a new one.
+    [int]$MinBytesPerSec = 1048576,
+    [int]$StallSeconds = 60,
+    [int]$MaxStuckTries = 10,
     [string]$DownloadBase = 'https://huggingface.co'
 )
 $ErrorActionPreference = 'Stop'
@@ -100,7 +106,9 @@ foreach ($file in $entry.files) {
         Write-Host "$($file.saveAs): the file on disk does not match the catalog SHA-256, so it will be downloaded again."
         Remove-Item -LiteralPath $dstLiteral -Force -ErrorAction SilentlyContinue
     }
-    for ($try = 1; $try -le 60; $try++) {
+    $stuck = 0
+    $lastExit = 0
+    for ($try = 1; $try -le 2000; $try++) {
         $have = Get-FileLengthLiteral $part
         if ($null -eq $have) { $have = [int64]0 }
         if ($have -gt $expectedSize) {
@@ -110,8 +118,9 @@ foreach ($file in $entry.files) {
         }
         if ($have -eq $expectedSize) { break }
         Write-Host ("{0:HH:mm:ss} {1}: attempt {2}, have {3:N0} of {4:N0} MB" -f (Get-Date), $file.saveAs, $try, ($have / 1MB), ($expectedSize / 1MB))
-        $download = Invoke-ResumableDownload $url $partLiteral $policy $MinBytesPerSec
+        $download = Invoke-ResumableDownload $url $partLiteral $policy $MinBytesPerSec $StallSeconds
         $curlExit = $download.ExitCode
+        $lastExit = $curlExit
         if ($curlExit -eq 0 -and -not (Test-RedirectTarget $download.EffectiveUrl $policy)) {
             Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue
             Write-Host "$($file.saveAs): refusing a redirect off https://huggingface.co (or onto another scheme)." -ForegroundColor Red
@@ -124,24 +133,42 @@ foreach ($file in $entry.files) {
             Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue
             $after = [int64]0
         }
-        if ($curlExit -ne 0) {
-            # curl 22 is an HTTP error. A shorter partial is kept so a later run can resume.
-            # An empty error body is removed. Either way, do not spin through all 60 tries.
-            if ($curlExit -eq 22 -and $have -eq 0) {
-                Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue
-            }
+        $status = [int]$download.HttpCode
+        if ($curlExit -eq 22 -and $status -eq 416) {
+            # The server will not resume from this partial (the file behind the link changed): start it again.
+            Write-Host "$($file.saveAs): the server would not resume this partial file, so it starts again."
+            Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue
+            $after = [int64]0
+        } elseif ($curlExit -eq 22 -and -not (Test-TransientHttpStatus $status)) {
+            # 401, 403, 404, 410: the publisher removed, renamed or locked the file. Trying again will not help.
+            if ($have -eq 0) { Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue }
+            Write-Host "$($file.saveAs): Hugging Face answered HTTP $status for $($file.repo)/$($file.path). The publisher moved or removed this file, so the recipe needs new files. Super Ultra downloads corrected recipes when it starts; try again after an update." -ForegroundColor Red
+            exit 22
+        } elseif ($curlExit -ne 0 -and $curlExit -ne 22 -and $script:TransientCurlExits -notcontains $curlExit) {
             Write-Host "$($file.saveAs): download failed (curl exit $curlExit). Run this command again to resume a partial file." -ForegroundColor Red
             exit $curlExit
         }
+        # A dropped, stalled or throttled connection: resume on a new one. Give up only when nothing arrives.
+        if ($after -gt $have) { $stuck = 0 } else { $stuck++ }
+        if ($stuck -ge $MaxStuckTries) {
+            Write-Host "$($file.saveAs): no data arrived in $MaxStuckTries tries in a row (last curl exit $curlExit, HTTP $status). Check the internet connection, then run this command again to resume." -ForegroundColor Red
+            if ($curlExit -eq 0) { exit 1 }
+            exit $curlExit
+        }
+        $wait = if ($stuck -eq 0) { 2 } else { [int][Math]::Min(60, 5 * [Math]::Pow(2, $stuck - 1)) }
+        Write-Host ("{0}: connection ended at {1:N0} MB (curl exit {2}, HTTP {3}); resuming in {4} s." -f $file.saveAs, ($after / 1MB), $curlExit, $status, $wait)
+        Start-Sleep -Seconds $wait
     }
     $finalLen = Get-FileLengthLiteral $part
     if ($null -eq $finalLen -or $finalLen -ne $expectedSize) {
-        Write-Host "$($file.saveAs): download incomplete (size does not match the catalog). Run this command again to resume." -ForegroundColor Red
+        Write-Host "$($file.saveAs): download incomplete (size does not match the catalog, last curl exit $lastExit). Run this command again to resume." -ForegroundColor Red
         exit 1
     }
     $got = (Get-FileHash -LiteralPath $partLiteral -Algorithm SHA256).Hash.ToLower()
     if ($got -ne $expectedHash) {
-        Write-Host "$($file.saveAs): SHA-256 mismatch. The partial file was kept and was not installed." -ForegroundColor Red
+        # A full-size file that fails the check can never pass later, so it is removed rather than resumed forever.
+        Remove-Item -LiteralPath $partLiteral -Force -ErrorAction SilentlyContinue
+        Write-Host "$($file.saveAs): SHA-256 mismatch. The downloaded file is not the one this recipe was tested with, so it was deleted and not installed. If this happens again, the publisher replaced the file; Super Ultra downloads corrected recipes when it starts." -ForegroundColor Red
         exit 1
     }
     Write-Host "$($file.saveAs): SHA-256 verified"

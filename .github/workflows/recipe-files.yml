@@ -1,0 +1,83 @@
+name: Recipe files
+
+# Every 6 hours: checks every file in recipes/catalog.json against Hugging Face. When a trusted publisher re-uploads a
+# file or moves it to a renamed repo, the pin is updated on main, and installed apps take the new catalog at their next
+# start. A file that is gone, split, or changed by a community publisher fails the run for a person to fix.
+# The check job runs project code with a read-only token. Only the commit job can write, and it runs no project code:
+# it saves the checked file through the contents API, and only if main's copy is still the one that was checked.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions: {}
+
+concurrency:
+  group: recipe-files
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+      blob: ${{ steps.blob.outputs.blob }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Record which catalog is being checked
+        id: blob
+        run: echo "blob=$(git rev-parse HEAD:recipes/catalog.json)" >> "$GITHUB_OUTPUT"
+      - name: Check recipe files against Hugging Face
+        id: check
+        continue-on-error: true
+        run: node scripts/check-catalog.mjs --write
+      - name: Keep the fixed catalog for the commit job
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog
+          path: recipes/catalog.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Fail when a recipe file needs a person
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::A recipe file needs a person. See the Recipe files summary of this run."
+          exit 1
+
+  commit:
+    needs: check
+    if: ${{ always() && needs.check.outputs.changed == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog
+          path: fixed
+      - name: Save the updated pins on main
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE_BLOB: ${{ needs.check.outputs.blob }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $text = [IO.File]::ReadAllText((Join-Path $PWD 'fixed/catalog.json'))
+          $doc = $text | ConvertFrom-Json
+          if (@($doc.recipes).Count -lt 1) { throw 'The fixed catalog has no recipes.' }
+          # sha = the blob that was checked: GitHub refuses the write if main's catalog changed since.
+          $body = @{ message = "Recipes: follow publishers' updated model files"; branch = 'main'; sha = $env:BASE_BLOB; content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)) } | ConvertTo-Json
+          $body | gh api -X PUT "repos/$env:GH_REPO/contents/recipes/catalog.json" --input - | Out-Null
+          Write-Output 'Saved the updated recipe pins on main.'

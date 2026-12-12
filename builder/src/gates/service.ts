@@ -13,6 +13,12 @@ const POLL_MS = 250;
 const HEALTH_TIMEOUT_MS = 5_000;
 const MODELS_TIMEOUT_MS = 5_000;
 const CHAT_TIMEOUT_MS = 120_000;
+export const CHAT_MAX_TOKENS = 512;
+/**
+ * The vision question gets the same room. Measured on the Surface Laptop Ultra with Qwen3.8-27B fast: at 64 tokens it
+ * stopped at the limit after 219 characters of reasoning and returned no text; at 512 it answered in 91 tokens.
+ */
+export const VISION_MAX_TOKENS = 512;
 const LONG_TIMEOUT_MS = 900_000;
 
 const KIND_KEY: Record<SpeedKind, 'proseTokS' | 'codeEditTokS' | 'longPromptTokS'> = {
@@ -30,6 +36,8 @@ export interface GateCtx {
   recipe: CatalogRecipe;
   settings: Settings;
   standard: Standard;
+  /** Speed below the bar fails instead of warning (the user asked Copilot to tune speed). */
+  strictSpeed?: boolean;
 }
 
 function baseOf(ctx: GateCtx): string {
@@ -38,6 +46,16 @@ function baseOf(ctx: GateCtx): string {
 
 async function postChat(ctx: GateCtx, body: Record<string, unknown>, timeoutMs: number): Promise<{ status: number; json: unknown }> {
   return requestJson(`${baseOf(ctx)}/v1/chat/completions`, { body, timeoutMs });
+}
+
+/** True when config/local-models.ini has a [recipe] section. */
+function presetsFileLists(configDir: string, recipe: string): boolean {
+  try {
+    const text = fs.readFileSync(path.join(configDir, 'local-models.ini'), 'utf8');
+    return text.split(/\r?\n/).some((line) => line.trim() === `[${recipe}]`);
+  } catch {
+    return false;
+  }
 }
 
 export async function gateRouter(ctx: GateCtx): Promise<GateResult> {
@@ -64,7 +82,11 @@ export async function gateRouter(ctx: GateCtx): Promise<GateResult> {
     return gateResult('router', 'fail', { healthOk: true, httpStatus: models.status }, { health: 'ok' }, `Router failed: GET /models returned HTTP ${models.status}.`, started);
   }
   if (modelState(models.json, ctx.recipe.id) === null) {
-    return gateResult('router', 'fail', { healthOk: true, listed: false }, { health: 'ok', listed: true }, `Router failed: /health is ok, but ${ctx.recipe.id} is not listed by GET /models.`, started);
+    const inPresets = presetsFileLists(ctx.settings.configDir, ctx.recipe.id);
+    const why = inPresets
+      ? `It is in config/local-models.ini, so the running router has an older copy of that file. Call start_router (it asks the router to reload), then start_router with restart true if it is still not listed.`
+      : `It is not in config/local-models.ini: a recipe file is missing, or this PC's memory fit left the recipe out (start_router prints "Leaving out ${ctx.recipe.id}"). Check the files gate and the start_router detail.`;
+    return gateResult('router', 'fail', { healthOk: true, listed: false, inPresetsFile: inPresets }, { health: 'ok', listed: true }, `Router failed: /health is ok, but ${ctx.recipe.id} is not listed by GET /models. ${why}`, started);
   }
   return gateResult('router', 'pass', { healthOk: true, listed: true }, { health: 'ok', listed: true }, `Router passed: /health is ok and ${ctx.recipe.id} is listed.`, started);
 }
@@ -124,7 +146,9 @@ export async function gateChat(ctx: GateCtx): Promise<GateResult> {
     res = await postChat(ctx, {
       model: ctx.recipe.id,
       messages: [{ role: 'user', content: 'Reply with the single word pong.' }],
-      max_tokens: 32,
+      // Room for a model that thinks first (Qwen3.8-27B fast spent all of 32 tokens on reasoning and returned
+      // no text). A model that does not think still stops after a few tokens.
+      max_tokens: CHAT_MAX_TOKENS,
       temperature: 0,
       stream: false,
     }, CHAT_TIMEOUT_MS);
@@ -220,6 +244,7 @@ export async function gateSpeed(ctx: GateCtx): Promise<GateResult> {
   const measured: GateResult['measured'] = {};
   const threshold: GateResult['threshold'] = { speedMinRatio: ratio };
   const failures: string[] = [];
+  const slow: string[] = [];
   const notes: string[] = [];
   for (const spec of benchPrompts()) {
     const samples: number[] = [];
@@ -261,10 +286,15 @@ export async function gateSpeed(ctx: GateCtx): Promise<GateResult> {
     const bar = (expected[spec.kind] as number) * ratio;
     threshold[key] = bar;
     if (avg >= bar) notes.push(`${label} ${n1(avg)} tok/s (bar ${n1(bar)})`);
-    else failures.push(`${label} ${n1(avg)} tok/s is below ${n1(bar)} (${ratio} of ${expected[spec.kind]})`);
+    else slow.push(`${label} ${n1(avg)} tok/s is ${Math.round((1 - avg / bar) * 100)}% below ${n1(bar)} (${ratio} of ${expected[spec.kind]})`);
   }
-  if (failures.length) {
-    return gateResult('speed', 'fail', measured, threshold, `Speed failed: ${failures.join('; ')}.`, started);
+  // A request that gave no speed at all is a failure. A slow reading is not, unless the user asked to tune speed.
+  if (failures.length || (slow.length && ctx.strictSpeed)) {
+    return gateResult('speed', 'fail', measured, threshold, `Speed failed: ${[...failures, ...slow].join('; ')}.`, started);
+  }
+  if (slow.length) {
+    return gateResult('speed', 'warn', measured, threshold,
+      `Speed is below target: ${slow.join('; ')}. Other apps running or battery power can slow this, so it is not counted as a failure.`, started);
   }
   const recorded = notes.length ? notes.join('; ') : 'no prompt kinds were judged';
   return gateResult('speed', 'pass', measured, threshold, `Speed passed: ${recorded}.`, started);
@@ -359,7 +389,7 @@ export async function gateQuality(ctx: GateCtx): Promise<GateResult> {
               { type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } },
             ],
           }],
-          max_tokens: 64,
+          max_tokens: VISION_MAX_TOKENS,
           temperature: 0,
           stream: false,
         }, 180_000);

@@ -97,6 +97,8 @@ const config = {
     { from: '.builder-stage/dist', to: 'repo/builder/dist', filter: ['**/*'] },
     { from: '.builder-stage/package.json', to: 'repo/builder/package.json' },
     { from: '.builder-stage/node_modules', to: 'repo/builder/node_modules', filter: ['**/*'] },
+    // The quality gate's vision check reads builder/assets/heron-6274.png from the user's copy of the repo.
+    { from: '../builder/assets', to: 'repo/builder/assets', filter: repoFiles },
     { from: '../standards', to: 'repo/standards', filter: repoFiles },
     { from: '../docs/examples', to: 'repo/docs/examples', filter: repoFiles },
   ],

@@ -1,7 +1,8 @@
 // One JSON BuildEvent per stdout line. Non-JSON lines and unknown event types are ignored.
 // Extra fields on a known event are ignored so a newer builder does not break this app.
 
-export type GateStatus = 'pass' | 'fail' | 'skip';
+/** warn: measured below target and not a failure (speed only); the user decides whether to tune it. */
+export type GateStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
 export interface GateResult {
   id: string;
@@ -51,7 +52,7 @@ function scalarMap(value: unknown): Record<string, number | string | boolean> {
 export function parseGateResult(value: unknown): GateResult | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== 'string' || value.id.length === 0) return null;
-  if (value.status !== 'pass' && value.status !== 'fail' && value.status !== 'skip') return null;
+  if (value.status !== 'pass' && value.status !== 'warn' && value.status !== 'fail' && value.status !== 'skip') return null;
   const durationMs = typeof value.durationMs === 'number' && Number.isFinite(value.durationMs) ? value.durationMs : 0;
   return {
     id: value.id,

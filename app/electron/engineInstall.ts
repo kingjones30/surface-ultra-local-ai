@@ -13,6 +13,10 @@ export const ENGINE_EXE = 'llama-server.exe';
 
 export interface EngineSource { url: string; sha256: string }
 export interface EngineResult { ok: boolean; error?: string; installed?: boolean }
+/** What the engine install is doing, for a progress bar. percent is of the download; null when the size is unknown. */
+export interface EngineProgress { phase: 'download' | 'check' | 'unpack' | 'done' | 'failed'; percent: number | null; totalMB: number | null }
+type Progress = (p: EngineProgress) => void;
+const noProgress: Progress = () => undefined;
 
 export function engineExe(dir: string): string {
   return path.join(dir, ENGINE_EXE);
@@ -43,7 +47,7 @@ function sha256File(file: string): Promise<string> {
   });
 }
 
-function fetchTo(url: string, part: string, log: (line: string) => void, redirects = 0): Promise<void> {
+function fetchTo(url: string, part: string, log: (line: string) => void, redirects = 0, progress: Progress = noProgress): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!downloadUrlAllowed(url)) { reject(new Error('That engine address is not allowed.')); return; }
     const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
@@ -54,7 +58,7 @@ function fetchTo(url: string, part: string, log: (line: string) => void, redirec
         if (redirects > 5) { reject(new Error('Too many redirects')); return; }
         const next = allowedRedirect(url, String(res.headers.location));
         if (!next) { reject(new Error('That engine address is not allowed.')); return; }
-        resolve(fetchTo(next, part, log, redirects + 1));
+        resolve(fetchTo(next, part, log, redirects + 1, progress));
         return;
       }
       if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); reject(new Error(`Engine download failed (HTTP ${res.statusCode}).`)); return; }
@@ -63,10 +67,20 @@ function fetchTo(url: string, part: string, log: (line: string) => void, redirec
       const total = Number.isFinite(length) && length > 0 ? length + (append ? have : 0) : 0;
       let received = append ? have : 0;
       let nextTenth = total ? Math.floor((received / total) * 10) + 1 : 11;
+      const totalMB = total ? Math.round(total / 1e6) : null;
+      let shown = -1;
+      const tell = () => {
+        const percent = total ? Math.min(100, Math.floor((received / total) * 100)) : null;
+        if (percent === shown && percent !== null) return;
+        shown = percent ?? shown;
+        progress({ phase: 'download', percent, totalMB });
+      };
+      tell();
       res.on('data', (chunk: Buffer) => {
         received += chunk.length;
+        tell();
         while (total && nextTenth <= 10 && received >= (total * nextTenth) / 10) {
-          log(`Downloading the AI engine: ${nextTenth * 10}% of ${Math.round(total / 1e6)} MB`);
+          log(`Downloading the AI engine: ${nextTenth * 10}% of ${totalMB} MB`);
           nextTenth += 1;
         }
       });
@@ -80,47 +94,56 @@ function fetchTo(url: string, part: string, log: (line: string) => void, redirec
   });
 }
 
-async function install(dir: string, source: EngineSource, log: (line: string) => void): Promise<EngineResult> {
-  if (!downloadUrlAllowed(source.url)) return { ok: false, error: 'That engine address is not allowed.' };
-  if (!/^[0-9a-f]{64}$/i.test(source.sha256 || '')) return { ok: false, error: 'The engine download has no SHA-256, so it was not used.' };
+async function install(dir: string, source: EngineSource, log: (line: string) => void, progress: Progress): Promise<EngineResult> {
+  const failed = (error: string): EngineResult => { progress({ phase: 'failed', percent: null, totalMB: null }); return { ok: false, error }; };
+  if (!downloadUrlAllowed(source.url)) return failed('That engine address is not allowed.');
+  if (!/^[0-9a-f]{64}$/i.test(source.sha256 || '')) return failed('The engine download has no SHA-256, so it was not used.');
   try {
     fs.mkdirSync(dir, { recursive: true });
     const zip = path.join(dir, 'engine.zip');
     const part = `${zip}.part`;
     log(`Installing the AI engine in ${dir}.`);
-    await fetchTo(source.url, part, log);
+    await fetchTo(source.url, part, log, 0, progress);
     log('Checking the engine download (SHA-256).');
+    progress({ phase: 'check', percent: 100, totalMB: null });
     const got = await sha256File(part);
     if (got.toLowerCase() !== source.sha256.toLowerCase()) {
       fs.rmSync(part, { force: true });
-      return { ok: false, error: 'The engine download did not match its SHA-256, so it was not used. Try again.' };
+      return failed('The engine download did not match its SHA-256, so it was not used. Try again.');
     }
     fs.renameSync(part, zip);
+    progress({ phase: 'unpack', percent: 100, totalMB: null });
     extractZipFile(zip, dir);
   } catch (e) {
-    return { ok: false, error: `The AI engine could not be installed: ${e instanceof Error ? e.message : String(e)}` };
+    return failed(`The AI engine could not be installed: ${e instanceof Error ? e.message : String(e)}`);
   }
-  if (!enginePresent(dir)) return { ok: false, error: `The engine download did not contain ${ENGINE_EXE}.` };
+  if (!enginePresent(dir)) return failed(`The engine download did not contain ${ENGINE_EXE}.`);
   log('The AI engine is installed.');
+  progress({ phase: 'done', percent: 100, totalMB: null });
   return { ok: true, installed: true };
 }
 
 const inFlight = new Map<string, Promise<EngineResult>>();
+const listeners = new Map<string, Set<Progress>>();
 
-/** Downloads, checks and unpacks the engine. Calls for the same folder while one runs share it. */
-export function installEngine(dir: string, source: EngineSource, log: (line: string) => void): Promise<EngineResult> {
+/** Downloads, checks and unpacks the engine. Calls for the same folder while one runs share it (and its progress). */
+export function installEngine(dir: string, source: EngineSource, log: (line: string) => void, progress: Progress = noProgress): Promise<EngineResult> {
   const key = path.resolve(dir).toLowerCase();
+  const watchers = listeners.get(key) ?? new Set<Progress>();
+  watchers.add(progress);
+  listeners.set(key, watchers);
   const running = inFlight.get(key);
   if (running) return running;
-  const job = install(dir, source, log).finally(() => inFlight.delete(key));
+  const fanOut: Progress = (p) => { for (const watcher of listeners.get(key) ?? []) watcher(p); };
+  const job = install(dir, source, log, fanOut).finally(() => { inFlight.delete(key); listeners.delete(key); });
   inFlight.set(key, job);
   return job;
 }
 
 /** The engine is there, or it is installed now from `source`. Without a source the error says what to do. */
-export async function ensureEngine(dir: string, source: EngineSource | null, log: (line: string) => void): Promise<EngineResult> {
+export async function ensureEngine(dir: string, source: EngineSource | null, log: (line: string) => void, progress: Progress = noProgress): Promise<EngineResult> {
   if (enginePresent(dir)) return { ok: true, installed: false };
   if (!source || !source.url) return { ok: false, error: engineNotPublishedMessage(dir) };
   log(`The AI engine is not installed yet, so it is being installed first. This happens once.`);
-  return installEngine(dir, source, log);
+  return installEngine(dir, source, log, progress);
 }

@@ -30,6 +30,9 @@ It replaced ggml-org's Q4_K_M: the same prose speed, prompts read about 65% fast
 - **ggml-org's DFlash2 draft, 7 tokens (`draft-dflash2`).** Prose 27.6 and code edits 59.8 tok/s against 14.6 / 14.2
   plain. The file's own MTP head is slower: 2 tokens 24.6 / 29.7, 3 tokens 24.9 / 34.5, with n-gram 23.6 / 56.6.
 - **128K context (`ctx-size 131072`), micro-batch 1024, `fit off`.**
+- **At least 1,024 tokens per image (`image-min-tokens 1024`).** With the model's own minimum, Build with Copilot's
+  960x240 test label got about 300 image tokens and was read as "HERON 024" (twice, temperature 0); at 1,024 it read
+  "HERON 6274" (Surface Laptop Ultra, 2026-12-11, engine b12974). Only images cost more prompt tokens.
 - **Sampling: temperature 0.6, top-k 20, top-p 0.95, min-p 0.0.** Reasoning is left at the model's default (it reasons
   first), as before; the speed tests below ran with thinking off.
 
@@ -58,7 +61,7 @@ long-prompt answers are short (57-73 tokens), so that column is noisy.
 | 47 x 83 | 3901 |
 | Pens at 3 for $4, how many for $48 | 36 |
 | `is_palindrome` in Python | correct |
-| Vision: "HERON 6274" | read |
+| Vision: "HERON 6274" | read (needs `image-min-tokens 1024` since engine b12974; see Settings) |
 | Tool call, plain and streamed | `get_weather({"city":"Lisbon"})`, `get_weather({"city":"Paris"})` |
 | 1,500-token answer (reasoning on) | 20.8 tok/s, no crash |
 | Prompt cache, turn 2 reuse | 2,211 of 2,238 tokens (PASS) |

@@ -13,7 +13,7 @@ export type FeatureId = (typeof FEATURE_IDS)[number];
 export const UI_CHANNELS = [
   'bench:done', 'bench:export', 'bench:list', 'bench:log', 'bench:standards', 'bench:start', 'bench:status', 'bench:stop',
   'brand',
-  'build-stream', 'build:models', 'build:report', 'build:reports', 'build:reset', 'build:snapshot', 'build:start', 'build:stop',
+  'build-stream', 'build:models', 'build:report', 'build:reports', 'build:reset', 'build:signin-cancel', 'build:signin-clear', 'build:signin-start', 'build:signin-status', 'build:signin-wait', 'build:snapshot', 'build:start', 'build:stop',
   'catalog', 'catalog-updated', 'catalog:meta',
   'chat:delete', 'chat:list', 'chat:read', 'chat:rename', 'chat:write',
   'copilot-center:install', 'copilot-center:install-log', 'copilot-center:install-stop', 'copilot-center:mcp-add',
@@ -23,7 +23,8 @@ export const UI_CHANNELS = [
   'doctor:copy', 'doctor:fix', 'doctor:hash', 'doctor:hash-progress', 'doctor:last', 'doctor:progress', 'doctor:run',
   'docs:add', 'docs:ask', 'docs:create', 'docs:delete', 'docs:info', 'docs:list', 'docs:pick', 'docs:progress', 'docs:reindex', 'docs:rename',
   'download-progress',
-  'engine:download', 'engine:pick', 'engine:status',
+  'engine:download', 'engine:open-smart-app-control', 'engine:pick', 'engine:progress', 'engine:smart-app-control', 'engine:status',
+  'engine:use-recommended',
   'library:delete', 'library:delete-recipe', 'library:import', 'library:list', 'library:pick',
   'library:plan-delete', 'library:plan-delete-recipe', 'library:plan-repair', 'library:repair', 'library:repair-stop',
   'library:sources', 'library:verify', 'library:verify-progress',

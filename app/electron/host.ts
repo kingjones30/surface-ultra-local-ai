@@ -17,10 +17,13 @@ import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
 import { acceptUpdate, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
-import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineResult } from './engineInstall';
+import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineProgress, type EngineResult } from './engineInstall';
 import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
+import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
+import { COPILOT_CLOSE_SCRIPT, copilotLeft } from './copilotApp';
+import { runCaptured } from './features/monitor/proc';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
 interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
@@ -96,6 +99,8 @@ function repoRoot(): string {
         fs.mkdirSync(dest, { recursive: true });
         const result = copyChangedSync(src, dest, (rel) => rel.toLowerCase() === BUILDER_MODULES.toLowerCase());
         repoLog(copySummary('Scripts and recipes', result, Date.now() - started));
+        // This version's own recipe list replaces an older saved one until the start-up check finds a newer one on main.
+        dropStaleCatalogCopies(JSON.parse(fs.readFileSync(path.join(dest, 'recipes', 'catalog.json'), 'utf8')), [path.join(dest, 'config', 'live-catalog.json')]);
       } catch (err) {
         repoLog(`Could not update scripts and recipes in ${dest}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -140,16 +145,46 @@ function builderReady(): Promise<void> {
 function bundledCatalog() { return JSON.parse(fs.readFileSync(path.join(repoRoot(), 'recipes', 'catalog.json'), 'utf8')); }
 function liveCatalogFile() { return path.join(app.getPath('userData'), 'live-catalog.json'); }
 function liveCatalogMetaFile() { return path.join(app.getPath('userData'), 'live-catalog-meta.json'); }
+/**
+ * The copy that Build Mode and the scripts read (config/live-catalog.json in the user's repo copy, see Get-CatalogPath
+ * in scripts/common.ps1). Installed app only: a development checkout keeps using its own recipes/catalog.json.
+ */
+function scriptsLiveCatalogFile(): string | null { return app.isPackaged ? path.join(repoRoot(), 'config', 'live-catalog.json') : null; }
+function readCatalogFile(file: string | null): unknown {
+  if (!file) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+/**
+ * Removes saved catalog copies that are not newer than this version's own list (stale after an app update). A newer
+ * copy stays: main's, or a file fix Build with Copilot pinned on this PC (use_recipe_file) that main does not have yet.
+ */
+function dropStaleCatalogCopies(bundled: unknown, files: (string | null)[]): boolean {
+  let dropped = false;
+  for (const file of files) {
+    if (!file || !fs.existsSync(file)) continue;
+    const copy = readCatalogFile(file);
+    if (copy && validateCatalogShape(copy).ok && isCatalogNewer(copy, bundled)) continue;
+    try {
+      fs.rmSync(file, { force: true });
+      if (file === liveCatalogFile()) fs.rmSync(liveCatalogMetaFile(), { force: true });
+      dropped = true;
+    } catch { /* read-only or in use: the next start tries again */ }
+  }
+  return dropped;
+}
 function catalogMeta(): { source: 'live' | 'bundled'; updatedAt: string | null } {
   try { const meta = JSON.parse(fs.readFileSync(liveCatalogMetaFile(), 'utf8')); if (meta && typeof meta.fetchedAt === 'string') return { source: 'live', updatedAt: meta.fetchedAt }; } catch { /* no live copy */ }
   return { source: 'bundled', updatedAt: null };
 }
+/** The newest valid list among this version's own, main's saved copy, and the copy Build Mode and the scripts read. */
 function catalog() {
-  try {
-    const live = JSON.parse(fs.readFileSync(liveCatalogFile(), 'utf8'));
-    if (validateCatalogShape(live).ok) return live;
-  } catch { /* fall back to bundled */ }
-  return bundledCatalog();
+  let best: unknown = bundledCatalog();
+  for (const file of [liveCatalogFile(), scriptsLiveCatalogFile()]) {
+    const copy = readCatalogFile(file);
+    // After an app update the bundled list can be the newer one; a saved copy only wins while it is newer.
+    if (copy && validateCatalogShape(copy).ok && isCatalogNewer(copy, best)) best = copy;
+  }
+  return best as ReturnType<typeof bundledCatalog>;
 }
 function fetchJson(url: string, redirects = 0): Promise<unknown> {
   if (!downloadUrlAllowed(url)) return Promise.reject(new Error('That catalog address is not allowed.'));
@@ -169,18 +204,35 @@ function fetchJson(url: string, redirects = 0): Promise<unknown> {
     }).on('error', reject);
   });
 }
-/** Fetch the live catalog from main; keep the bundled copy as the fallback. */
+/**
+ * Fetch the live catalog from main; keep the bundled copy as the fallback. A newer catalog is saved for the app and
+ * for Build Mode and the scripts, so recipe fixes (a publisher moved a file) reach every install without a new
+ * version. When main has nothing newer than this version's own catalog, an older live copy is removed so it cannot win.
+ */
 async function refreshLiveCatalog(): Promise<{ updated: boolean; source: 'live' | 'bundled'; updatedAt: string | null }> {
   const url = rawCatalogUrl(brand.repoUrl);
   if (!url) return { updated: false, ...catalogMeta() };
   try {
     const remote = await fetchJson(url);
     if (!validateCatalogShape(remote).ok) return { updated: false, ...catalogMeta() };
-    if (!isCatalogNewer(remote, bundledCatalog())) return { updated: false, ...catalogMeta() };
+    // Main wins only over the newest list this PC already has, so a newer local fix is never replaced by an older main.
+    if (!isCatalogNewer(remote, catalog())) {
+      if (dropStaleCatalogCopies(bundledCatalog(), [liveCatalogFile(), scriptsLiveCatalogFile()])) {
+        win?.webContents.send('catalog-updated', catalogMeta());
+      }
+      return { updated: false, ...catalogMeta() };
+    }
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     const fetchedAt = new Date().toISOString();
-    fs.writeFileSync(liveCatalogFile(), JSON.stringify(remote, null, 2));
+    const text = JSON.stringify(remote, null, 2);
+    fs.writeFileSync(liveCatalogFile(), text);
     fs.writeFileSync(liveCatalogMetaFile(), JSON.stringify({ fetchedAt }, null, 2));
+    const scripts = scriptsLiveCatalogFile();
+    if (scripts) {
+      fs.mkdirSync(path.dirname(scripts), { recursive: true });
+      fs.writeFileSync(`${scripts}.tmp`, text);
+      fs.renameSync(`${scripts}.tmp`, scripts);
+    }
     win?.webContents.send('catalog-updated', { source: 'live', updatedAt: fetchedAt });
     return { updated: true, source: 'live', updatedAt: fetchedAt };
   } catch { return { updated: false, ...catalogMeta() }; }
@@ -551,9 +603,38 @@ function wingetInstall(id: unknown) {
     c.on('close', (code) => finish(code ?? 1));
   });
 }
-function engineStatus() { const s = loadSettings(); return { engineDir: s.engineDir, present: enginePresent(s.engineDir), published: !!brand.engineUrl }; }
+function engineStatus() {
+  const s = loadSettings();
+  return { engineDir: s.engineDir, present: enginePresent(s.engineDir), published: !!brand.engineUrl, recommendedDir: defaultSettings().engineDir };
+}
+/** Whether Windows Smart App Control is On and stops the engine (smartAppControl.ts). */
+async function engineSmartAppControl(): Promise<SacCheck> {
+  const exe = path.join(loadSettings().engineDir, 'llama-server.exe');
+  return checkSmartAppControl((command, args, ms) => runCaptured(command, args, ms), fs.existsSync(exe) ? exe : null);
+}
+/** Opens Windows Security on the Smart App Control page. Turning it off stays the user's own click there. */
+async function engineOpenSmartAppControl(): Promise<{ ok: boolean; error?: string }> {
+  try { await shell.openExternal(SAC_SETTINGS_URI); return { ok: true }; }
+  catch { return { ok: false, error: 'Windows Security did not open. Open it from Start: Windows Security › App & browser control › Smart App Control.' }; }
+}
+/**
+ * Where the dialog opens: the folder the setting already names, or the recommended one (created first so Windows can
+ * open it). The recommended folders are local to this PC and outside OneDrive: models are 5 to 70 GB each, and a
+ * synced folder would upload them; the engine is per-user, so it needs no admin rights.
+ */
+function dialogStart(current: string, recommended: string): string {
+  for (const dir of [current, recommended]) {
+    try { if (dir && fs.statSync(dir).isDirectory()) return dir; } catch { /* next */ }
+  }
+  try { fs.mkdirSync(recommended, { recursive: true }); return recommended; } catch { return path.dirname(recommended); }
+}
 async function enginePick() {
-  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  const recommended = defaultSettings().engineDir;
+  const r = await dialog.showOpenDialog(win!, {
+    title: `Choose the folder that has llama-server.exe (recommended: ${recommended})`,
+    defaultPath: dialogStart(loadSettings().engineDir, recommended),
+    properties: ['openDirectory', 'createDirectory'],
+  });
   if (r.canceled || !r.filePaths[0]) return { ok: false };
   const dir = r.filePaths[0];
   const problem = settingsFolderProblem(dir, installLimits());
@@ -570,8 +651,17 @@ async function engineDownload() {
   const s = loadSettings();
   const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
   if (folderProblem) return { ok: false, error: folderProblem };
-  const result = await installEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log);
+  const result = await installEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log, engineProgress);
   return { ...result, engineDir: s.engineDir };
+}
+function engineProgress(p: EngineProgress) { send('engine:progress', p); }
+/** Puts the engine back in the recommended folder (%LOCALAPPDATA%\<app>\engine) and installs it there if it is missing. */
+async function engineUseRecommended() {
+  const s = loadSettings();
+  s.engineDir = defaultSettings().engineDir;
+  saveSettings(s);
+  if (enginePresent(s.engineDir)) return { ok: true, engineDir: s.engineDir };
+  return engineDownload();
 }
 /** Before anything starts llama-server: the engine is there, or it is installed now from this build's engine release. */
 async function engineEnsure(): Promise<EngineResult> {
@@ -580,7 +670,7 @@ async function engineEnsure(): Promise<EngineResult> {
   if (!brand.engineUrl) return { ok: false, error: engineNotPublishedMessage(s.engineDir) };
   const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
   if (folderProblem) return { ok: false, error: folderProblem };
-  return ensureEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log);
+  return ensureEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log, engineProgress);
 }
 function modelsState() {
   const s = loadSettings(); const cat = catalog();
@@ -715,8 +805,8 @@ async function copilotStatus() {
   return { running: /^\d+/.test(out.trim()) };
 }
 async function copilotClose() {
-  await exec('powershell.exe', ['-NoProfile', '-Command', "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*\\GitHub Copilot\\*' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }"], 15000);
-  return { ok: true };
+  const out = await exec('powershell.exe', ['-NoProfile', '-Command', COPILOT_CLOSE_SCRIPT], 30000);
+  return { ok: copilotLeft(out) === 0 };
 }
 async function copilotOpen() {
   const candidates = [path.join(expand('%LOCALAPPDATA%'), 'Programs', 'GitHub Copilot', 'GitHub Copilot.exe'), path.join(expand('%LOCALAPPDATA%'), 'Programs', 'GitHub Copilot', 'github.exe')];
@@ -732,7 +822,12 @@ async function copilotOpen() {
   return { ok: false, error: 'Could not find the GitHub Copilot app. Open it from the Start menu.' };
 }
 async function dialogModelsDir() {
-  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  const recommended = defaultSettings().modelsDir;
+  const r = await dialog.showOpenDialog(win!, {
+    title: `Choose the models folder (recommended: ${recommended})`,
+    defaultPath: dialogStart(loadSettings().modelsDir, recommended),
+    properties: ['openDirectory', 'createDirectory'],
+  });
   if (r.canceled || !r.filePaths[0]) return null;
   if (settingsFolderProblem(r.filePaths[0], installLimits())) return null;
   return r.filePaths[0];
@@ -786,7 +881,10 @@ export interface Host {
   enginePick: typeof enginePick;
   engineBuild: typeof engineBuild;
   engineDownload: typeof engineDownload;
+  engineUseRecommended: typeof engineUseRecommended;
   engineEnsure: typeof engineEnsure;
+  engineSmartAppControl: typeof engineSmartAppControl;
+  engineOpenSmartAppControl: typeof engineOpenSmartAppControl;
   modelsState: typeof modelsState;
   modelsDownload: typeof modelsDownload;
   modelsPause: typeof modelsPause;
@@ -821,6 +919,7 @@ export function createHost(): Host {
     settingsGet, settingsSave, catalogRecipes, catalogMeta, catalogRefresh,
     updatesGet, updatesCheck, updatesSetChannel, updatesInstall, systemInfo,
     wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineEnsure,
+    engineSmartAppControl, engineOpenSmartAppControl, engineUseRecommended,
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,

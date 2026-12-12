@@ -1,33 +1,92 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { invoke, preview, type Brand } from '../../bridge';
 import { engineCopy } from '../../copy/engine';
 import { Button } from '../../components/Button';
-import { Card, PageFooter, SectionHeader } from '../../components/Card';
-import { Icon } from '../../components/Icon';
+import { Card, Chip, PageFooter, SectionHeader } from '../../components/Card';
+import { ProgressBar } from '../../components/Feedback';
+import { Icon, Spinner } from '../../components/Icon';
 import type { RunFn } from '../../types';
+import { engineProgressText, useEngine } from './useEngine';
 
 export function Engine({ brand, run, go }: { brand: Brand; run: RunFn; go: () => void }) {
-  const [st, setSt] = useState<any>(null);
+  const engine = useEngine();
   const [msg, setMsg] = useState('');
-  const refresh = useCallback(() => { if (!preview) invoke('engine:status').then(setSt).catch(() => undefined); }, []);
-  useEffect(refresh, [refresh]);
+  const [advanced, setAdvanced] = useState(false);
+  const st = engine.status;
+  const recommended = st?.recommendedDir ?? st?.engineDir ?? '';
+  const shown = engineProgressText(engine.progress);
+  const published = !!brand.engineUrl;
+
+  const download = () => run('engine', async () => {
+    setMsg('');
+    if (await engine.download()) setMsg(engineCopy.downloaded);
+  });
+  const useRecommended = () => run('engine', async () => {
+    setMsg('');
+    if (await engine.useRecommended()) setMsg(engineCopy.using(recommended));
+  });
+  const pick = () => run('pick', async () => {
+    const r = await invoke<{ ok: boolean; engineDir?: string; error?: string }>('engine:pick');
+    setMsg(r.ok && r.engineDir ? engineCopy.using(r.engineDir) : r.error ?? engineCopy.noFolder);
+    await engine.refresh();
+  });
+
   return (
     <section>
       <SectionHeader eyebrow={engineCopy.eyebrow} title={engineCopy.title} desc={engineCopy.desc} />
       <Card wide>
-        <h3>{st?.present ? engineCopy.ready : engineCopy.folder}</h3>
-        <p className="muted">{preview ? engineCopy.unknown : st?.engineDir ?? engineCopy.unknown}</p>
-        {brand.engineUrl
-          ? <Button variant="primary" onClick={() => run('engine', async () => { const r = await invoke<any>('engine:download'); setMsg(r.ok ? engineCopy.downloaded : typeof r.error === 'string' && r.error && r.error !== 'not-published' ? engineCopy.downloadFailedWhy(r.error) : engineCopy.downloadFailed); refresh(); })}>{engineCopy.download}</Button>
-          : <p className="warn">{engineCopy.unpublished}</p>}
-        {msg && <p>{msg}</p>}
+        {st?.present ? (
+          <>
+            <h3 className="row"><span className="ok-icon"><Icon name="checkmark" size={18} strokeWidth={2.5} /></span>{engineCopy.ready}</h3>
+            <p className="muted">{engineCopy.readyBody(st.engineDir)}</p>
+          </>
+        ) : (
+          <>
+            <h3 className="row">{engineCopy.missingTitle}{published && <Chip tone="ok">{engineCopy.recommended}</Chip>}</h3>
+            <p>{preview ? engineCopy.unknown : engineCopy.missingBody(st?.engineDir ?? recommended)}</p>
+            {published
+              ? (
+                <Button variant="primary" size="big" loading={engine.installing} disabled={engine.installing || preview} onClick={() => void download()}>
+                  <Icon name="download" size={18} />{engineCopy.download}
+                </Button>
+              )
+              : <p className="warn">{engineCopy.unpublished}</p>}
+          </>
+        )}
+        {engine.installing && (
+          <div className="overall" role="status">
+            <span><Spinner size={13} /> {shown?.text ?? engineCopy.starting}</span>
+            <ProgressBar value={shown?.value ?? 2} label={engineCopy.download} />
+            <b>{shown ? `${shown.value}%` : ''}</b>
+          </div>
+        )}
+        {engine.error && <p className="warn">{engine.error}</p>}
+        {msg && !engine.error && <p className="ok" role="status">{msg}</p>}
       </Card>
-      <div className="grid">
-        <Card hover><h3>{engineCopy.haveTitle}</h3><p>{engineCopy.haveBody}</p>
-          <Button variant="primary" onClick={() => run('pick', async () => { const r = await invoke<any>('engine:pick'); setMsg(r.ok ? engineCopy.using(r.engineDir) : r.error ?? engineCopy.noFolder); refresh(); })}><Icon name="folder" size={16} />{engineCopy.choose}</Button></Card>
-        <Card hover><h3>{engineCopy.buildTitle}</h3><p>{engineCopy.buildBody}</p>
-          <Button variant="primary" onClick={() => run('build', () => invoke('script:run', 'Build-LlamaCpp.ps1', []))}><Icon name="build" size={16} />{engineCopy.build}</Button></Card>
-      </div>
+
+      <Button variant="ghost" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
+        <Icon name={advanced ? 'chevronDown' : 'chevron'} size={16} />{engineCopy.otherWays}
+      </Button>
+      {advanced && (
+        <div className="grid">
+          <Card hover>
+            <h3>{engineCopy.haveTitle}</h3>
+            <p>{engineCopy.haveBody}</p>
+            {recommended && <p className="fine muted">{engineCopy.recommendedFolder(recommended)}</p>}
+            <div className="row">
+              <Button variant="primary" disabled={engine.installing} onClick={() => void pick()}><Icon name="folder" size={16} />{engineCopy.choose}</Button>
+              {st && recommended && st.engineDir.toLowerCase() !== recommended.toLowerCase() && (
+                <Button disabled={engine.installing} onClick={() => void useRecommended()}>{engineCopy.useRecommended}</Button>
+              )}
+            </div>
+          </Card>
+          <Card hover>
+            <h3>{engineCopy.buildTitle}</h3>
+            <p>{engineCopy.buildBody}</p>
+            <Button disabled={engine.installing} onClick={() => run('build', () => invoke('script:run', 'Build-LlamaCpp.ps1', []), { log: true })}><Icon name="build" size={16} />{engineCopy.build}</Button>
+          </Card>
+        </div>
+      )}
       <PageFooter><Button variant="primary" onClick={go}>{engineCopy.continue}<Icon name="arrow" size={17} /></Button></PageFooter>
     </section>
   );

@@ -33,7 +33,7 @@ export interface LoopDeps {
   downloadRecipe: (recipe: RecipeId) => Promise<ToolResult>;
   startRouter: () => Promise<ToolResult>;
   registerCopilot: (recipe: RecipeId) => Promise<ToolResult>;
-  runGates: (recipe: RecipeId, opts?: { gates?: GateId[] }) => Promise<GateReport>;
+  runGates: (recipe: RecipeId, opts?: { gates?: GateId[]; strictSpeed?: boolean }) => Promise<GateReport>;
   rollback: (toEntry?: number) => number;
   /** Called once when a real build starts: rollback stays above the journal entries of earlier builds. */
   beginRun?: () => void;

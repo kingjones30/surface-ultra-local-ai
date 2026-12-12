@@ -15,6 +15,20 @@ function ConvertTo-AbsolutePath([string]$Path, [string]$Base) {
     Join-Path $Base $expanded
 }
 
+# The recipe list to use: config\live-catalog.json when the app has saved one (a newer catalog fetched from the
+# project's main branch, so a recipe whose files were moved is fixed without reinstalling), else recipes\catalog.json.
+# The app writes the live copy only after checking its shape and that it is newer than the bundled one.
+function Get-CatalogPath([string]$Root) {
+    $live = Join-Path $Root 'config\live-catalog.json'
+    if (Test-Path -LiteralPath $live) {
+        try {
+            $doc = Get-Content -LiteralPath $live -Raw | ConvertFrom-Json
+            if ($null -ne $doc -and @($doc.recipes).Count -gt 0) { return $live }
+        } catch { Write-Warning "config\live-catalog.json could not be read, so recipes\catalog.json is used. $($_.Exception.Message)" }
+    }
+    Join-Path $Root 'recipes\catalog.json'
+}
+
 function Get-SurfaceUltraSettings {
     $root = Get-RepoRoot
     $defaults = [ordered]@{
@@ -71,7 +85,7 @@ function Get-SurfaceUltraSettings {
         TensorRtDir     = (Join-Path $root 'bin\tensorrt')
         CudlaDll        = (Join-Path $root 'bin\cudla\bin\arm64\cudla.dll')
         ConfigDir       = (Join-Path $root 'config')
-        CatalogPath     = (Join-Path $root 'recipes\catalog.json')
+        CatalogPath     = (Get-CatalogPath $root)
         PresetPath      = (Join-Path $root 'config\local-models.ini')
         PidPath         = (Join-Path $root 'config\router.pid')
         LogDir          = (Join-Path $root 'logs')
@@ -476,6 +490,8 @@ function Write-LocalModelsIni($Settings, $Catalog) {
         }
     }
     $ready = @()
+    # A 'part' file (name-00002-of-0000N.gguf of a split model) gets no line: llama.cpp opens the other parts itself
+    # from next to the first one, which the 'model' file names.
     $roleKey = @{ model = 'model'; mmproj = 'mmproj'; draft = 'spec-draft-model' }
     foreach ($recipe in $Catalog.recipes) {
         if (-not (Test-RecipeFilesPresent $Settings $recipe)) { continue }
@@ -566,7 +582,7 @@ function Test-PresetKey([string]$Name) {
         'ctx-size', 'ubatch-size', 'batch-size', 'spec-draft-n-max', 'spec-type',
         'cache-type-k', 'cache-type-v', 'flash-attn', 'fit',
         'spec-draft-ngl', 'temp', 'top-k', 'top-p', 'min-p', 'repeat-penalty', 'reasoning',
-        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'reasoning-effort'
+        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'reasoning-effort', 'image-min-tokens'
     )
     return $allowed -contains $Name
 }
@@ -662,16 +678,28 @@ function Get-ModelFileUrl([string]$DownloadBase, [string]$Repo, [string]$Relativ
     return $uri.AbsoluteUri
 }
 
-function Invoke-ResumableDownload([string]$Url, [string]$Destination, $Policy, [int]$MinBytesPerSec) {
+# One curl run that resumes $Destination. curl drops the connection when it stays under $MinBytesPerSec for
+# $StallSeconds; the caller resumes on a fresh one. HttpCode is the last HTTP status (0 when none arrived).
+function Invoke-ResumableDownload([string]$Url, [string]$Destination, $Policy, [int]$MinBytesPerSec, [int]$StallSeconds = 60) {
     $proto = $Policy.Scheme
-    $output = & curl.exe -L --fail -s -S -C - --proto "=$proto" --proto-redir "=$proto" --max-redirs 5 --speed-limit $MinBytesPerSec --speed-time 30 -o $Destination -w "%{url_effective}" $Url
+    $output = & curl.exe -L --fail -s -S -C - --proto "=$proto" --proto-redir "=$proto" --max-redirs 5 --connect-timeout 30 --speed-limit $MinBytesPerSec --speed-time $StallSeconds -o $Destination -w "%{http_code} %{url_effective}" $Url
     $code = $LASTEXITCODE
     $effective = ''
+    $http = 0
     if ($output) {
-        $lines = @($output)
-        $effective = [string]$lines[-1]
+        $last = ([string]@($output)[-1]).Trim()
+        if ($last -match '^(\d{3}) (.*)$') { $http = [int]$Matches[1]; $effective = $Matches[2] } else { $effective = $last }
     }
-    return [pscustomobject]@{ ExitCode = $code; EffectiveUrl = $effective.Trim() }
+    return [pscustomobject]@{ ExitCode = $code; EffectiveUrl = $effective.Trim(); HttpCode = $http }
+}
+
+# curl exit codes worth resuming after: DNS, connect, HTTP/2, partial transfer, timeout or stall, TLS handshake,
+# empty reply, send or receive failure. Anything else (a refused redirect, a bad URL, a disk write error) stops.
+$script:TransientCurlExits = @(5, 6, 7, 16, 18, 28, 35, 52, 55, 56, 92)
+
+# HTTP answers that mean "try again later" rather than "this file is not here".
+function Test-TransientHttpStatus([int]$Status) {
+    return ($Status -eq 0 -or $Status -eq 408 -or $Status -eq 425 -or $Status -eq 429 -or $Status -ge 500)
 }
 
 function Format-CmdExeArg([string]$Value) {

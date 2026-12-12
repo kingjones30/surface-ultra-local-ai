@@ -1,5 +1,5 @@
 // Spawns the builder CLI and owns that one child by PID. Stdout is JSONL. Stderr is the progress log.
-import { app, ipcMain } from 'electron';
+import { app, clipboard, ipcMain, shell } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -9,8 +9,35 @@ import { forgetPid, rememberPid } from './tracked';
 import { findOnPath, safeCwd, toolPath } from './childProcess';
 import { parseCopilotModels, type CopilotModelList } from './copilotModels';
 import { runCaptured } from './features/monitor/proc';
+import { SAC_BLOCKED_ERROR, sacBlockedText, type SacCheck } from './smartAppControl';
+import { cancelLogin, loginWaiting, startLogin, waitForLogin } from './copilotLogin';
+import { clearSignIn, loadSignIn } from './copilotSignInStore';
+
+/** Shown when a real build starts with no Build with Copilot sign-in; the page shows the sign-in card. */
+export const SIGN_IN_FIRST = 'Sign in to GitHub Copilot first: press Sign in with GitHub on this page. Without it every Copilot attempt fails.';
+
+/** The token the contained Copilot signs in with: the saved sign-in, else COPILOT_GITHUB_TOKEN from the environment. */
+function buildToken(): string | undefined {
+  return loadSignIn()?.token ?? (process.env.COPILOT_GITHUB_TOKEN?.trim() || undefined);
+}
+
+/**
+ * The real Copilot CLI. VS Code also puts a `copilot` shim on PATH (…\Microsoft VS Code\bin\copilot-shim), often
+ * before the real one; it works here but not inside the build sandbox, so the installed CLI comes first.
+ */
+export function copilotCli(env: Record<string, string | undefined> = process.env, exists: (file: string) => boolean = fs.existsSync): string | null {
+  const local = env.LOCALAPPDATA;
+  const installed = local ? path.join(local, 'GitHubCopilotCLI', 'copilot.exe') : '';
+  if (installed && exists(installed)) return installed;
+  // Same rule as the builder's findCopilotCli: never VS Code's shim folder.
+  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
+  const dirs = (key ? env[key] ?? '' : '').split(';').filter((dir) => !/[\\/]copilot-shim[\\/]?"?$/i.test(dir.trim()));
+  return findOnPath('copilot', { env: { PATH: dirs.join(';') }, exists });
+}
 
 const LOG_CAP = 400;
+/** A crash can print a whole minified source file as one line; the log keeps the start of it. */
+const LINE_CAP = 600;
 
 export interface BuildSnapshot {
   running: boolean;
@@ -19,6 +46,8 @@ export interface BuildSnapshot {
   stopped: boolean;
   exitCode: number | null;
   error: string | null;
+  /** Windows Smart App Control stopped the build tool or the engine. */
+  smartAppControl: boolean;
   events: BuildEvent[];
   log: string[];
   seq: number;
@@ -32,12 +61,14 @@ interface Host {
   recipeIds: () => string[];
   /** The engine is installed, or is installed now. A build starts and checks the router, which needs it. */
   ensureEngine: () => Promise<{ ok: boolean; error?: string }>;
+  /** Smart App Control's setting and whether it stops the engine (smartAppControl.ts). */
+  smartAppControl: () => Promise<SacCheck>;
   send: (channel: string, payload: unknown) => void;
   log: (line: string) => void;
 }
 
 function emptySnapshot(): BuildSnapshot {
-  return { running: false, started: false, dryRun: false, stopped: false, exitCode: null, error: null, events: [], log: [], seq: 0 };
+  return { running: false, started: false, dryRun: false, stopped: false, exitCode: null, error: null, smartAppControl: false, events: [], log: [], seq: 0 };
 }
 
 let session: BuildSnapshot = emptySnapshot();
@@ -62,7 +93,9 @@ function publish(host: Host, payload: Record<string, unknown>) {
   host.send('build-stream', { ...payload, seq });
 }
 
-function pushLog(host: Host, line: string) {
+function pushLog(host: Host, raw: string) {
+  const line = raw.length > LINE_CAP ? `${raw.slice(0, LINE_CAP)}… (${raw.length - LINE_CAP} more characters)` : raw;
+  if (sacBlockedText(raw)) session = { ...session, smartAppControl: true };
   session = { ...session, log: [...session.log, line].slice(-LOG_CAP) };
   host.log(line);
   publish(host, { kind: 'log', line });
@@ -92,7 +125,7 @@ function stopChild() {
   try { process.kill(pid); } catch { /* already gone */ }
 }
 
-async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: string }> {
+async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean }> {
   if (session.running || starting) return { ok: false, error: 'A build is already running.' };
   const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const recipe = validRecipeId(body.recipe, host.recipeIds());
@@ -106,13 +139,19 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
   const script = path.join(host.repoRoot(), 'builder', 'dist', 'cli.js');
   if (!fs.existsSync(script)) return { ok: false, error: 'The build tool is not installed with this copy of the app.' };
 
-  const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true };
+  const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true, tuneSpeed: body.tuneSpeed === true };
+  const token = buildToken();
+  // Checked first: without a sign-in the run would measure for minutes and then fail every Copilot attempt.
+  if (!request.dryRun && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true };
   if (!request.dryRun) {
     // A dry run changes nothing, so only a real build installs the engine.
     starting = true;
     try {
       const engine = await host.ensureEngine();
       if (!engine.ok) return { ok: false, error: engine.error ?? 'The AI engine is not installed. Open Engine to install it.' };
+      // Smart App Control stops the unsigned engine; without this check the build runs for minutes and fails on Load.
+      const sac = await host.smartAppControl().catch(() => null);
+      if (sac?.blocked) return { ok: false, error: SAC_BLOCKED_ERROR, smartAppControl: true };
     } finally {
       starting = false;
     }
@@ -129,6 +168,7 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: builderChildEnv(process.env, {
+      githubToken: token,
       repoRoot: repo,
       modelsDir: settings.modelsDir,
       llamaServer: path.join(settings.engineDir, 'llama-server.exe'),
@@ -167,7 +207,7 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
 
 /** The models the installed Copilot CLI lists: the same `copilot` on PATH that a build runs. */
 async function listModels(): Promise<CopilotModelList> {
-  const exe = findOnPath('copilot');
+  const exe = copilotCli();
   if (!exe) return { ok: false, models: [], error: 'GitHub Copilot CLI was not found. Install it from Essentials, then open this page again.' };
   const run = await runCaptured(exe, ['help', 'config'], 20000);
   const models = parseCopilotModels(run.stdout);
@@ -220,7 +260,28 @@ export function registerBuild(host: Host) {
     return { ok: true };
   });
   ipcMain.handle('build:models', () => listModels());
+  ipcMain.handle('build:signin-status', () => {
+    const saved = loadSignIn();
+    if (saved) return { signedIn: true, login: saved.login };
+    const waiting = loginWaiting();
+    if (waiting) return { signedIn: false, login: '', waiting };
+    return { signedIn: Boolean(process.env.COPILOT_GITHUB_TOKEN?.trim()), login: '', fromEnvironment: true };
+  });
+  // Sign in with GitHub: the Copilot CLI's own device sign-in. The page shows the code; GitHub opens in the browser
+  // with the code on the clipboard, and the user presses Authorize there.
+  ipcMain.handle('build:signin-start', async () => {
+    const exe = copilotCli();
+    if (!exe) return { ok: false, error: 'GitHub Copilot CLI was not found. Install it from Essentials, then sign in again.' };
+    const started = await startLogin(exe, host.log);
+    if (!started.ok) return started;
+    clipboard.writeText(started.code);
+    shell.openExternal(started.url).catch(() => undefined);
+    return started;
+  });
+  ipcMain.handle('build:signin-wait', () => waitForLogin());
+  ipcMain.handle('build:signin-cancel', () => { cancelLogin(); return { ok: true }; });
+  ipcMain.handle('build:signin-clear', () => { clearSignIn(); return { ok: true }; });
   ipcMain.handle('build:reports', () => listReports(host));
   ipcMain.handle('build:report', (_e, file: unknown) => readReport(host, file));
-  app.on('before-quit', () => { stopChild(); });
+  app.on('before-quit', () => { stopChild(); cancelLogin(); });
 }

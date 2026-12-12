@@ -79,7 +79,8 @@ export function Doctor({ recipes }: { recipes: Recipe[] }) {
     try {
       const result = await invoke<{ ok: boolean; detail: string }>('doctor:fix', { action, recipeIds });
       setNote(result.detail);
-      if (result.ok) await run();
+      // Opening Smart App Control changes nothing until the user chooses Off there, so the checks wait for them.
+      if (result.ok && action !== 'smart-app-control') await run();
     } catch (err) {
       setNote(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); }

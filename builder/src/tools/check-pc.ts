@@ -83,6 +83,7 @@ const START_FAILURES: Record<number, string> = {
   0xC0000135: 'a DLL it needs is missing',
   0xC000007B: 'it or one of its DLLs is built for another kind of PC',
   0xC0000142: 'a DLL it needs failed to start',
+  0xC0E90002: 'Windows Smart App Control blocked it. Turn Smart App Control Off in Windows Security › App & browser control › Smart App Control; downloading the engine again does not help',
   0xC0000005: 'it crashed',
 };
 

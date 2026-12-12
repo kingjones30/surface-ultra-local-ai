@@ -26,10 +26,35 @@ if ($ready.Count -eq 0) {
 else { Write-Host "Presets written for: $($ready -join ', ')" }
 
 # --- Start the router, or reuse the one already running ---
-if (Test-RouterRunning $settings) {
-    Write-Host "The local model router is already running at $base/v1."
+$needStart = -not (Test-RouterRunning $settings)
+if (-not $needStart) {
+    # The router reads the presets file when it starts, and again when GET /models?reload=1 asks it to. Ask, so a
+    # model downloaded or changed since it started is listed now. The loaded model stays loaded unless its preset changed.
+    $listed = @()
+    try { $listed = @((Invoke-RestMethod "$base/models?reload=1" -TimeoutSec 60).data | ForEach-Object { [string]$_.id }) } catch {}
+    $missing = @($ready | Where-Object { $listed -notcontains $_ })
+    if ($missing.Count -eq 0) { Write-Host "The local model router is already running at $base/v1. It reloaded the presets file." }
+    else {
+        # An engine without reload support: restart the router, but only one this repo started (Stop-Local-Models.ps1
+        # checks the saved PID runs this repo's presets file). Never stop someone else's server.
+        $owned = $false
+        $savedPid = 0
+        if ((Test-Path -LiteralPath $settings.PidPath) -and [int]::TryParse((Get-Content $settings.PidPath -TotalCount 1).Trim(), [ref]$savedPid)) {
+            $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
+            $owned = $info -and $info.Name -eq 'llama-server.exe' -and (Test-CommandOwnsPreset ([string]$info.CommandLine) $settings.PresetPath)
+        }
+        if ($owned) {
+            Write-Host "The running router does not list $($missing -join ', ') after reloading, so it is being restarted." -ForegroundColor Yellow
+            & (Join-Path $PSScriptRoot 'Stop-Local-Models.ps1') | Out-Host
+            $needStart = $true
+        }
+        else {
+            Write-Host "The router at $base/v1 was not started by these scripts and does not list $($missing -join ', '). Restart it so it reads $($settings.PresetPath), or stop it and run this script again." -ForegroundColor Yellow
+            exit 1
+        }
+    }
 }
-else {
+if ($needStart) {
     foreach ($f in $settings.LlamaServer, $settings.PresetPath) {
         if (-not (Test-Path $f)) { Write-Host "Missing file: $f" -ForegroundColor Red; exit 1 }
     }
@@ -47,6 +72,7 @@ else {
     Write-Host "Starting the local model router on $($settings.ListenAddress):$($settings.RouterPort) ..."
     # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
     $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru
+    $null = $proc.Handle  # without an open handle, Windows PowerShell reports no ExitCode once the process ends
     Set-Content -Path $settings.PidPath -Value $proc.Id -Encoding ascii
     $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $false
     while (-not $proc.HasExited -and $sw.Elapsed.TotalSeconds -lt 60) {
@@ -54,6 +80,11 @@ else {
         Start-Sleep -Milliseconds 500
     }
     if (-not $ok) {
+        # 0xC0E90002: Windows Smart App Control refused the unsigned engine before it printed anything.
+        if ($proc.HasExited -and ($proc.ExitCode -band 0xFFFFFFFFL) -eq 0xC0E90002L) {
+            Write-Host 'Windows Smart App Control is blocking the AI engine, so no model can load. Open Windows Security > App & browser control > Smart App Control, choose Off, then start the router again. Downloading the engine again does not help.' -ForegroundColor Red
+            exit 1
+        }
         Write-Host "The router did not start. Last log lines ($log):" -ForegroundColor Red
         if (Test-Path $log) { Get-Content $log -Tail 25 }
         exit 1

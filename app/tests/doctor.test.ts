@@ -15,6 +15,7 @@ function facts(over: Partial<DoctorFacts> = {}): DoctorFacts {
     enginePresent: true,
     engineVersion: 'version: b1',
     engineError: null,
+    engineSacBlocked: false,
     routerRunning: true,
     routerError: null,
     servicesRunning: true,
@@ -45,6 +46,14 @@ describe('doctor check reducer', () => {
     expect(items.every((item) => item.status === 'pass')).toBe(true);
     expect(row(items, 'disk').detail).toBe('12 GB free on the models drive.');
     expect(formatBytes(1536)).toBe('1.5 KB');
+  });
+
+  it('names Smart App Control when it blocks the engine and offers to open its page', () => {
+    const engine = row(reduceDoctor(facts({ engineSacBlocked: true, engineVersion: null, engineError: 'llama-server.exe did not print a version.' })), 'engine');
+    expect(engine.status).toBe('fail');
+    expect(engine.detail).toMatch(/Smart App Control is blocking the engine/);
+    expect(engine.detail).not.toMatch(/[Dd]ownload/);
+    expect(engine.fix).toBe('smart-app-control');
   });
 
   it('offers a fix only for problems the existing scripts can repair', () => {

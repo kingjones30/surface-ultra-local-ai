@@ -13,7 +13,7 @@ export type CliRequest =
 
 export type ParseResult = { ok: true; request: CliRequest } | { ok: false; message: string };
 
-const HELP = `super-ultra-build run --recipe <id> --model <id> [--max-attempts 5] [--time-budget 90] [--no-register] [--dry-run] [--local-agent] [--allow-unsandboxed]
+const HELP = `super-ultra-build run --recipe <id> --model <id> [--max-attempts 5] [--time-budget 90] [--no-register] [--dry-run] [--local-agent] [--allow-unsandboxed] [--tune-speed]
 super-ultra-build gates --recipe <id>
 
 run    Set up a recipe. Copilot may change presets only through the builder MCP tools. runGates() decides what passed.
@@ -48,6 +48,7 @@ export function parseArgs(argv: string[]): ParseResult {
   let dryRun = false;
   let localAgent = false;
   let allowUnsandboxed = false;
+  let tuneSpeed = false;
   let runFlags = false;
 
   for (let i = 1; i < argv.length; i += 1) {
@@ -56,6 +57,7 @@ export function parseArgs(argv: string[]): ParseResult {
     if (arg === '--dry-run') { dryRun = true; runFlags = true; continue; }
     if (arg === '--local-agent') { localAgent = true; runFlags = true; continue; }
     if (arg === '--allow-unsandboxed') { allowUnsandboxed = true; runFlags = true; continue; }
+    if (arg === '--tune-speed') { tuneSpeed = true; runFlags = true; continue; }
     if (arg === '--recipe' || arg.startsWith('--recipe=')) {
       const got = takeValue(argv, i, '--recipe');
       if ('error' in got) return { ok: false, message: got.error };
@@ -113,6 +115,7 @@ export function parseArgs(argv: string[]): ParseResult {
     localAgent,
   };
   if (allowUnsandboxed) options.allowUnsandboxed = true;
+  if (tuneSpeed) options.tuneSpeed = true;
   return { ok: true, request: { kind: 'run', options } };
 }
 

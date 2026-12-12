@@ -246,6 +246,20 @@ try {
                         $msg = [Text.Encoding]::ASCII.GetBytes('missing')
                         $res.ContentLength64 = $msg.Length
                         $res.OutputStream.Write($msg, 0, $msg.Length)
+                    } elseif ($State.Mode -eq '503' -and $State.Left -gt 0) {
+                        $State.Left = $State.Left - 1
+                        $res.StatusCode = 503
+                        $res.ContentLength64 = 0
+                    } elseif ($State.Mode -eq 'drop' -and $State.Left -gt 0) {
+                        # Promise the rest of the file, send three bytes, then cut the connection.
+                        $State.Left = $State.Left - 1
+                        $start = 0
+                        $range = $req.Headers['Range']
+                        if ($range -and $range -match 'bytes=(\d+)-') { $start = [int]$Matches[1]; $res.StatusCode = 206; $res.Headers['Content-Range'] = "bytes $start-$($payload.Length - 1)/$($payload.Length)" } else { $res.StatusCode = 200 }
+                        $res.ContentLength64 = $payload.Length - $start
+                        $res.OutputStream.Write($payload, $start, [Math]::Min(3, $payload.Length - $start))
+                        $res.OutputStream.Flush()
+                        $res.Abort()
                     } else {
                         $start = 0
                         $range = $req.Headers['Range']
@@ -258,7 +272,8 @@ try {
                         $res.ContentLength64 = $count
                         if ($count -gt 0) { $res.OutputStream.Write($payload, $start, $count) }
                     }
-                } finally { $res.Close() }
+                } catch {
+                } finally { try { $res.Close() } catch {} }
             }
         } finally { $listener.Close() }
     }).AddArgument($prefix).AddArgument($ready).AddArgument($shared)
@@ -299,6 +314,21 @@ try {
     $code = $LASTEXITCODE
     $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
     if ($code -eq 0 -and $got.Length -eq $body.Length) { Pass 'wrong-size destination is replaced' } else { Fail 'wrong-size destination is replaced' "exit=$code bytes=$($got.Length)" }
+
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    $shared.Mode = 'drop'; $shared.Left = 2
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    $same = ($code -eq 0 -and $got.Length -eq $body.Length -and ([Text.Encoding]::ASCII.GetString($got) -eq 'abcdefgh'))
+    if ($same) { Pass 'dropped connection resumes' } else { Fail 'dropped connection resumes' "exit=$code bytes=$($got.Length) left=$($shared.Left)" }
+
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    $shared.Mode = '503'; $shared.Left = 1
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    if ($code -eq 0 -and $got.Length -eq $body.Length) { Pass 'busy server (HTTP 503) is retried' } else { Fail 'busy server (HTTP 503) is retried' "exit=$code bytes=$($got.Length) left=$($shared.Left)" }
 
     Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
     $shared.Mode = '404'
@@ -402,6 +432,76 @@ try {
     Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
     if ($loadPs) { try { $loadPs.Stop() } catch {}; try { $loadPs.Dispose() } catch {} }
     Remove-Work $loadWork
+}
+
+Write-Host "Running router reloads the presets"
+# A router started before a model was downloaded lists it only after GET /models?reload=1. Start-Local-Models.ps1 must
+# ask, and a router these scripts did not start (no saved PID) must never be stopped, only reported.
+$reloadWork = New-Work
+$reloadPs = $null
+try {
+    Copy-ScriptTree $reloadWork
+    Copy-Item -LiteralPath (Join-Path $repo 'scripts\Start-Local-Models.ps1') -Destination (Join-Path $reloadWork 'scripts\Start-Local-Models.ps1')
+    Set-Content -LiteralPath (Join-Path $reloadWork 'models\new.bin') -Value 'x' -Encoding ascii
+    @{
+        defaults = @{}
+        recipes = @(@{ id = 'new-model'; title = 'New'; files = @(@{ role = 'model'; saveAs = 'new.bin' }); preset = @{ 'ctx-size' = 8192 } })
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $reloadWork 'recipes\catalog.json') -Encoding utf8
+    $tcp = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $ready = New-Object System.Threading.ManualResetEvent $false
+    $state = [hashtable]::Synchronized(@{ Reloads = 0; Honours = $true })
+    $reloadPs = [powershell]::Create()
+    [void]$reloadPs.AddScript({
+        param($Prefix, $Ready, $State)
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($Prefix)
+        $listener.Start()
+        $Ready.Set() | Out-Null
+        try {
+            while ($listener.IsListening) {
+                $async = $listener.BeginGetContext($null, $null)
+                while (-not $async.AsyncWaitHandle.WaitOne(500)) { if (-not $listener.IsListening) { break } }
+                if (-not $listener.IsListening) { break }
+                try { $ctx = $listener.EndGetContext($async) } catch { break }
+                $json = '{"status":"ok"}'
+                if ($ctx.Request.Url.AbsolutePath -eq '/models') {
+                    $reload = $ctx.Request.QueryString['reload'] -eq '1'
+                    if ($reload) { $State.Reloads = [int]$State.Reloads + 1 }
+                    # Honours reload only while Honours is set: off, it behaves like an engine without reload support.
+                    $json = if ($reload -and $State.Honours) { '{"data":[{"id":"old-model","status":{"value":"loaded"}},{"id":"new-model","status":{"value":"unloaded"}}]}' } else { '{"data":[{"id":"old-model","status":{"value":"loaded"}}]}' }
+                }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+                $ctx.Response.ContentType = 'application/json'
+                $ctx.Response.ContentLength64 = $bytes.Length
+                $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+                $ctx.Response.Close()
+            }
+        } finally { $listener.Close() }
+    }).AddArgument($prefix).AddArgument($ready).AddArgument($state)
+    [void]$reloadPs.BeginInvoke()
+    if (-not $ready.WaitOne(5000)) { throw 'reload listener did not start' }
+    $env:SURFACE_ULTRA_ROUTERPORT = "$port"
+    $start = Join-Path $reloadWork 'scripts\Start-Local-Models.ps1'
+    $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start *>&1 | Out-String)
+    $code = $LASTEXITCODE
+    $ini = Get-Content -LiteralPath (Join-Path $reloadWork 'config\local-models.ini') -Raw
+    if ($code -eq 0 -and [int]$state.Reloads -eq 1 -and $out -match 'reloaded the presets' -and $ini -match '\[new-model\]') { Pass 'running router reloads the presets' } else { Fail 'running router reloads the presets' "exit=$code reloads=$($state.Reloads) out=$out" }
+
+    # An engine that ignores ?reload=1, and no saved PID: the router is not ours, so it is reported and left running.
+    $state.Honours = $false
+    $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start *>&1 | Out-String)
+    $code = $LASTEXITCODE
+    if ($code -eq 1 -and $out -match 'not started by these scripts' -and $out -match 'new-model' -and $out -notmatch 'Stopped the local model router') { Pass 'router it did not start is left running' } else { Fail 'router it did not start is left running' "exit=$code out=$out" }
+} catch {
+    Fail 'running router reloads the presets' $_.Exception.Message
+} finally {
+    Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
+    if ($reloadPs) { try { $reloadPs.Stop() } catch {}; try { $reloadPs.Dispose() } catch {} }
+    Remove-Work $reloadWork
 }
 
 Write-Host "Services port already taken"

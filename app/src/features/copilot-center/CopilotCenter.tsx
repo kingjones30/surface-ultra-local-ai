@@ -109,6 +109,14 @@ export function CopilotCenter() {
       <SectionHeader eyebrow={copy.eyebrow} title={copy.title} desc={copy.desc} />
       {error && <p className="warn">{error}</p>}
       {notice && <p>{notice}</p>}
+      {notice === copy.closeFirst && (
+        <div className="row">
+          <Button onClick={() => void shell.run('close', async () => {
+            const r = await invoke<{ ok: boolean }>('copilot:close').catch(() => ({ ok: false }));
+            setNotice(r.ok ? copy.closedNow : copy.couldNotClose);
+          })}>{copy.closeForMe}</Button>
+        </div>
+      )}
       <div className="row">
         <Button variant="primary" onClick={() => void repairAll()}>{copy.repairAll}</Button>
         <p className="fine muted">{copy.repairAllHelp}</p>

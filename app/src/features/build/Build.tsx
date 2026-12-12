@@ -11,6 +11,7 @@ import { fmtGB } from '../../lib/format';
 import { familyGradient, monogramOf } from '../../lib/models';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
 import { gateLabel, measureRows, presentPhase, reduceBuildEvents, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
+import { CopilotSignIn } from './SignIn';
 
 interface BuildSnapshot {
   running: boolean;
@@ -19,6 +20,8 @@ interface BuildSnapshot {
   stopped: boolean;
   exitCode: number | null;
   error: string | null;
+  /** Windows Smart App Control stopped the build tool or the engine. */
+  smartAppControl?: boolean;
   events: BuildEvent[];
   log: string[];
   seq: number;
@@ -50,6 +53,43 @@ function recipeBytes(recipe: Recipe): number {
   return recipe.files.reduce((sum, file) => sum + (Number.isFinite(file.size) ? file.size : 0), 0);
 }
 
+/** Steps to turn Smart App Control off, a button that opens its page, and a re-check (electron/smartAppControl.ts). */
+function SmartAppControlHelp({ onClear }: { onClear: () => void }) {
+  const [msg, setMsg] = useState('');
+  const [checking, setChecking] = useState(false);
+  const open = async () => {
+    if (preview) { setMsg(buildCopy.previewBlock); return; }
+    const res = await invoke<{ ok: boolean; error?: string }>('engine:open-smart-app-control').catch(() => ({ ok: false, error: '' }));
+    setMsg(res.ok ? '' : (res.error || buildCopy.sacOpenFailed));
+  };
+  const check = async () => {
+    if (preview) { setMsg(buildCopy.previewBlock); return; }
+    setChecking(true);
+    try {
+      const res = await invoke<{ blocked: boolean }>('engine:smart-app-control');
+      if (res.blocked) setMsg(buildCopy.sacStillOn);
+      else { setMsg(buildCopy.sacClear); onClear(); }
+    } catch {
+      setMsg(buildCopy.sacStillOn);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="card wide notice" role="alert">
+      <h3>{buildCopy.sacTitle}</h3>
+      <p>{buildCopy.sacBody}</p>
+      <ol>{buildCopy.sacSteps.map((step) => <li key={step}>{step}</li>)}</ol>
+      <p className="muted">{buildCopy.sacNote}</p>
+      <div className="row">
+        <Button variant="primary" type="button" onClick={open}><Icon name="shield" size={16} />{buildCopy.sacOpen}</Button>
+        <Button type="button" onClick={check} disabled={checking}>{checking ? <Spinner size={15} /> : <Icon name="retry" size={16} />}{checking ? buildCopy.sacChecking : buildCopy.sacCheck}</Button>
+      </div>
+      {msg && <p className={msg === buildCopy.sacClear ? 'ok' : 'warn'} role="status">{msg}</p>}
+    </div>
+  );
+}
+
 function StatusIcon({ status }: { status: TimelineStatus }) {
   if (status === 'running') return <Spinner size={15} />;
   if (status === 'ok') {
@@ -69,7 +109,7 @@ function GateGrid({ report }: { report: GateReport | null }) {
     <div className="gate-grid">
       {report.gates.map((gate) => {
         const rows = measureRows(gate.measured, gate.threshold);
-        const word = gate.status === 'pass' ? buildCopy.pass : gate.status === 'fail' ? buildCopy.fail : buildCopy.skip;
+        const word = gate.status === 'pass' ? buildCopy.pass : gate.status === 'warn' ? buildCopy.warn : gate.status === 'fail' ? buildCopy.fail : buildCopy.skip;
         return (
           <article key={gate.id} className={`card gate-tile ${gate.status}`}>
             <div className="gate-top">
@@ -137,6 +177,11 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const [attempts, setAttempts] = useState('5');
   const [budget, setBudget] = useState('90');
   const [formError, setFormError] = useState('');
+  const [sacBlocked, setSacBlocked] = useState(false);
+  // A start refused for no sign-in highlights the sign-in card.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  // The user answered "Keep it as it is" for a speed below target.
+  const [slowKept, setSlowKept] = useState(false);
   const [view, setView] = useState<BuildSnapshot>(IDLE);
   const [reports, setReports] = useState<ReportSummary[] | null>(null);
   const [reportError, setReportError] = useState('');
@@ -202,7 +247,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const selected = recipes.find((recipe) => recipe.id === recipeId) ?? null;
   const live = phase === 'running' || phase === 'stopping';
 
-  const launch = async (dryRun: boolean) => {
+  const launch = async (dryRun: boolean, tuneSpeed = false) => {
     if (preview) { setFormError(buildCopy.previewBlock); return; }
     if (!recipeId) { setFormError(buildCopy.pickRecipe); return; }
     if (!model) { setFormError(buildCopy.pickModel); return; }
@@ -211,23 +256,27 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
       return;
     }
     setFormError('');
+    setSacBlocked(false);
     setOpenMsg('');
+    setSlowKept(false);
     setStarting('');
-    let res: { ok: boolean; error?: string };
+    let res: { ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean };
     try {
       if (!dryRun) {
         // A real build installs the engine first when it is missing; say so, because that takes a few minutes.
         const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
         if (engine && !engine.present) setStarting(buildCopy.installingEngine);
       }
-      res = await invoke<{ ok: boolean; error?: string }>('build:start', {
-        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun,
+      res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean }>('build:start', {
+        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun, tuneSpeed,
       });
     } catch {
       res = { ok: false };
     } finally {
       setStarting(null);
     }
+    if (!res.ok && res.smartAppControl) { setSacBlocked(true); return; }
+    setNeedsSignIn(res.needsSignIn === true);
     if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotStart); return; }
     const snap = await invoke<BuildSnapshot>('build:snapshot');
     applySnapshot(snap);
@@ -239,15 +288,17 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     applySnapshot(snap);
   };
 
-  const tryAgain = async () => {
+  /** Clears the finished build; false when it could not (the error is shown). */
+  const tryAgain = async (): Promise<boolean> => {
     setFormError('');
     setOpenMsg('');
     if (!preview) {
       const res = await invoke<{ ok: boolean; error?: string }>('build:reset');
-      if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotReset); return; }
+      if (!res.ok) { setFormError(res.error ?? buildCopy.couldNotReset); return false; }
       const snap = await invoke<BuildSnapshot>('build:snapshot');
       applySnapshot(snap);
     }
+    return true;
   };
 
   const openCopilot = async () => {
@@ -264,6 +315,12 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     setOpenReport(report);
   };
 
+  /** "Let Copilot tune speed": the same build again, with a slow speed counted as a failure. */
+  const tuneSpeed = async () => {
+    if (await tryAgain()) await launch(false, true);
+  };
+
+  const slowGate = phase === 'success' ? timeline.report?.gates.find((gate) => gate.status === 'warn') ?? null : null;
   const dryDetail = timeline.entries.find((entry) => entry.title === 'Dry run')?.detail;
   const titleFor = (id: string) => recipes.find((recipe) => recipe.id === id)?.title ?? id;
 
@@ -283,6 +340,25 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
           {openMsg && <p className="warn">{openMsg}</p>}
         </div>
       )}
+
+      {slowGate && (
+        <div className="card wide notice" role="status">
+          <h3>{buildCopy.slow.title}</h3>
+          <p>{slowGate.detail}</p>
+          {slowKept ? <p className="muted">{buildCopy.slow.kept}</p> : (
+            <>
+              <p>{buildCopy.slow.body}</p>
+              <div className="row">
+                <Button variant="primary" type="button" onClick={() => setSlowKept(true)}>{buildCopy.slow.keep}</Button>
+                <Button type="button" onClick={() => void tuneSpeed()}><Icon name="wand" size={16} />{buildCopy.slow.tune}</Button>
+              </div>
+              <p className="fine muted">{buildCopy.slow.tuneNote}</p>
+            </>
+          )}
+        </div>
+      )}
+
+      {phase === 'failed' && view.smartAppControl && <SmartAppControlHelp onClear={() => undefined} />}
 
       {phase === 'failed' && (
         <div className="card wide build-result" role="status">
@@ -356,6 +432,12 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
       )}
 
       {!live && (
+        <CopilotSignIn highlight={needsSignIn} onChange={(signedIn) => {
+          if (signedIn && needsSignIn) { setNeedsSignIn(false); setFormError(''); }
+        }} />
+      )}
+
+      {!live && (
         <div className="card wide">
           <h3>{buildCopy.setup}</h3>
           {!recipes.length && <p>{buildCopy.noRecipes}</p>}
@@ -400,6 +482,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             </label>
           </div>
           {formError && <p className="warn">{formError}</p>}
+          {sacBlocked && <SmartAppControlHelp onClear={() => setSacBlocked(false)} />}
           {starting && <p className="muted" role="status">{starting}</p>}
           <div className="row">
             <Button variant="primary" type="button" onClick={() => launch(false)} disabled={preview || starting !== null} loading={starting !== null}><Icon name="wand" size={16} />{buildCopy.start}</Button>

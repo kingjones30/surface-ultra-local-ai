@@ -58,6 +58,8 @@ describe('buildCopilotArgs', () => {
       'mcp:super-ultra-builder-register_copilot',
       'mcp:super-ultra-builder-read_log',
       'mcp:super-ultra-builder-rollback',
+      'mcp:super-ultra-builder-check_recipe_files',
+      'mcp:super-ultra-builder-use_recipe_file',
     ]);
     expect(DENY_TOOL_ARGUMENT).toBe('shell,write,read,url,memory');
     const line = formatCopilotCommand(args);

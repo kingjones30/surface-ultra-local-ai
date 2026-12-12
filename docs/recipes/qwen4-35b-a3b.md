@@ -29,14 +29,20 @@ of GPU memory at 32K, 34.9 GB at 256K ([which model fits](../which-model-fits.md
 
 | File | Size | Hugging Face repo |
 |---|---|---|
-| `Qwen4-35B-A3B-Q4_K_M.gguf` | 36.0 GB (33.53 GiB; imatrix-calibrated, `hc_*` and gate projections kept at BF16) | [ggml-org/Qwen4-35B-A3B-GGUF-old](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF-old) |
+| `Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf` (metadata) | 0.01 GB | [ggml-org/Qwen4-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) |
+| `Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf` | 28.0 GB | same repo |
+| `Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf` | 4.9 GB | same repo |
 | `mtp-Qwen4-35B-A3B-Q8_0.gguf` (MTP head) | 2.0 GB | same repo |
-| `mmproj-Qwen4-35B-A3B-BF16.gguf` (vision) | 0.9 GB | same repo |
+| `mmproj-Qwen4-35B-A3B-bf16.gguf` (vision, BF16) | 0.9 GB | [bartowski/Qwen4-35B-A3B-GGUF](https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF) |
 
-On 2026-12-04 ggml-org moved these files to `ggml-org/Qwen4-35B-A3B-GGUF-old` and re-made
-[ggml-org/Qwen4-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) with automatically converted files
-(a 3-part `Q4_K` without an imatrix, the n-gram table at IQ4_NL, a Q8_0 projector). The recipe keeps the files measured
-here; their checksums are in `recipes/catalog.json`.
+The router is given the first part; llama.cpp opens the other two from the same folder.
+
+**File history.** The speed and quality numbers below were measured on ggml-org's first upload (one 36.0 GB imatrix
+`Q4_K_M`). On 2026-12-04 ggml-org moved it to `ggml-org/Qwen4-35B-A3B-GGUF-old`, and by 2026-12-11 that repo was gone, so
+downloads failed with HTTP 401. The recipe now uses ggml-org's current files (converted 2026-12-07): the same 882 tensors
+with the same shapes (checked header to header), no imatrix, the small non-expert tensors at Q8_0 and the n-gram table at
+IQ4_NL. ggml-org no longer ships a BF16 projector, so the vision file is bartowski's BF16 one, whose tensors and types
+match the measured file exactly. Checksums are in `recipes/catalog.json`.
 
 ## Settings that matter and why
 

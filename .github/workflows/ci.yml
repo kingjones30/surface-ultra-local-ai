@@ -97,6 +97,14 @@ jobs:
       - name: Script security tests (injection, quoting, downloads, zip-slip)
         shell: powershell
         run: ./scripts/tests/Test-Security.ps1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Recipe file checker tests (no network)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --test scripts/tests/check-catalog.test.mjs
       - name: Copilot database edit tests
         shell: pwsh
         working-directory: scripts/tests

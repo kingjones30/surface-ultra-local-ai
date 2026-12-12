@@ -31,4 +31,29 @@ export const shellCopy = {
   restarting: 'Restarting…',
   later: 'Later',
   setup: 'Setup progress',
+  /** Title-bar words for what is running, by run() label. A label not listed shows as "Working…". */
+  busy: {
+    all: 'Installing the essentials…',
+    engine: 'Installing the AI engine…',
+    pick: 'Choosing the engine folder…',
+    build: 'Building the AI engine…',
+    copilot: 'Connecting your models to Copilot…',
+    close: 'Closing GitHub Copilot…',
+    open: 'Opening…',
+    start: 'Starting the model router…',
+    stop: 'Stopping the model router…',
+    startup: 'Changing start at sign-in…',
+    'router-start': 'Starting the model router…',
+    'services-start': 'Starting voice and search…',
+    'services-stop': 'Stopping voice and search…',
+    'npu-setup': 'Setting up the NPU…',
+  } as Record<string, string>,
+  busyOther: 'Working…',
+  busyInstalling: 'Installing…',
 };
+
+/** Words for the title bar while run(label) is busy. Essentials uses winget package ids as labels. */
+export function busyLabel(label: string): string {
+  if (shellCopy.busy[label]) return shellCopy.busy[label];
+  return /^[A-Za-z0-9]+\.[A-Za-z0-9.]+$/.test(label) ? shellCopy.busyInstalling : shellCopy.busyOther;
+}

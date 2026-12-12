@@ -186,6 +186,39 @@ describe('start_router and stop_router', () => {
     expect(calls).toEqual(['Start-Local-Models.ps1']);
   });
 
+  it('restarts an owned router when asked, even with no override change', async () => {
+    const settings = loadSettings();
+    fs.writeFileSync(path.join(settings.configDir, 'router.pid'), '4242\n', 'utf8');
+    const health = await listen(host(), (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok' }));
+    });
+    servers.push(health.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(health.port);
+    const result = await startRouter({ restart: true });
+    expect(result.ok).toBe(true);
+    expect(result.detail).toMatch(/^Restarted the router this repo started\./);
+    expect(calls).toEqual(['Stop-Local-Models.ps1', 'Start-Local-Models.ps1']);
+    const entry = readJournal().at(-1)!;
+    expect(entry.args).toEqual({ restart: true });
+    expect(entry.undo.map((item) => path.basename(item.file)).sort()).toEqual(['local-models.ini', 'router.pid']);
+  });
+
+  it('never restarts a router it did not start, even when asked', async () => {
+    const settings = loadSettings();
+    fs.writeFileSync(path.join(settings.configDir, 'router.pid'), '4242\n', 'utf8');
+    vi.mocked(queryWinProcess).mockResolvedValue({ name: 'llama-server.exe', commandLine: 'llama-server.exe --models-preset D:\\other\\local-models.ini' });
+    const health = await listen(host(), (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok' }));
+    });
+    servers.push(health.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(health.port);
+    const result = await startRouter({ restart: true });
+    expect(result.detail).toMatch(/not started by this repo, so it was not restarted/);
+    expect(calls).toEqual(['Start-Local-Models.ps1']);
+  });
+
   it('does not stop a llama-server that uses another preset file', async () => {
     writeChangedOverrides();
     vi.mocked(queryWinProcess).mockResolvedValue({

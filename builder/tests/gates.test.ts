@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { benchPrompts } from '../src/gates/bench-prompts.js';
 import { runGates } from '../src/gates/index.js';
+import { VISION_MAX_TOKENS } from '../src/gates/service.js';
 import { compileExpect, GATE_ORDER, loadStandard } from '../src/gates/standard.js';
 import type { GateId, GateReport, GateResult } from '../src/types.js';
 
@@ -429,6 +430,9 @@ describe('runGates', () => {
       expect(hits.filter((hit) => hit.url === '/models/load')).toHaveLength(1);
       const imageHit = hits.find((hit) => JSON.stringify(hit.body).includes('data:image/png;base64,'));
       expect(imageHit).toBeTruthy();
+      // A thinking model spent all of 64 tokens on reasoning and returned no text; the vision question gets 512.
+      expect((imageHit?.body as { max_tokens?: number }).max_tokens).toBe(VISION_MAX_TOKENS);
+      expect(VISION_MAX_TOKENS).toBeGreaterThanOrEqual(512);
       const log = fs.readFileSync(path.join(world.state, 'builder.log'), 'utf8');
       expect(log.trim().split('\n')).toHaveLength(1);
       expect(log).toContain('fixture PASS');
@@ -517,9 +521,18 @@ describe('runGates', () => {
         if (req.url === '/models') return send(res, 200, { data: [{ id: 'other', status: { value: 'loaded' } }] });
         send(res, 404, {});
       },
-    }, async () => {
+    }, async ({ world }) => {
+      // Not in the presets file: the files or the memory fit left it out.
       const report = await runGates('fixture', { gates: ['router'] });
       expect(byId(report, 'router').detail).toMatch(/not listed/);
+      expect(byId(report, 'router').detail).toMatch(/not in config\/local-models\.ini/);
+      expect(byId(report, 'router').measured.inPresetsFile).toBe(false);
+      // In the presets file but not in the router: the router started before it was written (back-to-back builds).
+      fs.mkdirSync(path.join(world.root, 'config'), { recursive: true });
+      fs.writeFileSync(path.join(world.root, 'config', 'local-models.ini'), 'version = 1\r\n\r\n[*]\r\n\r\n[fixture]\r\nctx-size = 8192\r\n', 'utf8');
+      const again = await runGates('fixture', { gates: ['router'] });
+      expect(byId(again, 'router').detail).toMatch(/older copy of that file\. Call start_router .* restart true/);
+      expect(byId(again, 'router').measured.inPresetsFile).toBe(true);
     });
     await session({
       handler: (req, _body, res) => {
@@ -751,9 +764,15 @@ describe('runGates', () => {
       handler: routerWith(speeds({ prose: [10, 10], codeEdit: [200, 200], longPrompt: [50, 50] })),
       recipeOver: { expectedTokS: { prose: 100, codeEdit: 200, longPrompt: 50 } },
     }, async () => {
+      // A slow reading warns and still passes the report; other apps or battery power can cause it.
       const report = await runGates('fixture', { gates: chain });
-      expect(byId(report, 'speed').status).toBe('fail');
-      expect(byId(report, 'speed').detail).toMatch(/prose/);
+      expect(byId(report, 'speed').status).toBe('warn');
+      expect(byId(report, 'speed').detail).toMatch(/prose 10\.0 tok\/s is 86% below 70\.0 \(0\.7 of 100\)/);
+      expect(report.pass).toBe(true);
+      // When the user asks Copilot to tune speed, the same reading fails so the loop works on it.
+      const strict = await runGates('fixture', { gates: chain, strictSpeed: true });
+      expect(byId(strict, 'speed').status).toBe('fail');
+      expect(strict.pass).toBe(false);
     });
     await session({
       handler: routerWith(speeds({ prose: [60, 80], codeEdit: [200, 200], longPrompt: [50, 50] })),
@@ -769,7 +788,7 @@ describe('runGates', () => {
       recipeOver: { expectedTokS: { prose: 100 } },
     }, async () => {
       const report = await runGates('fixture', { gates: chain });
-      expect(byId(report, 'speed').status).toBe('fail');
+      expect(byId(report, 'speed').status).toBe('warn');
       expect(byId(report, 'speed').measured.proseTokS).toBe(69.5);
     });
     await session({

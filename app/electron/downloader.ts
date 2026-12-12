@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
 import { createHash } from 'crypto';
+import { pipeline } from 'stream/promises';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
 import { safeSaveAs } from './pathGuard';
 
@@ -24,12 +25,58 @@ export function sha256File(file: string): Promise<string> {
   });
 }
 
+/** An HTTP answer other than 200/206. */
+export class DownloadHttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); this.name = 'DownloadHttpError'; }
+}
+/** A refusal that trying again cannot fix (an address that is not allowed, a redirect loop). */
+class DownloadRefused extends Error {}
+/** No bytes arrived for the stall window. */
+class DownloadStalled extends Error {}
+
+/** The publisher removed, renamed or locked the file: retrying will not help. */
+export function fileGoneStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 404 || status === 410;
+}
+
+/** Network failures worth resuming after: dropped, reset, stalled or throttled connections and server errors. */
+export function retryableDownloadError(err: unknown): boolean {
+  if (err instanceof DownloadRefused) return false;
+  if (err instanceof DownloadStalled) return true;
+  if (err instanceof DownloadHttpError) return err.status === 408 || err.status === 425 || err.status === 429 || err.status >= 500;
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  // Disk problems (full, read-only, no permission) are not the network's fault.
+  if (code === 'ENOSPC' || code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'EISDIR') return false;
+  return true;
+}
+
+export interface DownloadTiming {
+  /** Drop a connection that delivers nothing for this long, then resume on a new one. */
+  stallMs: number;
+  /** Give up after this many tries in a row that add no bytes. */
+  maxStuckTries: number;
+  /** Pause before the next try; stuck is the number of tries in a row without progress. */
+  backoffMs: (stuck: number) => number;
+}
+export const DEFAULT_TIMING: DownloadTiming = {
+  stallMs: 60_000,
+  maxStuckTries: 10,
+  backoffMs: (stuck) => (stuck === 0 ? 2_000 : Math.min(60_000, 5_000 * 2 ** (stuck - 1))),
+};
+
+function describe(err: unknown): string {
+  if (err instanceof DownloadHttpError) return `HTTP ${err.status}`;
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  if (code) return code;
+  return err instanceof Error ? err.message : String(err);
+}
+
 interface Job { req?: http.ClientRequest; res?: http.IncomingMessage; out?: fs.WriteStream; paused: boolean; cancelled: boolean }
 
-/** Resumable downloader matching scripts/Get-Model.ps1: .part file, HTTP Range resume, SHA-256 check. */
+/** Resumable downloader matching scripts/Get-Model.ps1: .part file, HTTP Range resume, SHA-256 check, resume after drops. */
 export class Downloader {
   private jobs = new Map<string, Job>();
-  constructor(private listener: (p: Progress) => void) {}
+  constructor(private listener: (p: Progress) => void, private timing: DownloadTiming = DEFAULT_TIMING) {}
 
   async downloadFile(recipeId: string, f: CatalogFile, modelsDir: string, urlOverride?: string): Promise<void> {
     if (!safeSaveAs(f.saveAs)) throw new Error('That file name is not allowed.');
@@ -43,21 +90,49 @@ export class Downloader {
     if (fs.existsSync(part) && fs.statSync(part).size > f.size) fs.unlinkSync(part);
     const job: Job = { paused: false, cancelled: false };
     this.jobs.set(key, job);
+    const url = urlOverride ?? hfUrl(f);
     try {
+      let stuck = 0;
       for (;;) {
-        if (job.cancelled) { this.listener({ recipeId, saveAs: f.saveAs, received: this.size(part), total: f.size, pct: this.pct(part, f.size), bytesPerSec: 0, etaSec: null, state: 'cancelled' }); return; }
-        if (job.paused) { this.listener({ recipeId, saveAs: f.saveAs, received: this.size(part), total: f.size, pct: this.pct(part, f.size), bytesPerSec: 0, etaSec: null, state: 'paused' }); return; }
-        if (this.size(part) >= f.size && f.size > 0) break;
-        const done = await this.streamOnce(recipeId, f, part, job, urlOverride ?? hfUrl(f));
-        if (done === 'paused' || done === 'cancelled') {
-          this.listener({ recipeId, saveAs: f.saveAs, received: this.size(part), total: f.size, pct: this.pct(part, f.size), bytesPerSec: 0, etaSec: null, state: done }); return;
+        if (job.cancelled || job.paused) {
+          const state = job.cancelled ? 'cancelled' : 'paused';
+          this.listener({ recipeId, saveAs: f.saveAs, received: this.size(part), total: f.size, pct: this.pct(part, f.size), bytesPerSec: 0, etaSec: null, state }); return;
         }
+        if (this.size(part) >= f.size && f.size > 0) break;
+        const before = this.size(part);
+        let failure: unknown = null;
+        try {
+          const done = await this.streamOnce(recipeId, f, part, job, url);
+          if (done === 'paused' || done === 'cancelled') continue;
+        } catch (err) {
+          if (job.cancelled || job.paused) continue;
+          if (err instanceof DownloadHttpError && err.status === 416) {
+            // The server will not resume from this partial (the file behind the link changed): start it again.
+            try { fs.unlinkSync(part); } catch { /* already gone */ }
+          } else if (err instanceof DownloadHttpError && fileGoneStatus(err.status)) {
+            throw new Error(`${f.saveAs}: Hugging Face answered HTTP ${err.status} for ${f.repo}/${f.path}. The publisher moved or removed this file, so the recipe needs new files. Super Ultra downloads corrected recipes when it starts; try again after an update.`, { cause: err });
+          } else if (!retryableDownloadError(err)) {
+            throw err;
+          }
+          failure = err;
+        }
+        if (this.size(part) > f.size) { try { fs.unlinkSync(part); } catch { /* already gone */ } }
         if (this.size(part) >= f.size) break;
+        stuck = this.size(part) > before ? 0 : stuck + 1;
+        if (stuck >= this.timing.maxStuckTries) {
+          throw new Error(`${f.saveAs}: no data arrived in ${stuck} tries in a row (last error: ${describe(failure)}). Check the internet connection, then download again to resume.`);
+        }
+        this.listener({ recipeId, saveAs: f.saveAs, received: this.size(part), total: f.size, pct: this.pct(part, f.size), bytesPerSec: 0, etaSec: null, state: 'downloading' });
+        await new Promise((r) => setTimeout(r, this.timing.backoffMs(stuck)));
       }
       if (fs.statSync(part).size !== f.size) throw new Error(`${f.saveAs}: download incomplete (size does not match the catalog). Download again to resume.`);
       this.listener({ recipeId, saveAs: f.saveAs, received: f.size, total: f.size, pct: 100, bytesPerSec: 0, etaSec: null, state: 'verifying' });
       const got = await sha256File(part);
-      if (got.toLowerCase() !== f.sha256.toLowerCase()) throw new Error(`${f.saveAs}: SHA-256 mismatch. The partial file is kept at ${part}`);
+      if (got.toLowerCase() !== f.sha256.toLowerCase()) {
+        // A full-size file that fails the check can never pass later, so it is removed rather than re-checked forever.
+        try { fs.unlinkSync(part); } catch { /* already gone */ }
+        throw new Error(`${f.saveAs}: SHA-256 mismatch. The downloaded file is not the one this recipe was tested with, so it was deleted. If this happens again, the publisher replaced the file; Super Ultra downloads corrected recipes when it starts.`);
+      }
       fs.renameSync(part, dst);
       this.listener({ recipeId, saveAs: f.saveAs, received: f.size, total: f.size, pct: 100, bytesPerSec: 0, etaSec: 0, state: 'done' });
     } finally { this.jobs.delete(key); }
@@ -68,21 +143,24 @@ export class Downloader {
 
   private streamOnce(recipeId: string, f: CatalogFile, part: string, job: Job, url: string, redirects = 0): Promise<'ended' | 'paused' | 'cancelled'> {
     return new Promise((resolve, reject) => {
-      if (!downloadUrlAllowed(url)) { reject(new Error('That download address is not allowed.')); return; }
+      if (!downloadUrlAllowed(url)) { reject(new DownloadRefused('That download address is not allowed.')); return; }
       const have = this.size(part);
       const lib = url.startsWith('https') ? https : http;
+      const stopped = () => (job.cancelled ? 'cancelled' : 'paused') as 'cancelled' | 'paused';
+      let writing = false;
       const req = lib.get(url, { headers: have ? { Range: `bytes=${have}-` } : {} }, (res) => {
         job.res = res;
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          if (redirects > 5) { reject(new Error('Too many redirects')); return; }
+          res.resume(); req.setTimeout(0);
+          if (redirects > 5) { reject(new DownloadRefused('Too many redirects')); return; }
           const next = allowedRedirect(url, String(res.headers.location));
-          if (!next) { reject(new Error('That download address is not allowed.')); return; }
+          if (!next) { reject(new DownloadRefused('That download address is not allowed.')); return; }
           resolve(this.streamOnce(recipeId, f, part, job, next, redirects + 1)); return;
         }
-        if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error(`Download failed (HTTP ${res.statusCode}) for ${f.saveAs}`)); }
+        if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); reject(new DownloadHttpError(res.statusCode ?? 0, `Download failed (HTTP ${res.statusCode}) for ${f.saveAs}`)); return; }
         const append = have > 0 && res.statusCode === 206;
         const out = fs.createWriteStream(part, { flags: append ? 'a' : 'w' }); job.out = out;
+        writing = true;
         let received = append ? have : 0; let lastT = Date.now(); let lastBytes = received;
         res.on('data', (chunk: Buffer) => {
           received += chunk.length;
@@ -90,12 +168,18 @@ export class Downloader {
           if (dt >= 0.3) { const bps = (received - lastBytes) / dt; lastT = now; lastBytes = received;
             this.listener({ recipeId, saveAs: f.saveAs, received, total: f.size, pct: f.size ? received / f.size * 100 : 0, bytesPerSec: Math.round(bps), etaSec: etaSec(received, f.size, bps), state: 'downloading' }); }
         });
-        res.pipe(out);
-        out.on('finish', () => resolve(job.cancelled ? 'cancelled' : job.paused ? 'paused' : 'ended'));
-        res.on('error', (e) => { if (job.paused || job.cancelled) resolve(job.cancelled ? 'cancelled' : 'paused'); else reject(e); });
+        // pipeline closes the file on success and on failure, so the next try never shares it with this one.
+        pipeline(res, out).then(
+          () => resolve(job.cancelled || job.paused ? stopped() : 'ended'),
+          (err) => { if (job.paused || job.cancelled) resolve(stopped()); else reject(err); },
+        );
       });
       job.req = req;
-      req.on('error', (e) => { if (job.paused || job.cancelled) resolve(job.cancelled ? 'cancelled' : 'paused'); else reject(e); });
+      req.setTimeout(this.timing.stallMs, () => req.destroy(new DownloadStalled(`No data for ${Math.round(this.timing.stallMs / 1000)} s`)));
+      req.on('error', (e) => {
+        if (writing) return; // the pipeline above reports it once the file is closed
+        if (job.paused || job.cancelled) resolve(stopped()); else reject(e);
+      });
     });
   }
 

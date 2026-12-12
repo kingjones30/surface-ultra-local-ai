@@ -96,8 +96,8 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
             <p className="status-text">{preview ? homeCopy.preview : router.running ? (router.loaded?.length ? homeCopy.runningLoaded(router.loaded.join(', ')) : homeCopy.runningIdle) : homeCopy.stopped}</p>
           )}
           <div className="status-actions">
-            <Button size="sm" variant={router?.running ? 'secondary' : 'primary'} onClick={() => run('start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refresh(); })}>{homeCopy.start}</Button>
-            <Button size="sm" variant="ghost" onClick={() => run('stop', async () => { await invoke('script:run', 'Stop-Local-Models.ps1', []); refresh(); })}>{homeCopy.stop}</Button>
+            <Button size="sm" variant={router?.running ? 'secondary' : 'primary'} onClick={() => run('start', async () => { await invoke('script:run', 'Start-Local-Models.ps1', []); refresh(); }, { log: true })}>{homeCopy.start}</Button>
+            <Button size="sm" variant="ghost" onClick={() => run('stop', async () => { await invoke('script:run', 'Stop-Local-Models.ps1', []); refresh(); }, { log: true })}>{homeCopy.stop}</Button>
           </div>
         </Card>
         <Card className={`status-tile ${voiceState}`}>
@@ -108,7 +108,7 @@ export function Home({ settings, downloaded, customRecipes = [], run, go }: { se
         <Card className="status-tile">
           <div className="status-top"><Icon name="clock" size={15} /><h3>{homeCopy.startup}</h3>
             <span className="grow" />
-            <Switch checked={startup === true} disabled={startup === null} label={homeCopy.startup} onChange={(next) => { void run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', next ? [] : ['-Remove']); refresh(); }); }} />
+            <Switch checked={startup === true} disabled={startup === null} label={homeCopy.startup} onChange={(next) => { void run('startup', async () => { await invoke('script:run', 'Install-Startup.ps1', next ? [] : ['-Remove']); refresh(); }, { log: true }); }} />
           </div>
           <p className="status-text">{startup === null ? homeCopy.startupUnknown : startup ? homeCopy.startupOn : homeCopy.startupOff}</p>
         </Card>
