@@ -25,6 +25,16 @@ interface SetResponse {
   engineBuild: number | null;
 }
 
+interface TryResponse {
+  ok: boolean;
+  answer: string;
+  thinkingChars: number;
+  completionTokens: number | null;
+  seconds: number;
+  error: string | null;
+  status: number | null;
+}
+
 function asStored(value: unknown): string | number | undefined {
   return typeof value === 'string' || typeof value === 'number' ? value : undefined;
 }
@@ -37,6 +47,8 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
   const [notice, setNotice] = useState('');
   const [noticeOk, setNoticeOk] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [trying, setTrying] = useState(false);
+  const [tried, setTried] = useState<TryResponse | null>(null);
   const [fieldError, setFieldError] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [budgetCustom, setBudgetCustom] = useState(false);
@@ -113,6 +125,18 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
       return;
     }
     void save(key, checked.value);
+  };
+
+  const trySettings = async () => {
+    setTrying(true);
+    setTried(null);
+    try {
+      setTried(await invoke<TryResponse>('models:try-settings', recipe.id));
+    } catch {
+      setTried({ ok: false, answer: '', thinkingChars: 0, completionTokens: null, seconds: 0, error: settingsCopy.saveFailed, status: null });
+    } finally {
+      setTrying(false);
+    }
   };
 
   if (!settings) {
@@ -278,6 +302,17 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
       {showThinking && capabilityNote && <p className="fine muted">Thinking options {capabilityNote}.</p>}
       {fieldError && <p className="mcard-err">{fieldError}</p>}
       {notice && <p className={noticeOk ? 'state-label ok' : 'mcard-err'}>{notice}</p>}
+      <div className="setting-row">
+        <Button size="sm" onClick={() => void trySettings()} disabled={trying}>{trying ? settingsCopy.trying : settingsCopy.trySettings}</Button>
+        {tried && tried.ok && (
+          <p className="fine muted">
+            Answer: {tried.answer || settingsCopy.noAnswer} · Thinking: {tried.thinkingChars} characters · {tried.completionTokens ?? '—'} completion tokens in {tried.seconds} s
+          </p>
+        )}
+        {tried && !tried.ok && (
+          <p className="mcard-err">{tried.status !== null ? `Router error ${tried.status}: ` : ''}{tried.error ?? settingsCopy.saveFailed}</p>
+        )}
+      </div>
     </section>
   );
 }
