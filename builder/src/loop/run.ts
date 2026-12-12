@@ -7,6 +7,7 @@ import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch, sandboxStartRefused, sand
 import { previewIsolation } from '../mxc/runtime.js';
 import { setToolStrictSpeed } from '../tools/run-gates.js';
 import { matchFixes } from '../local-agent/fixes.js';
+import { runAgentAttempt, type AgentRunRequest } from '../local-agent/agentRun.js';
 import { runLocalAttempt, verifyBuilderModel, type LocalAgentDeps } from '../local-agent/run.js';
 import { type TriedFix } from '../local-agent/fixes.js';
 import { loadStandard } from '../gates/standard.js';
@@ -62,6 +63,19 @@ export function setupFailureReport(recipe: RecipeId, id: 'files' | 'router', det
   };
 }
 
+/** `auto` = agent when the builder recipe's catalog record says agent is verified, else guided. */
+export function resolveBuilderMode(builderModel: string, settings: ReturnType<typeof loadSettings>): 'agent' | 'guided' {
+  if (settings === undefined) return 'guided';
+  try {
+    const entry = getRecipe(builderModel, settings);
+    return entry.builder?.agent ? 'agent' : 'guided';
+  } catch {
+    return 'guided';
+  }
+}
+
+export type BuilderMode = 'agent' | 'guided' | 'auto';
+
 /** Standard gates except `copilot`. That gate checks a registration that does not exist yet. */
 export function gatesBeforeCopilot(recipe: RecipeId, repoRoot: string): GateId[] {
   return loadStandard(recipe, repoRoot).gates.filter((id) => id !== 'copilot');
@@ -97,7 +111,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
   const providerLine = options.localAgent
     ? `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`
     : options.builderModel
-      ? `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} local-agent menu attempts with ${options.builderModel} (one small question per turn), then run_gates again, inside ${options.timeBudgetMin} minutes`
+      ? `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} local-agent ${options.builderMode ?? 'auto'} attempts with ${options.builderModel} (agent: the same tools Copilot gets; guided: one small question per turn), then run_gates again, inside ${options.timeBudgetMin} minutes`
       : `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`;
   const commandLine = formatCopilotCommand(args, options.localAgent ? `COPILOT_PROVIDERS_CONFIG=${providersPath}` : undefined);
   const mcp = buildHttpMcpConfig('http://127.0.0.1:<port>/mcp', '<redacted>');
@@ -126,7 +140,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     options.localAgent
       ? 'Agent: the local router model (same recipe). One model is loaded at a time.'
       : options.builderModel
-        ? `Agent: the local menu protocol with builder model ${options.builderModel} (an installed recipe that already passes its gates). The loop alternates: ask the builder model, then the gates load ${options.recipe}. Model swaps count in the time budget.`
+        ? `Agent: the local ${options.builderMode ?? 'auto'} protocol with builder model ${options.builderModel} (an installed recipe that already passes its gates). The loop alternates: ask the builder model, then the gates load ${options.recipe}. Model swaps count in the time budget.`
         : 'Agent: a Copilot-hosted model. A different local model cannot be the agent while this recipe is loaded.',
     '',
     isolation,
@@ -237,9 +251,18 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
   const expired = () => resolved.now() - startedMs >= budgetMs;
   let last: GateReport | null = null;
   let closed = false;
+  const requestedMode = options.builderMode ?? 'auto';
   const local = options.builderModel
-    ? { tried: [] as TriedFix[], builderChecked: false, swaps: 0 }
+    ? {
+        tried: [] as TriedFix[],
+        builderChecked: false,
+        swaps: 0,
+        mode: (requestedMode === 'auto'
+          ? resolveBuilderMode(options.builderModel, resolved.settings)
+          : requestedMode) as 'agent' | 'guided',
+      }
     : null;
+  if (local) io.log(`builder mode: ${local.mode} (requested ${requestedMode}) with ${options.builderModel}.`);
 
   const fail = (summary: string): Extract<BuildEvent, { type: 'done' }> => {
     if (closed) {
@@ -265,8 +288,10 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
 
   try {
     io.log(`check_pc: ${options.recipe}`);
+    let budgetGB: number | null = null;
     const checked = await step(io, resolved, 'check_pc', async () => {
       const info = await resolved.checkPc();
+      budgetGB = info.modelBudgetGB ?? null;
       return { ok: true, detail: pcDetail(info) };
     });
     if (!checked.ok) return fail(checked.detail);
@@ -300,7 +325,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       if (setupFailure) io.emit({ type: 'gates', at: iso(resolved.now()), report: setupFailure });
       last = setupFailure ?? await measure(io, resolved, options.recipe, mainGates, options.tuneSpeed === true);
       if (!last.pass) {
-        const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates, local);
+        const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates, local, budgetGB);
         last = repaired.report;
         if (repaired.gaveUp || !last.pass) {
           // Keep the step's own reason in front: "No Copilot attempts were allowed" alone says nothing.
@@ -318,7 +343,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       let copilotReport = await measure(io, resolved, options.recipe, ['copilot'], false);
       last = mergeCopilot(last, copilotReport);
       if (!copilotReport.pass) {
-        const repaired = await repair(options, resolved, io, copilotReport, expired, budgetMs, startedMs, ['copilot'], local);
+        const repaired = await repair(options, resolved, io, copilotReport, expired, budgetMs, startedMs, ['copilot'], local, budgetGB);
         copilotReport = repaired.report;
         last = mergeCopilot(last, copilotReport);
         if (repaired.gaveUp || !copilotReport.pass) return fail(repaired.summary);
@@ -428,7 +453,8 @@ async function repair(
   budgetMs: number,
   startedMs: number,
   gates: GateId[] | undefined,
-  local: { tried: TriedFix[]; builderChecked: boolean; swaps: number } | null,
+  local: { tried: TriedFix[]; builderChecked: boolean; swaps: number; mode: 'agent' | 'guided' } | null,
+  budgetGB: number | null,
 ): Promise<{ report: GateReport; gaveUp: boolean; summary: string }> {
   let report = initial;
   if (options.maxAttempts <= 0) {
@@ -483,24 +509,52 @@ async function repair(
         return { report, gaveUp: true, summary: UNSUPPORTED_AGENT_SUMMARY };
       }
       try {
-        const outcome = await runLocalAttempt(localAgentDeps(deps), io, {
-          recipe: options.recipe,
-          builderModel: builder,
-          report,
-          tried: local.tried,
-          timeoutMs,
-          unsandboxed: launch === 'unsandboxed',
-        });
-        local.tried = outcome.tried;
-        local.swaps += outcome.swaps;
-        const summary = local.swaps > 0 ? `${outcome.summary} (model swaps so far: ${local.swaps})` : outcome.summary;
-        io.emit({
-          type: 'agent', at: iso(deps.now()), attempt,
-          status: outcome.outcome === 'acted' ? 'done' : 'error',
-          summary, toolCalls: outcome.toolCalls,
-        });
-        io.log(`agent attempt ${attempt}: ${summary}`);
-        if (outcome.outcome === 'stopped') return { report, gaveUp: true, summary: outcome.summary };
+        if (local.mode === 'agent') {
+          const before = local.swaps;
+          const outcome = await runAgentAttempt(deps.settings, io, {
+            recipe: options.recipe,
+            builderModel: builder,
+            report,
+            timeoutMs,
+            budgetGB,
+            unsandboxed: launch === 'unsandboxed',
+          } satisfies AgentRunRequest);
+          local.swaps += outcome.swaps;
+          if (local.swaps > before) {
+            io.emit({
+              type: 'progress', at: iso(deps.now()), scope: 'agent', label: 'Switching models',
+              done: attempt, total: options.maxAttempts, rate: deps.now() - startedMs, budgetMs,
+            });
+            io.log(`switching models: ${local.swaps} swap(s) so far in this build.`);
+          }
+          const summary = local.swaps > 0 ? `${outcome.summary} (model swaps so far: ${local.swaps})` : outcome.summary;
+          io.emit({
+            type: 'agent', at: iso(deps.now()), attempt,
+            status: outcome.outcome === 'acted' ? 'done' : 'error',
+            summary, toolCalls: outcome.toolCalls,
+          });
+          io.log(`agent attempt ${attempt}: ${summary}`);
+          if (outcome.outcome === 'stopped') return { report, gaveUp: true, summary: outcome.summary };
+        } else {
+          const outcome = await runLocalAttempt(localAgentDeps(deps), io, {
+            recipe: options.recipe,
+            builderModel: builder,
+            report,
+            tried: local.tried,
+            timeoutMs,
+            unsandboxed: launch === 'unsandboxed',
+          });
+          local.tried = outcome.tried;
+          local.swaps += outcome.swaps;
+          const summary = local.swaps > 0 ? `${outcome.summary} (model swaps so far: ${local.swaps})` : outcome.summary;
+          io.emit({
+            type: 'agent', at: iso(deps.now()), attempt,
+            status: outcome.outcome === 'acted' ? 'done' : 'error',
+            summary, toolCalls: outcome.toolCalls,
+          });
+          io.log(`agent attempt ${attempt}: ${summary}`);
+          if (outcome.outcome === 'stopped') return { report, gaveUp: true, summary: outcome.summary };
+        }
       } catch (err) {
         const summary = err instanceof Error ? err.message : String(err);
         io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });

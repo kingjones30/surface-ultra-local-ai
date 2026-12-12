@@ -346,7 +346,7 @@ export async function runLocalAttempt(
   let answer: AskResult;
   if (req.unsandboxed) {
     answer = await runHostAsk(
-      { baseUrl: '', model: req.builderModel, prompt: menu.text, maxTokens: MENU_MAX_TOKENS, schema },
+      { baseUrl: '', model: req.builderModel, prompt: menu.text, maxTokens: MENU_MAX_TOKENS, schema, reasoningEffort: 'none', enableThinking: false },
       settings.routerBase,
       req.timeoutMs,
     );
@@ -362,6 +362,8 @@ export async function runLocalAttempt(
         timeoutMs: req.timeoutMs,
         brokerPort: broker.port,
         routerPort: settings.routerPort,
+        reasoningEffort: 'none',
+        enableThinking: false,
       });
     } finally {
       await broker.close();

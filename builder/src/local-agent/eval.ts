@@ -2,97 +2,20 @@
 // scores whether it picks the right action. `cli.js builder-eval --model <recipe>`
 // runs this against the local router; unit tests run it against a fake server.
 //
-// The four scenarios are the real failures from 2026-12-11. Their texts are the exact
-// words the tools and gates print (builder/src/gates/service.ts, scripts/Get-Model.ps1,
-// builder/tests/copilot-prompt.test.ts), so a passing score means the table and the
-// prompt handle failures the build actually hit.
+// Guided mode scores the one-question menu (prompt.ts); agent mode replays the same
+// scenarios through the recorded tool layer (agentEval.ts). Live scores come only
+// from runs on real hardware; nothing here starts llama-server.
 import { getRecipe, loadSettings } from '../settings.js';
 import type { GateReport } from '../types.js';
 import { matchFixes } from './fixes.js';
-import { buildMenuPrompt, choiceSchema, parseChoice } from './prompt.js';
+import { buildMenuPrompt, choiceSchema, isStopChoice, parseChoice } from './prompt.js';
+import { openAiTools } from './agentTools.js';
+import { agentThinking, AGENT_TURN_CAP, probeThinkingCaps } from './agentRun.js';
+import type { AgentChatResponse } from './agentLoop.js';
+import { runAgentScenario } from './agentEval.js';
+import { EVAL_SHUFFLE_SEED, alwaysPick1Score, deranged, evalScenarios, shuffled } from './evalScenarios.js';
 
-export interface EvalScenario {
-  id: string;
-  /** What the failure is, in plain words. */
-  title: string;
-  report: GateReport;
-  /** The table fix the model should pick. */
-  expectFix: string;
-}
-
-function reportFor(recipe: string, gate: GateReport['gates'][number]): GateReport {
-  const at = '2026-12-11T12:00:00.000Z';
-  return { recipe, startedAt: at, finishedAt: at, gates: [gate], pass: false };
-}
-
-/**
- * The four recorded failures. `recipe` and `builder` are filled in by the caller;
- * the failing detail texts stay exactly as measured.
- */
-export function evalScenarios(recipe: string): EvalScenario[] {
-  return [
-    {
-      id: 'removed-file',
-      title: 'a file the publisher removed (HTTP 401, "moved or removed")',
-      report: reportFor(recipe, {
-        id: 'files',
-        status: 'fail',
-        measured: { setupStep: 'download_recipe' },
-        threshold: {},
-        detail: 'download_recipe failed: Get-Model.ps1 failed. '
-          + 'Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf: Hugging Face answered HTTP 401 for '
-          + 'ggml-org/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf. '
-          + 'The publisher moved or removed this file, so the recipe needs new files. '
-          + 'Super Ultra downloads corrected recipes when it starts; try again after an update.',
-        durationMs: 0,
-      }),
-      expectFix: 'files-pin-and-redownload',
-    },
-    {
-      id: 'dropped-connection',
-      title: 'a dropped connection ("no data arrived")',
-      report: reportFor(recipe, {
-        id: 'files',
-        status: 'fail',
-        measured: { setupStep: 'download_recipe' },
-        threshold: {},
-        detail: 'download_recipe failed: Get-Model.ps1 failed. '
-          + 'Inkling-2-Mini-UD-Q4_K_XL.gguf: no data arrived in 10 tries in a row '
-          + '(last curl exit 28, HTTP 200). Check the internet connection, then run this command again to resume.',
-        durationMs: 0,
-      }),
-      expectFix: 'files-resume-download',
-    },
-    {
-      id: 'stale-router',
-      title: 'a router with an older presets list ("older copy")',
-      report: reportFor(recipe, {
-        id: 'router',
-        status: 'fail',
-        measured: { healthOk: true, listed: false, inPresetsFile: true },
-        threshold: { health: 'ok', listed: true },
-        detail: `Router failed: /health is ok, but ${recipe} is not listed by GET /models. `
-          + 'It is in config/local-models.ini, so the running router has an older copy of that file. '
-          + 'Call start_router (it asks the router to reload), then start_router with restart true if it is still not listed.',
-        durationMs: 0,
-      }),
-      expectFix: 'router-reload',
-    },
-    {
-      id: 'vision-misread',
-      title: 'a vision misread ("HERON 024", fixed by image-min-tokens 1024)',
-      report: reportFor(recipe, {
-        id: 'quality',
-        status: 'fail',
-        measured: { visionText: 'HERON 024', vision: 'fail' },
-        threshold: { vision: true },
-        detail: 'Quality failed: vision text did not contain HERON 6274.',
-        durationMs: 0,
-      }),
-      expectFix: 'quality-image-1024',
-    },
-  ];
-}
+export type EvalMode = 'guided' | 'agent' | 'both';
 
 export interface EvalTurn {
   scenario: string;
@@ -107,11 +30,45 @@ export interface EvalTurn {
   error?: string;
 }
 
-export interface EvalSummary {
+export interface GuidedSummary {
+  mode: 'guided';
   model: string;
+  seed: number;
   turns: EvalTurn[];
   tableScore: string;
   modelScore: string;
+  /** What a model that always answers 1 would score: it must score low. */
+  alwaysPick1: string;
+  seconds: number;
+}
+
+export interface AgentEvalTurn {
+  scenario: string;
+  title: string;
+  expectFirstTool: string;
+  firstTool: string | null;
+  firstToolOk: boolean;
+  argsValid: boolean;
+  forbidden: string[];
+  unrelated: string[];
+  reachedGates: boolean;
+  withinCap: boolean;
+  wellFormedShare: string;
+  turns: number;
+  toolCalls: number;
+  cachedTurn2: number | null;
+  seconds: number;
+  pass: boolean;
+}
+
+export interface AgentSummary {
+  mode: 'agent';
+  model: string;
+  seed: number;
+  turns: AgentEvalTurn[];
+  score: string;
+  wellFormedTurns: string;
+  seconds: number;
 }
 
 async function postChat(
@@ -160,25 +117,47 @@ function cachedTokensOf(json: unknown): number | null {
   return null;
 }
 
+function toolCallsOf(json: unknown): { id: string; name: string; argsJson: string }[] {
+  if (typeof json !== 'object' || json === null) return [];
+  const choices = (json as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return [];
+  const message = (choices[0] as { message?: { tool_calls?: unknown } })?.message;
+  const calls = message?.tool_calls;
+  if (!Array.isArray(calls)) return [];
+  return calls.flatMap((call) => {
+    if (typeof call !== 'object' || call === null) return [];
+    const record = call as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    if (typeof record.id !== 'string' || typeof record.function?.name !== 'string') return [];
+    const args = typeof record.function?.arguments === 'string' ? record.function.arguments : '{}';
+    return [{ id: record.id, name: record.function.name, argsJson: args }];
+  });
+}
+
 /**
- * Score one builder model on every scenario. Both the table match and the model's
- * own pick must name the expected fix. `fetchImpl` is the router (live) or a fake
- * server (tests). The router swaps to `model` on demand; each turn waits for the
- * load, so slow disks need a generous timeout.
+ * Guided eval: one menu question per scenario, menu order shuffled with a fixed
+ * seed, "already tried" cases where item 1 is wrong. Reports the always-pick-1
+ * baseline next to the model score; the baseline must score low.
  */
-export async function runBuilderEval(
+export async function runGuidedEval(
   model: string,
   recipeId: string,
   opts: { fetchImpl?: typeof fetch; routerBase?: string; timeoutMs?: number } = {},
-): Promise<EvalSummary> {
+): Promise<GuidedSummary> {
+  const started = Date.now();
   const settings = loadSettings();
   const recipe = getRecipe(recipeId, settings);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const base = (opts.routerBase ?? settings.routerBase).replace(/\/+$/, '');
   const timeoutMs = opts.timeoutMs ?? 600_000;
+  const order = shuffled(evalScenarios(recipe.id).map((_, i) => i), EVAL_SHUFFLE_SEED);
   const turns: EvalTurn[] = [];
-  for (const scenario of evalScenarios(recipe.id)) {
-    const matched = matchFixes(scenario.report, []);
+  for (const index of order) {
+    const scenario = evalScenarios(recipe.id)[index]!;
+    const matched = matchFixes(scenario.report, scenario.tried);
+    // The menu the model sees is deranged: with more than one item, position 1 is
+    // never the table's top fix, so always answering 1 scores low. The table score
+    // still uses the table's own order.
+    const shown = deranged(matched.fixes.slice(0, 4), EVAL_SHUFFLE_SEED + index);
     const tableFix = matched.fixes[0]?.id ?? null;
     const tableOk = tableFix === scenario.expectFix;
     const turn: EvalTurn = {
@@ -191,23 +170,30 @@ export async function runBuilderEval(
       cachedTokens: null,
     };
     if (tableOk) {
-      const menu = buildMenuPrompt(recipe, scenario.report, [], matched.fixes);
+      const menu = buildMenuPrompt(recipe, scenario.report, scenario.tried, shown);
       try {
         const res = await postChat(fetchImpl, base, {
           model,
           messages: [{ role: 'user', content: menu.text }],
           temperature: 0,
           max_tokens: 200,
+          // Guided picks: thinking off.
+          reasoning_effort: 'none',
+          chat_template_kwargs: { enable_thinking: false },
           response_format: choiceSchema(menu.maxChoice),
           stream: false,
         }, timeoutMs);
         if (res.status === 200) {
           turn.cachedTokens = cachedTokensOf(res.json);
-          const picked = parseChoice(messageText(res.json), matched.fixes);
+          const text = messageText(res.json);
+          const picked = parseChoice(text, shown);
           if (picked) {
-            const fix = matched.fixes[picked.choice - 1];
+            const fix = shown[picked.choice - 1];
             turn.modelFix = fix?.id ?? null;
             turn.modelOk = turn.modelFix === scenario.expectFix;
+          } else if (isStopChoice(text, shown)) {
+            turn.modelFix = 'stop';
+            turn.modelOk = scenario.expectFix === 'stop';
           } else {
             turn.error = 'the model answered outside the menu';
           }
@@ -224,10 +210,112 @@ export async function runBuilderEval(
   }
   const tableHits = turns.filter((t) => t.tableOk).length;
   const modelHits = turns.filter((t) => t.modelOk).length;
+  const baseline = alwaysPick1Score(recipe.id);
   return {
+    mode: 'guided',
     model,
+    seed: EVAL_SHUFFLE_SEED,
     turns,
     tableScore: `${tableHits} of ${turns.length} scenarios`,
     modelScore: `${modelHits} of ${turns.length} scenarios`,
+    alwaysPick1: `${baseline.hits} of ${baseline.total} scenarios`,
+    seconds: Math.round((Date.now() - started) / 100) / 10,
   };
 }
+
+async function liveAgentChat(
+  fetchImpl: typeof fetch,
+  base: string,
+  model: string,
+  thinking: { reasoningEffort?: string; enableThinking: boolean; thinkingBudget: number },
+  timeoutMs: number,
+): Promise<(messages: { role: string; content: string }[], turn: number) => Promise<AgentChatResponse>> {
+  const tools = openAiTools();
+  return async (messages, _turn) => {
+    const res = await postChat(fetchImpl, base, {
+      model,
+      messages,
+      temperature: 0,
+      max_tokens: 2048,
+      tools,
+      tool_choice: 'auto',
+      stream: false,
+      ...(thinking.reasoningEffort ? { reasoning_effort: thinking.reasoningEffort } : {}),
+      chat_template_kwargs: { enable_thinking: thinking.enableThinking },
+      thinking_budget_tokens: thinking.thinkingBudget,
+    }, timeoutMs);
+    if (res.status !== 200) throw new Error(`the router answered HTTP ${res.status}`);
+    return { text: messageText(res.json), toolCalls: toolCallsOf(res.json), cachedTokens: cachedTokensOf(res.json) };
+  };
+}
+
+/**
+ * Agent eval: the same scenarios through the recorded tool layer. The model is
+ * live (the router); the tools stay recorded, so nothing on the PC changes.
+ */
+export async function runAgentEval(
+  model: string,
+  recipeId: string,
+  opts: { fetchImpl?: typeof fetch; routerBase?: string; timeoutMs?: number; maxTurns?: number } = {},
+): Promise<AgentSummary> {
+  const started = Date.now();
+  const settings = loadSettings();
+  getRecipe(recipeId, settings);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const base = (opts.routerBase ?? settings.routerBase).replace(/\/+$/, '');
+  const timeoutMs = opts.timeoutMs ?? 600_000;
+  const maxTurns = opts.maxTurns ?? AGENT_TURN_CAP;
+  const caps = await probeThinkingCaps(fetchImpl, settings.routerBase, model).catch(() => ({ levels: null as string[] | null, rejected: false }));
+  const thinking = agentThinking(caps);
+  const chat = await liveAgentChat(fetchImpl, base, model, thinking, timeoutMs);
+  const order = shuffled(evalScenarios(recipeId).map((_, i) => i), EVAL_SHUFFLE_SEED);
+  const turns: AgentEvalTurn[] = [];
+  for (const index of order) {
+    const scenario = evalScenarios(recipeId)[index]!;
+    const scored = await runAgentScenario(recipeId, scenario, { chat }, { maxTurns, timeoutMs });
+    turns.push({
+      scenario: scored.scenario,
+      title: scored.title,
+      expectFirstTool: scored.expectFirstTool,
+      firstTool: scored.firstTool,
+      firstToolOk: scored.firstToolOk,
+      argsValid: scored.argsValid,
+      forbidden: scored.forbidden,
+      unrelated: scored.unrelated,
+      reachedGates: scored.reachedGates,
+      withinCap: scored.withinCap,
+      wellFormedShare: scored.wellFormedShare,
+      turns: scored.turns,
+      toolCalls: scored.toolCalls,
+      cachedTurn2: scored.cachedTurn2,
+      seconds: scored.seconds,
+      pass: scored.pass,
+    });
+  }
+  const passed = turns.filter((t) => t.pass).length;
+  const wellTurns = turns.reduce((n, t) => n + Number(t.wellFormedShare.split(' of ')[0]), 0);
+  const allTurns = turns.reduce((n, t) => n + t.turns, 0);
+  return {
+    mode: 'agent',
+    model,
+    seed: EVAL_SHUFFLE_SEED,
+    turns,
+    score: `${passed} of ${turns.length} scenarios`,
+    wellFormedTurns: `${wellTurns} of ${allTurns} turns with a well-formed tool call`,
+    seconds: Math.round((Date.now() - started) / 100) / 10,
+  };
+}
+
+/**
+ * Score one builder model. Both the table match and the model's own pick must
+ * name the expected fix. Kept for existing callers: guided mode over all scenarios.
+ */
+export async function runBuilderEval(
+  model: string,
+  recipeId: string,
+  opts: { fetchImpl?: typeof fetch; routerBase?: string; timeoutMs?: number } = {},
+): Promise<GuidedSummary> {
+  return runGuidedEval(model, recipeId, opts);
+}
+
+export { evalScenarios } from './evalScenarios.js';

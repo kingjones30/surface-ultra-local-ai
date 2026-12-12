@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runBuilderEval } from '../src/local-agent/eval.js';
 import { reportFileName, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
-import { runBuild, type RunOptions } from '../src/loop/run.js';
+import { runBuild, resolveBuilderMode, type RunOptions } from '../src/loop/run.js';
 import { loadSettings } from '../src/settings.js';
 import type { BuildEvent, GateReport, PcInfo } from '../src/types.js';
 
@@ -238,8 +238,15 @@ describe('runBuild local menu round trip (unsandboxed, fake router)', () => {
   }, 30_000);
 });
 
-describe('builder-eval', () => {
-  it('scores the table and a model that always picks the first action', async () => {
+describe('builder mode', () => {
+  it('resolves auto to guided until a catalog record verifies agent', () => {
+    // No recipe carries builder values yet, so every auto resolves to guided.
+    expect(resolveBuilderMode('gemma-4-26b-a4b-fast', loadSettings())).toBe('guided');
+    expect(resolveBuilderMode('no-such-recipe', loadSettings())).toBe('guided');
+  });
+});
+
+describe('builder-eval', () => {  it('scores the table and a model that always picks the first action', async () => {
     const bodies: unknown[] = [];
     const fetchImpl = (async (_url: unknown, init: unknown) => {
       bodies.push(JSON.parse(String((init as { body: string }).body)));
@@ -252,26 +259,23 @@ describe('builder-eval', () => {
       };
     }) as unknown as typeof fetch;
     const summary = await runBuilderEval('lfm3-1.7b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
-    expect(summary.tableScore).toBe('4 of 4 scenarios');
-    expect(summary.modelScore).toBe('4 of 4 scenarios');
-    expect(summary.turns.map((turn) => turn.modelFix)).toEqual([
-      'files-pin-and-redownload',
-      'files-resume-download',
-      'router-reload',
-      'quality-image-1024',
-    ]);
+    // Menus are deranged, so always answering 1 scores only the single-item menus.
+    expect(summary.tableScore).toBe(`${summary.turns.length} of ${summary.turns.length} scenarios`);
+    expect(summary.modelScore).toBe(summary.alwaysPick1);
+    expect(summary.modelScore).not.toBe(summary.tableScore);
     for (const body of bodies) {
       expect((body as { temperature: number }).temperature).toBe(0);
       expect((body as { response_format: unknown }).response_format).toBeDefined();
+      expect((body as { reasoning_effort: string }).reasoning_effort).toBe('none');
     }
   });
 
-  it('marks a wrong pick as a miss', async () => {
+  it('marks an answer outside the menu as a miss', async () => {
     const fetchImpl = (async () => ({
       status: 200,
-      json: async () => ({ choices: [{ message: { content: '{"choice": 2, "why": "wrong"}' } }] }),
+      json: async () => ({ choices: [{ message: { content: 'not json at all' } }] }),
     })) as unknown as typeof fetch;
     const summary = await runBuilderEval('lfm3-1.7b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
-    expect(summary.modelScore).toBe('0 of 4 scenarios');
+    expect(summary.modelScore).toBe(`0 of ${summary.turns.length} scenarios`);
   });
 });
