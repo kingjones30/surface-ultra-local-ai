@@ -10,8 +10,21 @@ import { buildPrompt } from '../copilot/prompt.js';
 
 /** Byte-stable system prompt: the same instructions Copilot gets, no measurements. */
 export function buildAgentSystem(recipe: CatalogRecipe): string {
-  return buildPrompt(recipe, null);
+  return `${buildPrompt(recipe, null)}\n\n${STOP_RULES}`;
 }
+
+/**
+ * When to stop instead of acting. Appended here (not in the shared Copilot
+ * prompt) so it guides only the local agent loop and builder-eval, which share
+ * this system prompt. Short on purpose: the prompt cache reuses it, so it costs
+ * tokens once per build.
+ */
+const STOP_RULES = [
+  'Stop and tell the user what to do instead of acting when the problem is outside what the tools can change:',
+  'no disk space left, the port belongs to a program this repo did not start, the router fails in a way no preset',
+  'explains, or your own tool call failed the quality check. After an action answers with a failure twice, stop and',
+  'report instead of trying a third time.',
+].join('\n');
 
 /** The changing user message: the failing report plus how many tool turns are left. */
 export function buildAgentUser(report: GateReport, turnsLeft: number): string {

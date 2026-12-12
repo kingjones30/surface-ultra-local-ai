@@ -39,6 +39,13 @@ describe('agent prompt', () => {
     expect(first).toContain('When something does not work');
   });
 
+  it('tells the loop when to stop instead of acting', () => {
+    const system = buildAgentSystem(recipe());
+    expect(system).toContain('no disk space left');
+    expect(system).toContain('this repo did not start');
+    expect(system).toContain('trying a third time');
+  });
+
   it('differs per recipe but carries the same instructions', () => {
     expect(buildAgentSystem(recipe('other-id'))).not.toBe(buildAgentSystem(recipe()));
     expect(buildAgentSystem(recipe())).toContain('gemma-4-26b-a4b-fast');
