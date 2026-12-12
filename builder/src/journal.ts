@@ -166,12 +166,23 @@ export function readJournal(): JournalEntry[] {
 
 function writeEntries(entries: JournalEntry[]): void {
   const file = journalPath();
-  fs.mkdirSync(fsPath(path.dirname(file)), { recursive: true });
   const body = entries.map((entry) => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : '');
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(fsPath(tmp), body, 'utf8');
-  fs.copyFileSync(fsPath(tmp), fsPath(file));
-  fs.rmSync(fsPath(tmp), { force: true });
+  writeFileAtomic(file, body);
+}
+
+/** Overwrites a small state file so a crash never leaves a half-written copy: write aside, then rename over it.
+ * On Windows a rename onto an existing file fails, so the old file is removed first. */
+export function writeFileAtomic(file: string, text: string): void {
+  const dest = fsPath(file);
+  fs.mkdirSync(fsPath(path.dirname(file)), { recursive: true });
+  const tmp = `${dest}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, 'utf8');
+  try {
+    fs.renameSync(tmp, dest);
+  } catch {
+    fs.rmSync(dest, { force: true });
+    fs.renameSync(tmp, dest);
+  }
 }
 
 function appendLine(entry: JournalEntry): void {
