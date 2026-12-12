@@ -9,6 +9,7 @@ import { getRecipe, loadSettings } from '../settings.js';
 import type { GateReport } from '../types.js';
 import { matchFixes } from './fixes.js';
 import { guidedRequest } from './guidedThinking.js';
+import { toOpenAiMessages } from './agentLoop.js';
 import { buildMenuPrompt, choiceSchema, isStopChoice, parseChoice } from './prompt.js';
 import { openAiTools } from './agentTools.js';
 import { agentThinking, AGENT_TURN_CAP, probeThinkingCaps } from './agentRun.js';
@@ -60,6 +61,9 @@ export interface AgentEvalTurn {
   cachedTurn2: number | null;
   seconds: number;
   pass: boolean;
+  /** Why the loop ended, in its own words. */
+  stop: string;
+  summary: string;
 }
 
 export interface AgentSummary {
@@ -235,9 +239,11 @@ async function liveAgentChat(
 ): Promise<(messages: { role: string; content: string }[], turn: number) => Promise<AgentChatResponse>> {
   const tools = openAiTools();
   return async (messages, _turn) => {
+    // The same wire shape the real build posts (agentScript.ts): converted here,
+    // never the loop's internal {id, name, argsJson} form the router rejects.
     const res = await postChat(fetchImpl, base, {
       model,
-      messages,
+      messages: toOpenAiMessages(messages),
       temperature: 0,
       max_tokens: 2048,
       tools,
@@ -293,6 +299,8 @@ export async function runAgentEval(
       cachedTurn2: scored.cachedTurn2,
       seconds: scored.seconds,
       pass: scored.pass,
+      stop: scored.stop,
+      summary: scored.summary,
     });
   }
   const passed = turns.filter((t) => t.pass).length;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { evalScenarios } from '../src/local-agent/evalScenarios.js';
 import { expectFirstToolFor, recordedToolText, runAgentScenario } from '../src/local-agent/agentEval.js';
 import { toolInputSchemas } from '../src/server.js';
-import type { AgentChatResponse } from '../src/local-agent/agentLoop.js';
+import { toOpenAiMessages, type AgentChatMessage, type AgentChatResponse } from '../src/local-agent/agentLoop.js';
 
 const RECIPE = 'gemma-4-26b-a4b-fast';
 
@@ -70,5 +70,44 @@ describe('agent eval', () => {
     expect(scored.withinCap).toBe(false);
     expect(scored.pass).toBe(false);
     expect(scored.wellFormedShare).toBe('1 of 1');
+    expect(scored.stop).toBe('capped');
+    expect(scored.summary).toMatch(/did not finish within 1 tool turn/);
+  });
+
+  it('records why a clean run stopped', async () => {
+    const scenario = evalScenarios(RECIPE).find((s) => s.id === 'stale-router')!;
+    const scored = await runAgentScenario(RECIPE, scenario, {
+      chat: answers([
+        { text: '', toolCalls: [{ id: '1', name: 'start_router', argsJson: '{}' }], cachedTokens: 5 },
+        { text: '', toolCalls: [{ id: '2', name: 'run_gates', argsJson: `{"recipe":"${RECIPE}"}` }], cachedTokens: 400 },
+      ]),
+    });
+    expect(scored.pass).toBe(true);
+    expect(scored.stop).toBe('pass');
+    expect(scored.summary).toMatch(/Gates passed/);
+  });
+
+  it('converts loop messages to the exact wire shape the real build posts', () => {
+    // agentScript.ts lines 86/93: assistant tool calls carry type 'function';
+    // tool results carry tool_call_id and no name field.
+    const messages: AgentChatMessage[] = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'do it' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', name: 'check_pc', argsJson: '{}' }] },
+      { role: 'tool', content: '{"ok":true}', tool_call_id: 'c1', name: 'check_pc' },
+    ];
+    expect(toOpenAiMessages(messages)).toEqual([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'do it' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'c1', type: 'function', function: { name: 'check_pc', arguments: '{}' } }],
+      },
+      { role: 'tool', content: '{"ok":true}', tool_call_id: 'c1' },
+    ]);
+    expect(toOpenAiMessages([{ role: 'assistant', content: 'done' }])).toEqual([
+      { role: 'assistant', content: 'done' },
+    ]);
   });
 });

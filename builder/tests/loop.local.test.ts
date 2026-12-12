@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runBuilderEval } from '../src/local-agent/eval.js';
+import { runAgentEval, runBuilderEval } from '../src/local-agent/eval.js';
 import { reportFileName, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
 import { runBuild, resolveBuilderMode, type RunOptions } from '../src/loop/run.js';
 import { loadSettings } from '../src/settings.js';
@@ -342,5 +342,52 @@ describe('builder-eval', () => {  it('scores the table and a model that always p
       expect('reasoning_effort' in (body as object)).toBe(false);
     }
     expect(seen['lfm2.5-24b-a2b-thinking']?.length).toBeGreaterThan(0);
+  });
+
+  it('posts the real build wire shape on agent turns, with stop and summary per scenario', async () => {
+    const posted: Record<string, unknown>[] = [];
+    let calls = 0;
+    const fetchImpl = (async (url: unknown, init: unknown) => {
+      if (String(url).includes('/props')) return { ok: false, status: 404, json: async () => null };
+      const body = JSON.parse(String((init as { body: string }).body)) as Record<string, unknown>;
+      posted.push(body);
+      calls += 1;
+      const toolCall = calls === 1
+        ? { id: 'c1', type: 'function', function: { name: 'check_pc', arguments: '{}' } }
+        : { id: `c${calls}`, type: 'function', function: { name: 'run_gates', arguments: '{"recipe":"gemma-4-26b-a4b-fast"}' } };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: '', tool_calls: [toolCall] } }] }),
+      };
+    }) as unknown as typeof fetch;
+    const summary = await runAgentEval('gemma-4-26b-a4b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1', maxTurns: 3 });
+    // Turn 2 carries the assistant tool call and the tool result in the exact
+    // shape agentScript.ts posts: no internal {id, name, argsJson}, no name on tool messages.
+    const second = posted[1] as { messages: Record<string, unknown>[] };
+    expect(second.messages.length).toBeGreaterThanOrEqual(4);
+    expect(second.messages[2]).toEqual({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'check_pc', arguments: '{}' } }],
+    });
+    const toolMsg = second.messages[3] as Record<string, unknown>;
+    expect(toolMsg.role).toBe('tool');
+    expect(toolMsg.tool_call_id).toBe('c1');
+    expect('name' in toolMsg).toBe(false);
+    expect(typeof toolMsg.content).toBe('string');
+    for (const body of posted) {
+      for (const m of (body as { messages: Record<string, unknown>[] }).messages) {
+        expect(JSON.stringify(m)).not.toContain('argsJson');
+      }
+    }
+    // Every scenario records why it stopped.
+    expect(summary.turns.length).toBeGreaterThan(0);
+    for (const turn of summary.turns) {
+      expect(typeof turn.stop).toBe('string');
+      expect(turn.stop.length).toBeGreaterThan(0);
+      expect(typeof turn.summary).toBe('string');
+      expect(turn.summary.length).toBeGreaterThan(0);
+    }
   });
 });

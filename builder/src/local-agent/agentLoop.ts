@@ -21,6 +21,35 @@ export interface AgentChatResponse {
   cachedTokens: number | null;
 }
 
+/**
+ * The loop's messages in the OpenAI wire shape, exactly what the real build
+ * posts (`agentScript.ts` lines 86/93): assistant tool calls as
+ * `{id, type:'function', function:{name, arguments}}`, tool results as
+ * `{role:'tool', content, tool_call_id}` with no `name` field. The eval must
+ * post this shape too: the router rejects the loop's internal
+ * `{id, name, argsJson}` form with HTTP 500.
+ */
+export interface WireInputMessage {
+  role: string;
+  content: string;
+  tool_calls?: { id: string; name: string; argsJson: string }[];
+  tool_call_id?: string;
+}
+
+export function toOpenAiMessages(messages: WireInputMessage[]): Record<string, unknown>[] {
+  return messages.map((m) => {
+    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+      return {
+        role: m.role,
+        content: m.content,
+        tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.argsJson } })),
+      };
+    }
+    if (m.role === 'tool') return { role: m.role, content: m.content, tool_call_id: m.tool_call_id };
+    return { role: m.role, content: m.content };
+  });
+}
+
 export interface AgentToolResult {
   ok: boolean;
   text: string;

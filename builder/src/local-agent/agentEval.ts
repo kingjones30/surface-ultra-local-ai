@@ -37,6 +37,9 @@ export interface AgentScenarioScore {
   cachedTurn2: number | null;
   seconds: number;
   pass: boolean;
+  /** Why the loop ended, in its own words: a router error must never read as a model that stopped. */
+  stop: string;
+  summary: string;
   error?: string;
 }
 
@@ -174,5 +177,7 @@ export async function runAgentScenario(
     cachedTurn2: outcome.cachedTokens[1] ?? null,
     seconds: Math.round((Date.now() - started) / 100) / 10,
     pass,
+    stop: outcome.stop,
+    summary: outcome.summary,
   };
 }
