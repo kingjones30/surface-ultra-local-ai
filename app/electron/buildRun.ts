@@ -134,6 +134,9 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
     ? validRecipeId(body.builderModel, host.recipeIds())
     : null;
   if (body.builderModel && !builderModel) return { ok: false, error: 'Pick a builder model from the list.' };
+  const rawMode = typeof body.builderMode === 'string' ? body.builderMode : 'auto';
+  const builderMode = rawMode === 'agent' || rawMode === 'guided' || rawMode === 'auto' ? rawMode : null;
+  if (body.builderMode !== undefined && builderMode === null) return { ok: false, error: 'Pick a builder mode: agent, guided or auto.' };
   const model = builderModel ?? validModelId(body.model);
   if (!model) return { ok: false, error: 'Pick a Copilot model.' };
   const maxAttempts = wholeNumber(body.maxAttempts);
@@ -144,7 +147,10 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
   if (!fs.existsSync(script)) return { ok: false, error: 'The build tool is not installed with this copy of the app.' };
 
   const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true, tuneSpeed: body.tuneSpeed === true };
-  if (builderModel) request.builderModel = builderModel;
+  if (builderModel) {
+    request.builderModel = builderModel;
+    request.builderMode = builderMode ?? 'auto';
+  }
   const token = buildToken();
   // Checked first: without a sign-in the run would measure for minutes and then fail every Copilot attempt.
   // A local builder model needs no sign-in: nothing is sent to GitHub.
