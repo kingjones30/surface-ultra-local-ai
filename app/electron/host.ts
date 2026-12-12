@@ -99,6 +99,8 @@ function repoRoot(): string {
         fs.mkdirSync(dest, { recursive: true });
         const result = copyChangedSync(src, dest, (rel) => rel.toLowerCase() === BUILDER_MODULES.toLowerCase());
         repoLog(copySummary('Scripts and recipes', result, Date.now() - started));
+        // This version's own recipe list replaces an older fetched one until the start-up check finds a newer one on main.
+        fs.rmSync(path.join(dest, 'config', 'live-catalog.json'), { force: true });
       } catch (err) {
         repoLog(`Could not update scripts and recipes in ${dest}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -143,6 +145,16 @@ function builderReady(): Promise<void> {
 function bundledCatalog() { return JSON.parse(fs.readFileSync(path.join(repoRoot(), 'recipes', 'catalog.json'), 'utf8')); }
 function liveCatalogFile() { return path.join(app.getPath('userData'), 'live-catalog.json'); }
 function liveCatalogMetaFile() { return path.join(app.getPath('userData'), 'live-catalog-meta.json'); }
+/**
+ * The copy that Build Mode and the scripts read (config/live-catalog.json in the user's repo copy, see Get-CatalogPath
+ * in scripts/common.ps1). Installed app only: a development checkout keeps using its own recipes/catalog.json.
+ */
+function scriptsLiveCatalogFile(): string | null { return app.isPackaged ? path.join(repoRoot(), 'config', 'live-catalog.json') : null; }
+function clearLiveCatalog() {
+  for (const file of [liveCatalogFile(), liveCatalogMetaFile(), scriptsLiveCatalogFile()]) {
+    if (file) { try { fs.rmSync(file, { force: true }); } catch { /* read-only or in use: the next start tries again */ } }
+  }
+}
 function catalogMeta(): { source: 'live' | 'bundled'; updatedAt: string | null } {
   try { const meta = JSON.parse(fs.readFileSync(liveCatalogMetaFile(), 'utf8')); if (meta && typeof meta.fetchedAt === 'string') return { source: 'live', updatedAt: meta.fetchedAt }; } catch { /* no live copy */ }
   return { source: 'bundled', updatedAt: null };
@@ -150,7 +162,8 @@ function catalogMeta(): { source: 'live' | 'bundled'; updatedAt: string | null }
 function catalog() {
   try {
     const live = JSON.parse(fs.readFileSync(liveCatalogFile(), 'utf8'));
-    if (validateCatalogShape(live).ok) return live;
+    // After an app update the bundled list can be the newer one; a live copy only wins while it is newer.
+    if (validateCatalogShape(live).ok && isCatalogNewer(live, bundledCatalog())) return live;
   } catch { /* fall back to bundled */ }
   return bundledCatalog();
 }
@@ -172,18 +185,35 @@ function fetchJson(url: string, redirects = 0): Promise<unknown> {
     }).on('error', reject);
   });
 }
-/** Fetch the live catalog from main; keep the bundled copy as the fallback. */
+/**
+ * Fetch the live catalog from main; keep the bundled copy as the fallback. A newer catalog is saved for the app and
+ * for Build Mode and the scripts, so recipe fixes (a publisher moved a file) reach every install without a new
+ * version. When main has nothing newer than this version's own catalog, an older live copy is removed so it cannot win.
+ */
 async function refreshLiveCatalog(): Promise<{ updated: boolean; source: 'live' | 'bundled'; updatedAt: string | null }> {
   const url = rawCatalogUrl(brand.repoUrl);
   if (!url) return { updated: false, ...catalogMeta() };
   try {
     const remote = await fetchJson(url);
     if (!validateCatalogShape(remote).ok) return { updated: false, ...catalogMeta() };
-    if (!isCatalogNewer(remote, bundledCatalog())) return { updated: false, ...catalogMeta() };
+    if (!isCatalogNewer(remote, bundledCatalog())) {
+      if (catalogMeta().source === 'live' || (scriptsLiveCatalogFile() && fs.existsSync(scriptsLiveCatalogFile() as string))) {
+        clearLiveCatalog();
+        win?.webContents.send('catalog-updated', { source: 'bundled', updatedAt: null });
+      }
+      return { updated: false, ...catalogMeta() };
+    }
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     const fetchedAt = new Date().toISOString();
-    fs.writeFileSync(liveCatalogFile(), JSON.stringify(remote, null, 2));
+    const text = JSON.stringify(remote, null, 2);
+    fs.writeFileSync(liveCatalogFile(), text);
     fs.writeFileSync(liveCatalogMetaFile(), JSON.stringify({ fetchedAt }, null, 2));
+    const scripts = scriptsLiveCatalogFile();
+    if (scripts) {
+      fs.mkdirSync(path.dirname(scripts), { recursive: true });
+      fs.writeFileSync(`${scripts}.tmp`, text);
+      fs.renameSync(`${scripts}.tmp`, scripts);
+    }
     win?.webContents.send('catalog-updated', { source: 'live', updatedAt: fetchedAt });
     return { updated: true, source: 'live', updatedAt: fetchedAt };
   } catch { return { updated: false, ...catalogMeta() }; }

@@ -18,8 +18,24 @@ function load(file: string): { text: string; doc: Workflow } {
 describe('GitHub Actions workflows', () => {
   const files = fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml')).sort();
 
-  it('ships the five expected workflows', () => {
-    expect(files).toEqual(['ci.yml', 'codeql.yml', 'engine.yml', 'nightly.yml', 'weekly.yml']);
+  it('ships the six expected workflows', () => {
+    expect(files).toEqual(['ci.yml', 'codeql.yml', 'engine.yml', 'nightly.yml', 'recipe-files.yml', 'weekly.yml']);
+  });
+
+  it('recipe-files.yml: the check job is read-only, only the commit job can write and it runs no project code', () => {
+    const { doc } = load('recipe-files.yml');
+    expect(doc.permissions).toEqual({});
+    const { check, commit } = doc.jobs;
+    expect(check.permissions).toEqual({ contents: 'read' });
+    expect(commit.permissions).toEqual({ contents: 'write' });
+    expect(check.steps.some((step) => (step.run ?? '').includes('node scripts/check-catalog.mjs --write'))).toBe(true);
+    for (const step of commit.steps) {
+      expect(step.uses ?? '').not.toMatch(/actions\/checkout|setup-node|setup-python/);
+      expect(step.run ?? '').not.toMatch(/\bnpm\b|\bnode\b|\.ps1|\.mjs|git push/);
+    }
+    // Writes only on main, and only over the exact catalog the check job read.
+    expect(JSON.stringify(commit)).toContain("github.ref == 'refs/heads/main'");
+    expect(JSON.stringify(commit)).toContain('needs.check.outputs.blob');
   });
 
   it('pins every action to a full commit SHA with its version in a comment', () => {

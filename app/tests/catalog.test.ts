@@ -30,10 +30,40 @@ describe('catalog validator', () => {
     expect(result.errors.some((e) => e.includes('vision'))).toBe(true);
   });
   it('treats changed main-branch content as newer with no version markers', () => {
-    const remote = JSON.parse(JSON.stringify(bundled));
+    const plain = JSON.parse(JSON.stringify(bundled));
+    delete plain.updatedAt;
+    const remote = JSON.parse(JSON.stringify(plain));
     remote.recipes[0].summary = 'Changed on main.';
-    expect(isCatalogNewer(remote, bundled)).toBe(true);
-    expect(isCatalogNewer(bundled, bundled)).toBe(false);
+    expect(isCatalogNewer(remote, plain)).toBe(true);
+    expect(isCatalogNewer(plain, plain)).toBe(false);
+  });
+  it('the bundled catalog carries an updatedAt marker, so main only wins when it is newer', () => {
+    expect(Number.isNaN(Date.parse(bundled.updatedAt))).toBe(false);
+    // An install from before markers (no updatedAt) takes main's marked catalog.
+    const unmarked = JSON.parse(JSON.stringify(bundled));
+    delete unmarked.updatedAt;
+    expect(isCatalogNewer(bundled, unmarked)).toBe(true);
+    // A build ahead of main keeps its own newer list even though main's content differs.
+    const olderMain = { ...JSON.parse(JSON.stringify(bundled)), updatedAt: '2026-01-01T00:00:00Z' };
+    olderMain.recipes[0].summary = 'Older text on main.';
+    expect(isCatalogNewer(olderMain, bundled)).toBe(false);
+  });
+  it('every file of every recipe has a known role', () => {
+    for (const recipe of bundled.recipes) {
+      for (const file of recipe.files) expect(['model', 'mmproj', 'draft', 'part'], `${recipe.id} ${file.saveAs}`).toContain(file.role);
+      expect(recipe.files.filter((file: { role: string }) => file.role === 'model').length, recipe.id).toBe(1);
+    }
+  });
+  it('lists the parts of a split model with the first part as the model file', () => {
+    for (const recipe of bundled.recipes) {
+      const parts = recipe.files.filter((file: { role: string }) => file.role === 'part');
+      if (!parts.length) continue;
+      const model = recipe.files.find((file: { role: string }) => file.role === 'model');
+      const split = /^(.*)-00001-of-(\d{5})\.gguf$/.exec(model.saveAs);
+      expect(split, `${recipe.id}: the model file must be part 1`).not.toBeNull();
+      expect(parts.length + 1, recipe.id).toBe(Number(split![2]));
+      parts.forEach((part: { saveAs: string }, i: number) => expect(part.saveAs).toBe(`${split![1]}-${String(i + 2).padStart(5, '0')}-of-${split![2]}.gguf`));
+    }
   });
   it('compares explicit version markers when present', () => {
     const remote = { ...bundled, updatedAt: '2026-11-30T00:00:00.000Z' };

@@ -246,6 +246,20 @@ try {
                         $msg = [Text.Encoding]::ASCII.GetBytes('missing')
                         $res.ContentLength64 = $msg.Length
                         $res.OutputStream.Write($msg, 0, $msg.Length)
+                    } elseif ($State.Mode -eq '503' -and $State.Left -gt 0) {
+                        $State.Left = $State.Left - 1
+                        $res.StatusCode = 503
+                        $res.ContentLength64 = 0
+                    } elseif ($State.Mode -eq 'drop' -and $State.Left -gt 0) {
+                        # Promise the rest of the file, send three bytes, then cut the connection.
+                        $State.Left = $State.Left - 1
+                        $start = 0
+                        $range = $req.Headers['Range']
+                        if ($range -and $range -match 'bytes=(\d+)-') { $start = [int]$Matches[1]; $res.StatusCode = 206; $res.Headers['Content-Range'] = "bytes $start-$($payload.Length - 1)/$($payload.Length)" } else { $res.StatusCode = 200 }
+                        $res.ContentLength64 = $payload.Length - $start
+                        $res.OutputStream.Write($payload, $start, [Math]::Min(3, $payload.Length - $start))
+                        $res.OutputStream.Flush()
+                        $res.Abort()
                     } else {
                         $start = 0
                         $range = $req.Headers['Range']
@@ -258,7 +272,8 @@ try {
                         $res.ContentLength64 = $count
                         if ($count -gt 0) { $res.OutputStream.Write($payload, $start, $count) }
                     }
-                } finally { $res.Close() }
+                } catch {
+                } finally { try { $res.Close() } catch {} }
             }
         } finally { $listener.Close() }
     }).AddArgument($prefix).AddArgument($ready).AddArgument($shared)
@@ -299,6 +314,21 @@ try {
     $code = $LASTEXITCODE
     $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
     if ($code -eq 0 -and $got.Length -eq $body.Length) { Pass 'wrong-size destination is replaced' } else { Fail 'wrong-size destination is replaced' "exit=$code bytes=$($got.Length)" }
+
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    $shared.Mode = 'drop'; $shared.Left = 2
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    $same = ($code -eq 0 -and $got.Length -eq $body.Length -and ([Text.Encoding]::ASCII.GetString($got) -eq 'abcdefgh'))
+    if ($same) { Pass 'dropped connection resumes' } else { Fail 'dropped connection resumes' "exit=$code bytes=$($got.Length) left=$($shared.Left)" }
+
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    $shared.Mode = '503'; $shared.Left = 1
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getModel -Recipe tiny -DownloadBase $prefix.TrimEnd('/') -MinBytesPerSec 1
+    $code = $LASTEXITCODE
+    $got = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllBytes($dest) } else { @() }
+    if ($code -eq 0 -and $got.Length -eq $body.Length) { Pass 'busy server (HTTP 503) is retried' } else { Fail 'busy server (HTTP 503) is retried' "exit=$code bytes=$($got.Length) left=$($shared.Left)" }
 
     Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
     $shared.Mode = '404'

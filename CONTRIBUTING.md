@@ -8,6 +8,12 @@ A recipe has three parts, and a contribution should include all three:
 2. **Recipe page** in `docs\recipes\<family>.md`, in the same order as the existing pages: title and a two-sentence "what it is and why you'd pick it"; "Run it" with the exact `Get-Model.ps1` / `Start-Local-Models.ps1` / `Add-Copilot-Provider.ps1` commands and preset ids; files table (file, size, Hugging Face repo); settings that matter and why; speed tables with the test conditions in one line; quality notes including misses; gotchas.
 3. **Benchmark numbers** measured with the method below. Every number on the page must come from a run you did, unchanged: never round up, estimate or invent a figure. If something is unknown, leave it out or say it is not measured.
 
+Catalog rules that keep downloads working:
+
+- **Move `updatedAt` forward** whenever you change `recipes\catalog.json`. Installed apps fetch the catalog from main at start-up and use it only when its `updatedAt` is newer than their own copy.
+- **Prefer files from `trustedPublishers`.** `node scripts/check-catalog.mjs` checks every file against Hugging Face; the Recipe files workflow runs it every 6 hours and follows trusted publishers' re-uploads and renamed repos on its own. A community file it cannot follow fails the run.
+- **A split model** (`name-00001-of-00003.gguf` ...) lists part 1 with role `model` and the others with role `part`, all saved under their own names; llama.cpp opens the other parts from the same folder.
+
 ## Benchmark method
 
 All speed numbers come from llama.cpp's own timings on one machine:
