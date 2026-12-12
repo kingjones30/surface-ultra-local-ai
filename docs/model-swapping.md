@@ -82,8 +82,8 @@ reuse was 96-99% on every model.
 | MiniCPM-V 4.7 (fast, thinking) | none | works | works | works |
 | Ornith 1.5 35B (fast, 32gb, thinking), Ornith 1.5 9B (fast, thinking) | none | works | works | works |
 | Qwen3.6 35B-A3B (fast, 32gb, thinking) | none | works | works | works (559 -> 179 chars) |
-| Qwen4 35B-A3B (fast, thinking) | low, high, xhigh | works (was HTTP 500 on the old engine) | works | works |
-| Qwen3.8 27B (fast) | low, medium, xhigh | works | works | works |
+| Qwen4 35B-A3B (fast, thinking) | low, high, xhigh (minimal, medium, max rejected) | works (was HTTP 500 on the old engine) | works | works |
+| Qwen3.8 27B (fast) | low, medium, xhigh (minimal, high, max rejected) | works | works | works |
 | GLM 4.7 Flash (fast, thinking) | none | works | works | works |
 | LFM2.5 24B-A2B (thinking) | none | ignored | works | works |
 | Nemotron 3.5 Lightning (fast), Bolt 74B (fast) | none | works | ignored | Lightning works, Bolt ignored |
