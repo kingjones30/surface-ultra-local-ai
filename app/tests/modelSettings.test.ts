@@ -49,6 +49,40 @@ describe('thinking capabilities', () => {
     expect(capabilityFromProps({})).toBeNull();
     expect(capabilityFromProps(null)).toBeNull();
   });
+  it('offers exactly the levels the template accepts, minus the rejected ones', () => {
+    // Qwen4 35B-A3B: low, high, xhigh (rejected: minimal, medium, max).
+    expect(capabilityFromProps({
+      chat_template_caps: {
+        enable_thinking: true,
+        reasoning_effort_levels: ['low', 'high', 'xhigh'],
+        reasoning_effort_rejected: ['minimal', 'medium', 'max'],
+      },
+    })).toEqual({ mode: 'switchable', efforts: ['low', 'high', 'xhigh'], source: 'template' });
+    // Qwen3.8 27B: low, medium, xhigh (rejected: minimal, high, max), reported top-level.
+    expect(capabilityFromProps({
+      reasoning_effort_levels: ['low', 'medium', 'xhigh'],
+      reasoning_effort_rejected: ['minimal', 'high', 'max'],
+      chat_template: '{% if reasoning_effort == "low" %}',
+    })).toEqual({ mode: 'switchable', efforts: ['low', 'medium', 'xhigh'], source: 'template' });
+    // MiniCPM-V 4.7: no effort levels, so the card hides the Effort control.
+    expect(capabilityFromProps({
+      chat_template_caps: { enable_thinking: true },
+    })).toEqual({ mode: 'switchable', efforts: [], source: 'template' });
+    // Inkling 2 Mini: every level listed, rejected ones still hidden.
+    expect(capabilityFromProps({
+      chat_template_caps: {
+        enable_thinking: true,
+        reasoning_effort_levels: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
+        reasoning_effort_rejected: ['none'],
+      },
+    })).toEqual({ mode: 'switchable', efforts: ['minimal', 'low', 'medium', 'high', 'max'], source: 'template' });
+    // A rejected array at the top level joins the caps one.
+    expect(capabilityFromProps({
+      reasoning_effort_levels: ['low', 'high'],
+      reasoning_effort_rejected: ['low'],
+      chat_template_caps: { enable_thinking: true, reasoning_effort_rejected: ['high'] },
+    })).toEqual({ mode: 'switchable', efforts: [], source: 'template' });
+  });
   it('prefers the catalog, falls back to the template, hides the field otherwise', () => {
     const props = { chat_template_caps: { enable_thinking: true }, reasoning_effort_levels: ['low'] };
     expect(thinkingCapability({ thinking: { toggle: true, efforts: ['low', 'high'] } }, props)).toEqual({ mode: 'switchable', efforts: ['low', 'high'], source: 'catalog' });

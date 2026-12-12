@@ -134,7 +134,8 @@ function hasThinking(text: string): boolean {
 /**
  * From GET /props?model=<id>: its chat_template_caps (the template's capability map
  * plus reasoning_effort_levels and reasoning_effort_rejected) and chat_template text.
- * Null when the router says nothing usable about thinking.
+ * reasoning_effort_rejected is an array of level names; an older true rejects every
+ * level. Null when the router says nothing usable about thinking.
  */
 export function capabilityFromProps(propsJson: unknown): ThinkingCapability | null {
   const props = asRecord(propsJson);
@@ -144,12 +145,16 @@ export function capabilityFromProps(propsJson: unknown): ThinkingCapability | nu
     .concat(caps ? stringList(caps.reasoning_effort_levels) : [])
     .filter((level, i, all) => all.indexOf(level) === i);
   // A template that rejects effort levels cannot switch effort, but may still switch thinking.
-  const effortRejected = props.reasoning_effort_rejected === true || caps?.reasoning_effort_rejected === true;
+  const rejectAll = props.reasoning_effort_rejected === true || caps?.reasoning_effort_rejected === true;
+  const rejected = new Set(
+    stringList(props.reasoning_effort_rejected).concat(caps ? stringList(caps.reasoning_effort_rejected) : []),
+  );
+  const efforts = rejectAll ? [] : levels.filter((level) => !rejected.has(level));
   const template = typeof props.chat_template === 'string' ? props.chat_template : '';
   const capsText = caps ? JSON.stringify(caps).toLowerCase() : '';
   const text = `${template}\n${capsText}`.toLowerCase();
   const toggle = hasToggle(text) || levels.length > 0;
-  if (toggle) return { mode: 'switchable', efforts: effortRejected ? [] : levels, source: 'template' };
+  if (toggle) return { mode: 'switchable', efforts, source: 'template' };
   if (hasThinking(text)) return { mode: 'always', efforts: [], source: 'template' };
   return null;
 }
