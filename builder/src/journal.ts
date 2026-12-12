@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadSettings } from './settings.js';
 import type { JournalEntry, ToolName } from './types.js';
-import { copilotAppOpenState } from './tools/copilot-app.js';
+import { copilotAppControl } from './tools/copilot-app.js';
 import { runRepoScriptSync } from './tools/run-script.js';
 
 const MAX_UNDO_BYTES = 20_000_000;
@@ -253,7 +253,10 @@ function writeRestored(file: string, text: string): void {
   }
 }
 
-function restoreItem(item: { file: string; previous: string | null }, root: string): RestoreOutcome {
+/** Makes sure the GitHub Copilot app is closed before its database is restored; returns the problem, or null. */
+type CopilotCloser = () => string | null;
+
+function restoreItem(item: { file: string; previous: string | null }, root: string, copilotClosed: CopilotCloser): RestoreOutcome {
   if (unsafeFilePath(item.file)) return { ok: false, problem: 'Skipped an unsafe path.' };
   const file = path.resolve(item.file);
   if (unsafeFilePath(file)) return { ok: false, problem: 'Skipped an unsafe path.' };
@@ -268,13 +271,8 @@ function restoreItem(item: { file: string; previous: string | null }, root: stri
       if (!item.previous || unsafeFilePath(item.previous) || !isCopilotBackupPath(file, item.previous)) {
         return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
       }
-      const open = copilotAppOpenState();
-      if (open === true) {
-        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app is open.' };
-      }
-      if (open === 'unknown') {
-        return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the GitHub Copilot app state could not be checked.' };
-      }
+      const blocked = copilotClosed();
+      if (blocked) return { ok: false, copilot: true, problem: blocked };
       if (!isRegularFile(item.previous)) {
         return { ok: false, copilot: true, problem: 'Could not restore the Copilot database because the backup file is missing.' };
       }
@@ -455,6 +453,20 @@ export function rollback(toEntry = 0): number {
   let reverted = 0;
   const problems: string[] = [...routerPlan.problems];
   let copilotBlocked = false;
+  // The Copilot database can only be restored while its app is closed. Close it once, when the first restore needs
+  // it, and open it again after the rollback (it is often running in the tray).
+  let copilotClosedHere = false;
+  const copilotClosed: CopilotCloser = () => {
+    const state = copilotAppControl.openState();
+    if (state === false) return null;
+    if (state === 'unknown') return 'Could not restore the Copilot database because the GitHub Copilot app state could not be checked.';
+    const left = copilotAppControl.close();
+    if (left !== 0 || copilotAppControl.openState() !== false) {
+      return 'Could not restore the Copilot database because the GitHub Copilot app is open and did not close.';
+    }
+    copilotClosedHere = true;
+    return null;
+  };
   for (const entry of targets) {
     if (entry.undo.length === 0) continue;
     let entryOk = true;
@@ -464,7 +476,7 @@ export function rollback(toEntry = 0): number {
         if (routerPlan.problems.length > 0) entryOk = false;
         continue;
       }
-      const outcome = restoreItem(item, root);
+      const outcome = restoreItem(item, root, copilotClosed);
       if (!outcome.ok) {
         entryOk = false;
         if (outcome.copilot) copilotBlocked = true;
@@ -475,6 +487,9 @@ export function rollback(toEntry = 0): number {
       reverted++;
       revertedEntries.push(entry.n);
     }
+  }
+  if (copilotClosedHere && !copilotAppControl.reopen()) {
+    problems.push('The GitHub Copilot app was closed to restore its database and could not be opened again: open it from the Start menu.');
   }
   const noun = reverted === 1 ? 'entry' : 'entries';
   const limited = requested < toEntry ? [`Earlier builds' changes (entries 1 to ${toEntry}) were kept.`] : [];
