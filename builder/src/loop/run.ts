@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { buildCopilotArgs, buildHttpMcpConfig, formatCopilotCommand, MCP_CONFIG_FILENAME } from '../copilot/command.js';
 import { copilotStartFailureSummary, localProviderForRecipe } from '../copilot/driver.js';
@@ -5,10 +6,14 @@ import { buildPrompt } from '../copilot/prompt.js';
 import { UNSUPPORTED_AGENT_SUMMARY, decideAgentLaunch, sandboxStartRefused, sandboxStartSummary } from '../mxc/decision.js';
 import { previewIsolation } from '../mxc/runtime.js';
 import { setToolStrictSpeed } from '../tools/run-gates.js';
+import { matchFixes } from '../local-agent/fixes.js';
+import { runAgentAttempt, type AgentRunRequest } from '../local-agent/agentRun.js';
+import { runLocalAttempt, verifyBuilderModel, type LocalAgentDeps } from '../local-agent/run.js';
+import { type TriedFix } from '../local-agent/fixes.js';
 import { loadStandard } from '../gates/standard.js';
 import { getRecipe, loadSettings } from '../settings.js';
 import type { BuildEvent, BuildOptions, GateId, GateReport, RecipeId } from '../types.js';
-import { createLoopDeps, type LoopDeps, type ToolResult } from './deps.js';
+import { agentDirName, createLoopDeps, type LoopDeps, type ToolResult } from './deps.js';
 
 export interface RunOptions extends BuildOptions {
   /** Use the router model as the agent. Allowed only when `model` is this recipe. */
@@ -58,6 +63,19 @@ export function setupFailureReport(recipe: RecipeId, id: 'files' | 'router', det
   };
 }
 
+/** `auto` = agent when the builder recipe's catalog record says agent is verified, else guided. */
+export function resolveBuilderMode(builderModel: string, settings: ReturnType<typeof loadSettings>): 'agent' | 'guided' {
+  if (settings === undefined) return 'guided';
+  try {
+    const entry = getRecipe(builderModel, settings);
+    return entry.builder?.agent ? 'agent' : 'guided';
+  } catch {
+    return 'guided';
+  }
+}
+
+export type BuilderMode = 'agent' | 'guided' | 'auto';
+
 /** Standard gates except `copilot`. That gate checks a registration that does not exist yet. */
 export function gatesBeforeCopilot(recipe: RecipeId, repoRoot: string): GateId[] {
   return loadStandard(recipe, repoRoot).gates.filter((id) => id !== 'copilot');
@@ -90,6 +108,11 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
       })
     : undefined;
   const providersPath = path.join(cwd, 'providers.json');
+  const providerLine = options.localAgent
+    ? `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`
+    : options.builderModel
+      ? `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} local-agent ${options.builderMode ?? 'auto'} attempts with ${options.builderModel} (agent: the same tools Copilot gets; guided: one small question per turn), then run_gates again, inside ${options.timeBudgetMin} minutes`
+      : `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`;
   const commandLine = formatCopilotCommand(args, options.localAgent ? `COPILOT_PROVIDERS_CONFIG=${providersPath}` : undefined);
   const mcp = buildHttpMcpConfig('http://127.0.0.1:<port>/mcp', '<redacted>');
   let isolation = '';
@@ -97,7 +120,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     isolation = previewIsolation({
       agentDir: cwd,
       timeBudgetMin: options.timeBudgetMin,
-      localRouterPort: options.localAgent ? deps.settings.routerPort : undefined,
+      localRouterPort: options.localAgent || options.builderModel ? deps.settings.routerPort : undefined,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -109,14 +132,16 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     '2. download_recipe if a catalog file is missing or the wrong size',
     '3. start_router',
     '4. run_gates for the standard gates except copilot',
-    `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`,
+    providerLine,
     options.registerCopilot
       ? '6. If those gates pass: register_copilot, then the copilot gate'
       : '6. Registration is off (--no-register): stop after the gates pass',
     '7. If the budget or the attempt limit runs out: rollback, then report pass false',
     options.localAgent
       ? 'Agent: the local router model (same recipe). One model is loaded at a time.'
-      : 'Agent: a Copilot-hosted model. A different local model cannot be the agent while this recipe is loaded.',
+      : options.builderModel
+        ? `Agent: the local ${options.builderMode ?? 'auto'} protocol with builder model ${options.builderModel} (an installed recipe that already passes its gates). The loop alternates: ask the builder model, then the gates load ${options.recipe}. Model swaps count in the time budget.`
+        : 'Agent: a Copilot-hosted model. A different local model cannot be the agent while this recipe is loaded.',
     '',
     isolation,
     '',
@@ -145,6 +170,13 @@ function dryRunDeps(): LoopDeps {
     filesPresent: async () => false,
     downloadRecipe: unused,
     startRouter: unused,
+    loadModel: unused,
+    getPreset: () => {
+      throw new Error('dry run does not read presets');
+    },
+    setPresetValue: unused,
+    checkRecipeFiles: unused,
+    useRecipeFile: unused,
     registerCopilot: unused,
     runGates: unused,
     rollback: () => {
@@ -155,6 +187,57 @@ function dryRunDeps(): LoopDeps {
       throw new Error('dry run does not write a report');
     },
   };
+}
+
+/** Real byte counts while download_recipe runs: on-disk bytes (full files plus .part files) over the catalog total. */
+async function downloadWithProgress(io: LoopIO, deps: LoopDeps, recipe: RecipeId): Promise<ToolResult> {
+  const entry = getRecipe(recipe, deps.settings);
+  const total = entry.files.reduce((sum, file) => sum + file.size, 0);
+  const started = deps.now();
+  const snapshot = (): { received: number; label: string } => {
+    let received = 0;
+    let label = recipe;
+    for (const file of entry.files) {
+      const full = path.join(deps.settings.modelsDir, file.saveAs);
+      let have = 0;
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile()) have = Math.min(st.size, file.size);
+      } catch { /* missing */ }
+      if (have < file.size) {
+        try {
+          const pst = fs.statSync(`${full}.part`);
+          if (pst.isFile()) have = Math.max(have, Math.min(pst.size, file.size));
+        } catch { /* no part file */ }
+      }
+      received += have;
+      if (have > 0 && have < file.size) label = file.saveAs;
+    }
+    return { received, label };
+  };
+  const send = (state: string) => {
+    const { received, label } = snapshot();
+    const elapsedMs = Math.max(1, deps.now() - started);
+    io.emit({
+      type: 'progress',
+      at: iso(deps.now()),
+      scope: 'download',
+      label,
+      done: received,
+      total,
+      rate: Math.round((received * 1000) / elapsedMs),
+      state,
+    });
+  };
+  send('downloading');
+  const timer = setInterval(() => send('downloading'), 1000);
+  try {
+    const result = await deps.downloadRecipe(recipe);
+    send(result.ok ? 'done' : 'error');
+    return result;
+  } finally {
+    clearInterval(timer);
+  }
 }
 
 export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO = defaultIo): Promise<Extract<BuildEvent, { type: 'done' }>> {
@@ -168,6 +251,18 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
   const expired = () => resolved.now() - startedMs >= budgetMs;
   let last: GateReport | null = null;
   let closed = false;
+  const requestedMode = options.builderMode ?? 'auto';
+  const local = options.builderModel
+    ? {
+        tried: [] as TriedFix[],
+        builderChecked: false,
+        swaps: 0,
+        mode: (requestedMode === 'auto'
+          ? resolveBuilderMode(options.builderModel, resolved.settings)
+          : requestedMode) as 'agent' | 'guided',
+      }
+    : null;
+  if (local) io.log(`builder mode: ${local.mode} (requested ${requestedMode}) with ${options.builderModel}.`);
 
   const fail = (summary: string): Extract<BuildEvent, { type: 'done' }> => {
     if (closed) {
@@ -193,8 +288,10 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
 
   try {
     io.log(`check_pc: ${options.recipe}`);
+    let budgetGB: number | null = null;
     const checked = await step(io, resolved, 'check_pc', async () => {
       const info = await resolved.checkPc();
+      budgetGB = info.modelBudgetGB ?? null;
       return { ok: true, detail: pcDetail(info) };
     });
     if (!checked.ok) return fail(checked.detail);
@@ -206,7 +303,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
     const present = await resolved.filesPresent(options.recipe);
     if (!present) {
       io.log('files: missing, download_recipe');
-      const downloaded = await step(io, resolved, 'download_recipe', () => resolved.downloadRecipe(options.recipe));
+      const downloaded = await step(io, resolved, 'download_recipe', () => downloadWithProgress(io, resolved, options.recipe));
       if (!downloaded.ok) setupFailure = setupFailureReport(options.recipe, 'files', `download_recipe failed: ${downloaded.detail}`, resolved.now());
     } else {
       io.log('files: present');
@@ -228,7 +325,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       if (setupFailure) io.emit({ type: 'gates', at: iso(resolved.now()), report: setupFailure });
       last = setupFailure ?? await measure(io, resolved, options.recipe, mainGates, options.tuneSpeed === true);
       if (!last.pass) {
-        const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates);
+        const repaired = await repair(options, resolved, io, last, expired, budgetMs, startedMs, mainGates, local, budgetGB);
         last = repaired.report;
         if (repaired.gaveUp || !last.pass) {
           // Keep the step's own reason in front: "No Copilot attempts were allowed" alone says nothing.
@@ -246,7 +343,7 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       let copilotReport = await measure(io, resolved, options.recipe, ['copilot'], false);
       last = mergeCopilot(last, copilotReport);
       if (!copilotReport.pass) {
-        const repaired = await repair(options, resolved, io, copilotReport, expired, budgetMs, startedMs, ['copilot']);
+        const repaired = await repair(options, resolved, io, copilotReport, expired, budgetMs, startedMs, ['copilot'], local, budgetGB);
         copilotReport = repaired.report;
         last = mergeCopilot(last, copilotReport);
         if (repaired.gaveUp || !copilotReport.pass) return fail(repaired.summary);
@@ -329,6 +426,24 @@ async function measure(io: LoopIO, deps: LoopDeps, recipe: RecipeId, gates: Gate
   return report;
 }
 
+function localAgentDeps(deps: LoopDeps): LocalAgentDeps {
+  return {
+    settings: deps.settings,
+    now: deps.now,
+    filesPresent: deps.filesPresent,
+    downloadRecipe: deps.downloadRecipe,
+    startRouter: deps.startRouter,
+    loadModel: deps.loadModel,
+    getPreset: deps.getPreset,
+    setPresetValue: deps.setPresetValue,
+    checkRecipeFiles: deps.checkRecipeFiles,
+    useRecipeFile: deps.useRecipeFile,
+    registerCopilot: deps.registerCopilot,
+    agentDir: (recipe, atIso) => path.join(deps.settings.stateDir, 'agent', agentDirName(recipe, atIso)),
+    mxcSupported: () => (deps.mxcSupported ? deps.mxcSupported() : true),
+  };
+}
+
 async function repair(
   options: RunOptions,
   deps: LoopDeps,
@@ -337,22 +452,116 @@ async function repair(
   expired: () => boolean,
   budgetMs: number,
   startedMs: number,
-  gates?: GateId[],
+  gates: GateId[] | undefined,
+  local: { tried: TriedFix[]; builderChecked: boolean; swaps: number; mode: 'agent' | 'guided' } | null,
+  budgetGB: number | null,
 ): Promise<{ report: GateReport; gaveUp: boolean; summary: string }> {
   let report = initial;
   if (options.maxAttempts <= 0) {
-    return { report, gaveUp: true, summary: 'No Copilot attempts were allowed' };
+    return {
+      report,
+      gaveUp: true,
+      summary: options.builderModel ? 'No local-agent attempts were allowed' : 'No Copilot attempts were allowed',
+    };
   }
   for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
     const remaining = budgetMs - (deps.now() - startedMs);
     if (expired() || remaining <= 0) {
-      const summary = 'Time budget ran out before the next Copilot attempt';
+      const summary = options.builderModel
+        ? 'Time budget ran out before the next local-agent attempt'
+        : 'Time budget ran out before the next Copilot attempt';
       io.log(summary);
       return { report, gaveUp: true, summary };
     }
     const timeoutMs = remaining;
     io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'start' });
     io.log(`agent attempt ${attempt} of ${options.maxAttempts}`);
+    if (local && options.builderModel) {
+      const builder = options.builderModel;
+      io.emit({
+        type: 'progress', at: iso(deps.now()), scope: 'agent',
+        done: attempt, total: options.maxAttempts, rate: deps.now() - startedMs, budgetMs,
+      });
+      if (!local.builderChecked) {
+        // Known single fixes and stop-only menus need no model: the program applies
+        // them or stops without asking. Verify the builder only when a real question is due.
+        const peek = matchFixes(report, local.tried);
+        const asksModel = peek.fixes.length > 0
+          && !(peek.fixes[0]?.auto && !peek.fixes[0]?.stop)
+          && peek.fixes.some((fix) => !fix.stop);
+        if (asksModel) {
+          local.builderChecked = true;
+          const checked = await verifyBuilderModel(localAgentDeps(deps), io, options.recipe, builder, deps.runGates);
+          local.swaps += checked.swaps;
+          if (!checked.ok) {
+            io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: checked.summary });
+            io.log(`agent attempt ${attempt}: ${checked.summary}`);
+            return { report, gaveUp: true, summary: checked.summary };
+          }
+          io.log(checked.summary);
+        }
+      }
+      const supported = deps.mxcSupported ? deps.mxcSupported() : true;
+      const launch = decideAgentLaunch(supported, options.allowUnsandboxed === true);
+      if (launch === 'refuse') {
+        io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: UNSUPPORTED_AGENT_SUMMARY });
+        io.log(`agent attempt ${attempt}: ${UNSUPPORTED_AGENT_SUMMARY}`);
+        return { report, gaveUp: true, summary: UNSUPPORTED_AGENT_SUMMARY };
+      }
+      try {
+        if (local.mode === 'agent') {
+          const before = local.swaps;
+          const outcome = await runAgentAttempt(deps.settings, io, {
+            recipe: options.recipe,
+            builderModel: builder,
+            report,
+            timeoutMs,
+            budgetGB,
+            unsandboxed: launch === 'unsandboxed',
+          } satisfies AgentRunRequest);
+          local.swaps += outcome.swaps;
+          if (local.swaps > before) {
+            io.emit({
+              type: 'progress', at: iso(deps.now()), scope: 'agent', label: 'Switching models',
+              done: attempt, total: options.maxAttempts, rate: deps.now() - startedMs, budgetMs,
+            });
+            io.log(`switching models: ${local.swaps} swap(s) so far in this build.`);
+          }
+          const summary = local.swaps > 0 ? `${outcome.summary} (model swaps so far: ${local.swaps})` : outcome.summary;
+          io.emit({
+            type: 'agent', at: iso(deps.now()), attempt,
+            status: outcome.outcome === 'acted' ? 'done' : 'error',
+            summary, toolCalls: outcome.toolCalls,
+          });
+          io.log(`agent attempt ${attempt}: ${summary}`);
+          if (outcome.outcome === 'stopped') return { report, gaveUp: true, summary: outcome.summary };
+        } else {
+          const outcome = await runLocalAttempt(localAgentDeps(deps), io, {
+            recipe: options.recipe,
+            builderModel: builder,
+            report,
+            tried: local.tried,
+            timeoutMs,
+            unsandboxed: launch === 'unsandboxed',
+          });
+          local.tried = outcome.tried;
+          local.swaps += outcome.swaps;
+          const summary = local.swaps > 0 ? `${outcome.summary} (model swaps so far: ${local.swaps})` : outcome.summary;
+          io.emit({
+            type: 'agent', at: iso(deps.now()), attempt,
+            status: outcome.outcome === 'acted' ? 'done' : 'error',
+            summary, toolCalls: outcome.toolCalls,
+          });
+          io.log(`agent attempt ${attempt}: ${summary}`);
+          if (outcome.outcome === 'stopped') return { report, gaveUp: true, summary: outcome.summary };
+        }
+      } catch (err) {
+        const summary = err instanceof Error ? err.message : String(err);
+        io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
+        io.log(`agent attempt ${attempt}: ${summary}`);
+        return { report, gaveUp: true, summary };
+      }
+    } else {
     const supported = deps.mxcSupported ? deps.mxcSupported() : true;
     const launch = decideAgentLaunch(supported, options.allowUnsandboxed === true);
     if (launch === 'refuse') {
@@ -391,10 +600,13 @@ async function repair(
         if (startFailure) return stopForCopilotStart(io, report, startFailure);
       }
     }
+    }
     report = await measure(io, deps, options.recipe, gates, options.tuneSpeed === true);
     if (report.pass) return { report, gaveUp: false, summary: 'Gates passed' };
   }
-  const summary = `Gates still fail after ${options.maxAttempts} Copilot attempts`;
+  const summary = options.builderModel
+    ? `Gates still fail after ${options.maxAttempts} local-agent attempts`
+    : `Gates still fail after ${options.maxAttempts} Copilot attempts`;
   io.log(summary);
   return { report, gaveUp: true, summary };
 }

@@ -136,6 +136,17 @@ export interface BuildOptions {
   recipe: RecipeId;
   /** Copilot model id (any model the user's Copilot plan offers, e.g. from `copilot` /model). */
   model: string;
+  /**
+   * Local builder model: an installed recipe that already passes its gates. When set,
+   * the local agent repairs failures instead of Copilot; `model` is then unused.
+   */
+  builderModel?: string;
+  /**
+   * Which local protocol to use with `builderModel`: `agent` (the same tools Copilot
+   * gets), `guided` (one small question at a time), or `auto` (agent when the builder
+   * recipe's catalog record says agent is verified, else guided). Default `auto`.
+   */
+  builderMode?: 'agent' | 'guided' | 'auto';
   maxAttempts: number;      // per failing gate set, default 5
   timeBudgetMin: number;    // whole build, default 90
   registerCopilot: boolean; // run the copilot gate + register at the end, default true
@@ -147,5 +158,22 @@ export type BuildEvent =
   | { type: 'step'; at: string; step: string; status: 'start' | 'ok' | 'fail'; detail?: string }
   | { type: 'gates'; at: string; report: GateReport }
   | { type: 'agent'; at: string; attempt: number; status: 'start' | 'done' | 'error'; summary?: string; toolCalls?: number }
+  | {
+      type: 'progress';
+      at: string;
+      /** download: real byte counts while download_recipe runs. agent: attempt k of max with time used/budget. */
+      scope: 'download' | 'agent';
+      /** download: recipe file being written (saveAs), or the recipe while totalling. */
+      label?: string;
+      /** Bytes written so far (download) or attempts used (agent, 1-based). */
+      done?: number;
+      /** Total bytes (download) or maxAttempts (agent). */
+      total?: number;
+      /** Measured bytes per second (download) or milliseconds used of the budget (agent). */
+      rate?: number;
+      /** Milliseconds of time budget (agent). */
+      budgetMs?: number;
+      state?: string;
+    }
   | { type: 'rollback'; at: string; reverted: number }
   | { type: 'done'; at: string; pass: boolean; summary: string; report: GateReport | null };

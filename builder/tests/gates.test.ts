@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { benchPrompts } from '../src/gates/bench-prompts.js';
 import { runGates } from '../src/gates/index.js';
-import { VISION_MAX_TOKENS } from '../src/gates/service.js';
+import { FIXED_ANSWER_MAX_TOKENS, TOOL_CALL_MAX_TOKENS, VISION_MAX_TOKENS } from '../src/gates/service.js';
 import { compileExpect, GATE_ORDER, loadStandard } from '../src/gates/standard.js';
 import type { GateId, GateReport, GateResult } from '../src/types.js';
 
@@ -433,6 +433,13 @@ describe('runGates', () => {
       // A thinking model spent all of 64 tokens on reasoning and returned no text; the vision question gets 512.
       expect((imageHit?.body as { max_tokens?: number }).max_tokens).toBe(VISION_MAX_TOKENS);
       expect(VISION_MAX_TOKENS).toBeGreaterThanOrEqual(512);
+      // MiniCPM-V 4.7 thinking needed 536 tokens for a right answer to the trip question and was cut off at 400.
+      const tripHit = hits.find((hit) => JSON.stringify(hit.body).includes('14:35'));
+      expect((tripHit?.body as { max_tokens?: number }).max_tokens).toBe(FIXED_ANSWER_MAX_TOKENS);
+      expect(FIXED_ANSWER_MAX_TOKENS).toBeGreaterThanOrEqual(1024);
+      const toolHit = hits.find((hit) => JSON.stringify(hit.body).includes('get_weather'));
+      expect((toolHit?.body as { max_tokens?: number }).max_tokens).toBe(TOOL_CALL_MAX_TOKENS);
+      expect(TOOL_CALL_MAX_TOKENS).toBeGreaterThanOrEqual(512);
       const log = fs.readFileSync(path.join(world.state, 'builder.log'), 'utf8');
       expect(log.trim().split('\n')).toHaveLength(1);
       expect(log).toContain('fixture PASS');
@@ -854,6 +861,32 @@ describe('runGates', () => {
       const report = await runGates('fixture', { gates: ['quality'] });
       expect(byId(report, 'quality').detail).toMatch(/HERON 6274/);
     });
+    // Qwen3.6 35B-A3B 32 GB answered "heron 6274" on Jones 2 (2026-12-12): the read is right, only the case differs.
+    for (const reply of ['heron 6274', 'The text says: Heron 6274.', 'HERON6274']) {
+      await session({
+        handler: (_req, body, res) => {
+          const record = body as { messages?: { content?: unknown }[] };
+          if (Array.isArray(record.messages?.[0]?.content)) return send(res, 200, completion(reply));
+          send(res, 200, answerChat(body));
+        },
+      }, async () => {
+        const report = await runGates('fixture', { gates: ['quality'] });
+        expect(byId(report, 'quality').status).toBe('pass');
+        expect(byId(report, 'quality').measured.vision).toBe('pass');
+      });
+    }
+    for (const reply of ['heron 627', 'HERON 62745']) {
+      await session({
+        handler: (_req, body, res) => {
+          const record = body as { messages?: { content?: unknown }[] };
+          if (Array.isArray(record.messages?.[0]?.content)) return send(res, 200, completion(reply));
+          send(res, 200, answerChat(body));
+        },
+      }, async () => {
+        const report = await runGates('fixture', { gates: ['quality'] });
+        expect(byId(report, 'quality').measured.vision).toBe('fail');
+      });
+    }
     await session({
       handler: (_req, body, res) => {
         if ((body as { tools?: unknown }).tools) return send(res, 200, completion('It is sunny in Lisbon.'));
@@ -949,6 +982,24 @@ describe('runGates', () => {
     await session({ copilot: 'absent' }, async () => {
       const report = await runGates('fixture', { gates: ['copilot'] });
       expect(byId(report, 'copilot').detail).toMatch(/not found/);
+    });
+  });
+
+  it('tells the agent to retry when the Copilot database is locked by a writer', async () => {
+    await session({ copilot: 'match' }, async ({ world }) => {
+      const dbPath = path.join(world.home, '.copilot', 'data.db');
+      const writer = new DatabaseSync(dbPath);
+      writer.exec('BEGIN EXCLUSIVE');
+      try {
+        const report = await runGates('fixture', { gates: ['copilot'] });
+        expect(byId(report, 'copilot').status).toBe('fail');
+        expect(byId(report, 'copilot').detail).toMatch(/try run_gates again/);
+      } finally {
+        writer.exec('ROLLBACK');
+        writer.close();
+      }
+      const report = await runGates('fixture', { gates: ['copilot'] });
+      expect(byId(report, 'copilot').status).toBe('pass');
     });
   });
 

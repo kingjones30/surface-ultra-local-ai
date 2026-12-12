@@ -121,8 +121,14 @@ export function applyFixes(text, catalog, results, now = new Date()) {
       'g',
     );
     const next = out.replace(block, (_m, a, b, c, d) => `${a}"${r.fix.repo}"${b}"${r.fix.path}"${c}${r.fix.size}${d}"${r.fix.sha256}"`);
-    if (next === out) continue; // the file block is not in the usual key order: left for a person
-    out = next;
+    if (next === out) {
+      // The file block is not in the usual key order: parse and patch the entry instead of leaving it for a person.
+      const patched = patchJsonEntry(out, file, r.fix);
+      if (!patched) continue;
+      out = patched;
+    } else {
+      out = next;
+    }
     for (const same of results) {
       const f = fileOf(same);
       if (f && f.repo === file.repo && f.path === file.path && f.saveAs === file.saveAs && f.size === file.size && f.sha256 === file.sha256) { same.applied = true; changed += 1; }
@@ -137,10 +143,59 @@ export function applyFixes(text, catalog, results, now = new Date()) {
   return { text: out, changed };
 }
 
+/** Backup patch for a file block the pin regex cannot match (keys in another order): parse the catalog, update
+ * every entry that names this exact file, and reserialize with the file's own line endings. Null when it cannot. */
+function patchJsonEntry(text, file, fix) {
+  let doc;
+  try { doc = JSON.parse(text); } catch { return null; }
+  let hit = false;
+  for (const recipe of doc.recipes ?? []) {
+    for (const f of recipe.files ?? []) {
+      if (f && f.repo === file.repo && f.path === file.path && f.saveAs === file.saveAs
+        && Number(f.size) === Number(file.size) && String(f.sha256) === String(file.sha256)) {
+        f.repo = fix.repo; f.path = fix.path; f.size = fix.size; f.sha256 = fix.sha256;
+        hit = true;
+      }
+    }
+  }
+  if (!hit) return null;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  return `${JSON.stringify(doc, null, 2).replaceAll('\n', eol)}${eol}`;
+}
+
 /** True when a result still needs a person after --write. */
 export function needsPerson(r) {
   if (r.state === 'ok' || r.applied) return false;
   return r.state !== 'unreadable';
+}
+
+/** Shape errors for every recipe thinking block, so a bad toggle, efforts or off value fails the run for a person. */
+export function thinkingIssues(catalog) {
+  const issues = [];
+  for (const recipe of catalog.recipes ?? []) {
+    const thinking = recipe.thinking;
+    if (thinking === undefined) continue;
+    const at = `recipe ${recipe.id}`;
+    if (!thinking || typeof thinking !== 'object' || Array.isArray(thinking)) {
+      issues.push({ recipe: recipe.id, error: `${at}: thinking must be an object` });
+      continue;
+    }
+    if (typeof thinking.toggle !== 'boolean') issues.push({ recipe: recipe.id, error: `${at}: thinking.toggle must be a boolean` });
+    if (thinking.efforts !== undefined) {
+      const levels = thinking.efforts;
+      const ok = Array.isArray(levels) && levels.length > 0 && levels.length <= 8
+        && levels.every((e) => typeof e === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/.test(e))
+        && new Set(levels).size === levels.length;
+      if (!ok) issues.push({ recipe: recipe.id, error: `${at}: thinking.efforts must be 1 to 8 unique level names` });
+    }
+    if (thinking.off !== undefined && thinking.off !== 'switch' && thinking.off !== 'budget') {
+      issues.push({ recipe: recipe.id, error: `${at}: thinking.off must be "switch" or "budget"` });
+    }
+    if (thinking.zeroLimit !== undefined && typeof thinking.zeroLimit !== 'boolean') {
+      issues.push({ recipe: recipe.id, error: `${at}: thinking.zeroLimit must be a boolean` });
+    }
+  }
+  return issues;
 }
 
 export function reportTable(results) {
@@ -175,9 +230,12 @@ async function main(argv) {
   process.stdout.write(report);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Recipe files\n\n${report}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed ? 'true' : 'false'}\n`);
+  const badThinking = thinkingIssues(catalog);
+  for (const issue of badThinking) process.stderr.write(`${issue.error}\n`);
   const open = results.filter(needsPerson);
-  if (open.length) {
-    process.stderr.write(`${open.length} recipe file(s) need a person: ${open.map((r) => `${r.recipe} ${r.role} (${r.state})`).join(', ')}\n`);
+  const attention = [...open.map((r) => `${r.recipe} ${r.role} (${r.state})`), ...badThinking.map((i) => `${i.recipe} thinking`)];
+  if (attention.length) {
+    process.stderr.write(`${attention.length} recipe file(s) need a person: ${attention.join(', ')}\n`);
     process.exitCode = 1;
   }
 }

@@ -81,11 +81,19 @@ export class Downloader {
   async downloadFile(recipeId: string, f: CatalogFile, modelsDir: string, urlOverride?: string): Promise<void> {
     if (!safeSaveAs(f.saveAs)) throw new Error('That file name is not allowed.');
     if (!/^[0-9a-f]{64}$/i.test(f.sha256 || '')) throw new Error(`${f.saveAs}: the catalog has no SHA-256, so the file was not used.`);
+    if (!(f.size > 0)) throw new Error(`${f.saveAs}: the catalog has no size, so the file was not used.`);
     fs.mkdirSync(modelsDir, { recursive: true });
     const dst = path.join(modelsDir, f.saveAs); const part = dst + '.part';
     const key = `${recipeId}:${f.saveAs}`;
     if (fs.existsSync(dst) && fs.statSync(dst).size === f.size) {
-      this.listener({ recipeId, saveAs: f.saveAs, received: f.size, total: f.size, pct: 100, bytesPerSec: 0, etaSec: 0, state: 'done' }); return;
+      // The name and size match, but the bytes may still be wrong (a copy the user placed, or a file the
+      // publisher replaced under the same name). The hash decides, as scripts/Get-Model.ps1 does.
+      let digest: string | null;
+      try { digest = await sha256File(dst); } catch { digest = null; }
+      if (digest !== null && digest.toLowerCase() === f.sha256.toLowerCase()) {
+        this.listener({ recipeId, saveAs: f.saveAs, received: f.size, total: f.size, pct: 100, bytesPerSec: 0, etaSec: 0, state: 'done' }); return;
+      }
+      try { fs.unlinkSync(dst); } catch { /* already gone */ }
     }
     if (fs.existsSync(part) && fs.statSync(part).size > f.size) fs.unlinkSync(part);
     const job: Job = { paused: false, cancelled: false };

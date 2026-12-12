@@ -7,7 +7,7 @@ import { quotePowerShellLiteral } from '../src/mxc/command-line.js';
 import { startFilterProxy } from '../src/mxc/filter-proxy.js';
 import { unsafeFilePath } from '../src/journal.js';
 import { githubTokenFromHost } from '../src/mxc/home.js';
-import { toolInputSchemas } from '../src/server.js';
+import { startHttpBroker, toolInputSchemas } from '../src/server.js';
 import { readLog } from '../src/tools/read-log.js';
 import { redactToolOutput } from '../src/tools/redact.js';
 import { runPowershellFile, runRepoScript } from '../src/tools/run-script.js';
@@ -208,6 +208,71 @@ describe('filter proxy', () => {
     }
   });
 });
+
+describe('filter proxy with a client that sends everything through HTTP_PROXY', () => {
+  // Copilot CLI 1.0.125 (Surface, 2026-12-11) asked the proxy for its own MCP URL in absolute form and got 403, so every
+  // Copilot attempt started with no builder tools. This is that request, against the real broker.
+  it('routes POST http://127.0.0.1:<proxy>/mcp to the broker, and nothing else on its own port', async () => {
+    const broker = await startHttpBroker();
+    const routerHits: string[] = [];
+    const router = http.createServer((req, res) => {
+      routerHits.push(req.url ?? '');
+      res.end('router');
+    });
+    await new Promise<void>((resolve) => router.listen(0, '127.0.0.1', () => resolve()));
+    const routerPort = (router.address() as { port: number }).port;
+    const proxy = await startFilterProxy({ brokerPort: broker.port, routerPort, pins: {} });
+    try {
+      const initialize = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'proxy-absolute', version: '0' } },
+      });
+      const viaProxy = await proxyPost(proxy.port, `${proxy.url}/mcp`, initialize, broker.token);
+      expect(viaProxy.status).toBe(200);
+      expect(viaProxy.body).toContain('super-ultra-builder');
+      expect(broker.mcpRequests()).toBe(1);
+
+      const models = await proxyRequest(proxy.port, `${proxy.url}/router/v1/models`);
+      expect(models.status).toBe(200);
+      expect(routerHits).toEqual(['/v1/models']);
+
+      expect((await proxyRequest(proxy.port, `${proxy.url}/other`)).status).toBe(403);
+      expect((await proxyRequest(proxy.port, `http://localhost:${proxy.port}/`)).status).toBe(403);
+      expect((await proxyRequest(proxy.port, `http://192.168.0.1:${proxy.port}/mcp`)).status).toBe(403);
+      expect(broker.mcpRequests()).toBe(1);
+    } finally {
+      await proxy.close();
+      await broker.close();
+      await new Promise<void>((resolve) => router.close(() => resolve()));
+    }
+  });
+});
+
+function proxyPost(port: number, target: string, body: string, token: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: target,
+      headers: {
+        host: `127.0.0.1:${port}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${token}`,
+        'content-length': Buffer.byteLength(body),
+      },
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 
 function proxyRequest(port: number, target: string): Promise<{ status: number }> {
   return new Promise((resolve, reject) => {

@@ -4,9 +4,10 @@
 
 ## What build is used
 
-The released engine (`engine-12974-2`) and the router run **llama.cpp release b12974 (commit `72a780e`, 2026-12-04)
-plus one small patch** ([`patches/llama.cpp/nvfp4-unit-scales-b12974.patch`](../patches/llama.cpp/nvfp4-unit-scales-b12974.patch),
-below), built with CUDA 13.5 for Arm64 and reported as build 12974, commit `72a780e-units`. b12974 has Qwen 4 support
+The released engine (`engine-12974-3`) and the router run **llama.cpp release b12974 (commit `72a780e`, 2026-12-04)
+plus two small patches** ([`patches/llama.cpp/nvfp4-unit-scales-b12974.patch`](../patches/llama.cpp/nvfp4-unit-scales-b12974.patch)
+and [`patches/llama.cpp/thinking-fixes-b12974.patch`](../patches/llama.cpp/thinking-fixes-b12974.patch), both below),
+built with CUDA 13.5 for Arm64 and reported as build 12974, commit `72a780e-units-think`. b12974 has Qwen 4 support
 (#33626) and the DSpark speculative-decoding draft PR (#32218) merged.
 
 The previous engine (`engine-12613`) was master at commit `e196c7593` plus the DSpark PR. Measured on the same PC the
@@ -36,6 +37,38 @@ bars (±0.08 and ±0.15). For a stock b12974 or later build without the patch,
 ```powershell
 python .\scripts\add_unit_scales.py <llama.cpp>\gguf-py <in.gguf> <out.gguf>
 ```
+
+### The thinking fixes patch
+
+Some chat templates open a thinking block for the model before it says anything (MiniCPM-V 4.7 with thinking on).
+When the model then gives a short answer and stops without closing that block, b12974 files the whole answer as
+thinking and the reply comes back empty, so a thinking recipe failed its chat check. The patch returns that text as
+the reply when the model stopped on its own, streamed or not. A reply cut off by the token limit keeps its text as
+thinking, as before.
+
+The same patch (7 files, about 460 lines with tests) also makes thinking settings safe on every model:
+
+- **Thinking off beats a preset effort.** A request (or the model card) that turns thinking off while the recipe sets
+  an effort (Qwen 4 fast: `reasoning-effort = low`) made the Qwen 4 template refuse every request ("Conflicting
+  thinking settings", HTTP 500). The engine now drops that effort, or uses the template's own off level when it has
+  one. A template that only reads the effort (Inkling 2 Mini) gets its `none` level, so thinking off works there too.
+- **A template that refuses a setting answers 400 with its message**, not 500: the request asked for something the
+  model does not take.
+- **Inkling 2 Mini with a thinking limit of 0** used to reopen thinking forever and never answer. When the limit runs
+  out, the engine now closes the thinking block and opens the answer block.
+- **A model load a client gave up on** no longer leaves the next request with "model is not running": that request
+  starts the load again. A model that failed to load still reports the failure.
+
+Prompt handling for the cache and sampling are unchanged.
+
+Measured on Jones 2 with MiniCPM-V 4.7 thinking, same prompts on both engines:
+
+| Prompt | b12974 + unit-scale patch | + thinking fixes |
+|---|---|---|
+| "Reply with the single word pong." (3 runs) | empty reply, "pong" in thinking | "pong", "Pong", "Pong" |
+| Same, streamed | empty reply | "Pong" |
+| "What is 17 times 3? Answer with the number only." | empty reply, "51" in thinking | "51" |
+| A long question cut at 24 tokens | thinking only | thinking only |
 
 ## Why this build, and not a release binary
 

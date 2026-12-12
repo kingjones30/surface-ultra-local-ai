@@ -1,4 +1,5 @@
 import type { BuildEvent, GateReport } from '../../electron/buildEvents';
+import type { BuildProgress } from '../../electron/buildEvents';
 
 export type TimelineStatus = 'running' | 'ok' | 'fail' | 'error';
 
@@ -26,10 +27,14 @@ export interface BuildTimelineState {
   report: GateReport | null;
   rollbacks: { at: string; reverted: number }[];
   done: DoneState | null;
+  /** Latest real download numbers (bytes on disk over the catalog total). */
+  download: (BuildProgress & { at: string }) | null;
+  /** Latest agent attempt progress (k of max, time used of the budget). */
+  agentProgress: (BuildProgress & { at: string }) | null;
 }
 
 export function emptyTimeline(): BuildTimelineState {
-  return { entries: [], report: null, rollbacks: [], done: null };
+  return { entries: [], report: null, rollbacks: [], done: null, download: null, agentProgress: null };
 }
 
 const STEP_LABELS: Record<string, string> = {
@@ -174,6 +179,12 @@ export function reduceBuildEvent(state: BuildTimelineState, event: BuildEvent): 
     return { ...state, report: event.report, entries: [...state.entries, entry] };
   }
 
+  if (event.type === 'progress') {
+    const progress = { ...event.progress, at: event.at };
+    if (event.progress.scope === 'download') return { ...state, download: progress };
+    return { ...state, agentProgress: progress };
+  }
+
   if (event.type === 'rollback') {
     const detail = event.reverted === 0
       ? 'Nothing was undone.'
@@ -226,4 +237,69 @@ export function presentPhase(input: {
   if (input.running) return 'running';
   if (input.started) return 'failed';
   return 'idle';
+}
+
+export type StageStatus = 'todo' | 'running' | 'ok' | 'fail';
+
+export interface BuildStage {
+  key: string;
+  title: string;
+  status: StageStatus;
+}
+
+function stepStatus(state: BuildTimelineState, title: string): StageStatus | null {
+  const matching = state.entries.filter((entry) => entry.kind === 'step' && entry.title === title);
+  if (matching.length === 0) return null;
+  const last = matching[matching.length - 1];
+  if (last.status === 'running') return 'running';
+  return last.status === 'ok' ? 'ok' : 'fail';
+}
+
+function agentRunning(state: BuildTimelineState): boolean {
+  return state.entries.some((entry) => entry.kind === 'agent' && entry.status === 'running');
+}
+
+/**
+ * The overall bar: six fixed stages, each done, running, waiting, or failed from the
+ * events that really arrived. No invented percentages: a stage counts only when its
+ * step finished. Denominator never moves.
+ */
+export function buildStages(state: BuildTimelineState): { stages: BuildStage[]; done: number; total: number } {
+  // 'files' (already on disk, download skipped) or 'Download the recipe' (step title).
+  const files = stepStatus(state, 'Download the recipe') ?? stepStatus(state, 'files');
+  const filesDone = files === 'ok' || files === 'fail' ? files : (state.download ? 'running' : null);
+  const gatesRunning = stepStatus(state, 'Measure the result') === 'running'
+    || state.entries.some((entry) => entry.kind === 'step' && entry.status === 'running' && entry.title.startsWith('Measure'));
+  const measured = state.entries.some((entry) => entry.kind === 'gates');
+  const agentDone = state.entries.some((entry) => entry.kind === 'agent' && entry.status !== 'running');
+  const fix: StageStatus = agentRunning(state)
+    ? 'running'
+    : agentDone
+      ? 'ok'
+      : state.done && !state.done.pass
+        ? 'fail'
+        : state.report?.pass
+          ? 'ok'
+          : 'todo';
+  const stages: BuildStage[] = [
+    { key: 'check', title: 'Check this PC', status: stepStatus(state, 'Check this PC') ?? 'todo' },
+    { key: 'files', title: 'Get the files', status: filesDone ?? 'todo' },
+    { key: 'router', title: 'Start the router', status: stepStatus(state, 'Start the router') ?? 'todo' },
+    { key: 'measure', title: 'Measure', status: measured ? 'ok' : gatesRunning ? 'running' : 'todo' },
+    { key: 'fix', title: 'Fix and re-measure', status: fix },
+    {
+      key: 'finish',
+      title: 'Finish',
+      status: state.done ? (state.done.pass ? 'ok' : 'fail') : 'todo',
+    },
+  ];
+  return { stages, done: stages.filter((stage) => stage.status === 'ok').length, total: stages.length };
+}
+
+/** Gates bar: how many of the 9 gates pass in the latest report, and whether one is running now. */
+export function gatesSummary(state: BuildTimelineState): { pass: number; total: number; running: boolean } {
+  const GATES_TOTAL = 9;
+  const pass = state.report?.gates.filter((gate) => gate.status === 'pass').length ?? 0;
+  const running = state.entries.some((entry) => entry.kind === 'step' && entry.status === 'running' && entry.title.startsWith('Measure'));
+  return { pass, total: GATES_TOTAL, running };
 }

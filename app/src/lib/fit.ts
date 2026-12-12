@@ -76,3 +76,73 @@ export function fitsThisPc<R extends FitRecipe & { editionOf?: string }>(recipe:
   const full = recipe.editionOf ? fullOf(recipe.editionOf) : undefined;
   return !(full && recipeFit(full, budget).status === 'full');
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Recommended builders: measured `builder` records only. Unmeasured recipes say "not measured yet".
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface BuilderScoreMark { score: string; measuredAt?: string; engine?: string }
+export interface BuilderMarkLike { guided?: BuilderScoreMark; agent?: BuilderScoreMark; minCtx?: number }
+
+export interface BuilderRecommendInput extends FitRecipe {
+  id: string;
+  editionOf?: string;
+  builder?: BuilderMarkLike;
+}
+
+export interface BuilderRecommended {
+  id: string;
+  mode: 'agent' | 'guided';
+  score: string;
+  ratio: number;
+  context: number;
+  needGB: number;
+}
+
+/** "11 of 12" -> 11/12. Null when the score is missing or malformed. */
+export function builderScoreRatio(score: string | undefined): number | null {
+  const match = /^\s*(\d+)\s+of\s+(\d+)\s*$/.exec(score ?? '');
+  if (!match) return null;
+  const got = Number(match[1]);
+  const total = Number(match[2]);
+  if (!(total > 0) || got < 0 || got > total) return null;
+  return got / total;
+}
+
+/** The context the builder model runs at: its measured minCtx, else its catalog context. */
+export function builderRunContext(recipe: FitRecipe & { builder?: BuilderMarkLike }): number {
+  const min = recipe.builder?.minCtx;
+  if (typeof min === 'number' && Number.isInteger(min) && min > 0) return min;
+  return recipeContext(recipe);
+}
+
+/**
+ * Rank measured builders that fit the budget at their builder context. Agent-verified
+ * first, then guided-verified, each by score. Editions show only where their full
+ * recipe does not fit at full context.
+ */
+export function recommendBuilders(recipes: BuilderRecommendInput[], budget: GpuBudget | null): BuilderRecommended[] {
+  if (!budget) return [];
+  const byId = new Map(recipes.map((r) => [r.id, r]));
+  const out: BuilderRecommended[] = [];
+  for (const recipe of recipes) {
+    const agent = builderScoreRatio(recipe.builder?.agent?.score);
+    const guided = builderScoreRatio(recipe.builder?.guided?.score);
+    const scored = agent !== null
+      ? { mode: 'agent' as const, score: recipe.builder?.agent?.score?.trim() ?? '', ratio: agent }
+      : guided !== null
+        ? { mode: 'guided' as const, score: recipe.builder?.guided?.score?.trim() ?? '', ratio: guided }
+        : null;
+    if (!scored) continue;
+    if (recipe.editionOf) {
+      const full = byId.get(recipe.editionOf);
+      if (full && recipeFit(full, budget).status === 'full') continue;
+    }
+    const context = builderRunContext(recipe);
+    const fit = recipeFit({ ...recipe, preset: { ...(recipe.preset ?? {}), 'ctx-size': context } }, budget);
+    if (fit.status === 'too-big' || fit.status === 'unknown' || fit.needGB === null) continue;
+    out.push({ id: recipe.id, mode: scored.mode, score: scored.score, ratio: scored.ratio, context: fit.context, needGB: fit.needGB });
+  }
+  out.sort((a, b) => (a.mode === b.mode ? (b.ratio - a.ratio || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) : a.mode === 'agent' ? -1 : 1));
+  return out;
+}

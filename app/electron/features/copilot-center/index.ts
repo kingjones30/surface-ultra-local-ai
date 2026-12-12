@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { Host } from '../../host';
+import { COPILOT_OPEN_REFUSAL, withCopilotClosed } from '../../copilotApp';
 import { stopPid } from '../monitor/proc';
 import { forgetPid, rememberPid } from '../../tracked';
 import { redactSecrets } from '../../redact';
@@ -23,13 +24,6 @@ function execText(cmd: string, args: string[]): Promise<{ ok: boolean; text: str
       resolve({ ok: !err, text: `${stdout ?? ''}${stderr ?? ''}` });
     });
   });
-}
-
-async function copilotAppRunning(): Promise<boolean> {
-  const ps = "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*\\GitHub Copilot\\*' } | Measure-Object | Select-Object -ExpandProperty Count";
-  const out = await execText('powershell.exe', ['-NoProfile', '-Command', ps]);
-  const count = Number(out.text.trim().split(/\s+/).pop());
-  return Number.isFinite(count) && count > 0;
 }
 
 /**
@@ -119,22 +113,39 @@ export function register(ipc: IpcMain, ctx: Host) {
     const py = await findPython(path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py'));
     if (!py) return { ok: false, error: 'Python was not found, so the provider was not removed.' };
     const script = path.join(ctx.repoRoot(), 'scripts', 'copilot_provider.py');
-    const run = await runPython(py, [script, '--remove', '--id', id, '--db', copilotDb()]);
-    if (run.code !== 0) return { ok: false, error: redactSecrets(run.stderr.trim()) || 'Could not remove that provider.' };
-    return { ok: true, detail: redactSecrets(run.stdout.trim()) };
+    let guarded: { result: { code: number; stdout: string; stderr: string }; reopened: boolean };
+    try {
+      guarded = await withCopilotClosed(ctx, () => runPython(py, [script, '--remove', '--id', id, '--db', copilotDb()]));
+    } catch {
+      return { ok: false, error: COPILOT_OPEN_REFUSAL };
+    }
+    const run = guarded.result;
+    if (run.code !== 0) return { ok: false, error: redactSecrets(run.stderr.trim()) || 'Could not remove that provider.', reopened: guarded.reopened };
+    return { ok: true, detail: redactSecrets(run.stdout.trim()), reopened: guarded.reopened };
   });
 
   ipc.handle('copilot-center:repair-all', async () => {
-    if (await copilotAppRunning()) return { ok: false, error: 'The GitHub Copilot app is running. Close it first, then try again.' };
     const ids = [...recipeSets(ctx).downloadedIds];
     if (!ids.length) return { ok: false, error: 'No downloaded recipe to add.' };
-    const results: { id: string; code: number }[] = [];
-    for (const id of ids) {
-      const code = await ctx.scriptRun('Add-Copilot-Provider.ps1', ['-Recipe', id]);
-      results.push({ id, code });
-      if (code !== 0) return { ok: false, error: `Could not add ${id}.`, results };
+    let guarded: { result: { id: string; code: number }[]; reopened: boolean };
+    try {
+      // The provider script refuses while the app runs (it would overwrite the change): close it first, as the
+      // Copilot connect flow does, and open it again afterwards.
+      guarded = await withCopilotClosed(ctx, async () => {
+        const results: { id: string; code: number }[] = [];
+        for (const id of ids) {
+          const code = await ctx.scriptRun('Add-Copilot-Provider.ps1', ['-Recipe', id]);
+          results.push({ id, code });
+          if (code !== 0) break;
+        }
+        return results;
+      });
+    } catch {
+      return { ok: false, error: COPILOT_OPEN_REFUSAL };
     }
-    return { ok: true, results };
+    const failed = guarded.result.find((item) => item.code !== 0);
+    if (failed) return { ok: false, error: `Could not add ${failed.id}.`, results: guarded.result, reopened: guarded.reopened };
+    return { ok: true, results: guarded.result, reopened: guarded.reopened };
   });
 
   ipc.handle('copilot-center:tools', () => {
@@ -154,8 +165,13 @@ export function register(ipc: IpcMain, ctx: Host) {
     const recommended = recommendedServers(ctx.repoRoot());
     if (!recommended.ok) return { ok: false, error: recommended.error };
     if (!Object.prototype.hasOwnProperty.call(recommended.servers, serverId)) return { ok: false, error: 'That tool is not in the example config.' };
-    if (await copilotAppRunning()) return { ok: false, error: 'The GitHub Copilot app is running. Close it first, then try again.' };
-    return applyMcpMerge(mcpConfigPath(), { [serverId]: recommended.servers[serverId] });
+    let guarded: { result: { ok: boolean; error?: string; changed?: boolean; backup?: string | null }; reopened: boolean };
+    try {
+      guarded = await withCopilotClosed(ctx, async () => applyMcpMerge(mcpConfigPath(), { [serverId]: recommended.servers[serverId] }));
+    } catch {
+      return { ok: false, error: COPILOT_OPEN_REFUSAL };
+    }
+    return { ...guarded.result, reopened: guarded.reopened };
   });
 
   ipc.handle('copilot-center:install', async (_event, tool: string) => {

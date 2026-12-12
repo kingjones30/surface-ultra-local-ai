@@ -3,15 +3,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copilotAppOpenState } from '../src/tools/copilot-app.js';
-import { appendEntry, journalHead, markResult, readJournal, rollback, rollbackFloor, setRollbackFloor } from '../src/journal.js';
+import { copilotAppControl, copilotAppOpenState } from '../src/tools/copilot-app.js';
+import { appendEntry, journalHead, markResult, readJournal, rollback, rollbackFloor, setRollbackFloor, writeFileAtomic } from '../src/journal.js';
 import { rollbackTool } from '../src/tools/rollback.js';
 import { loadSettings } from '../src/settings.js';
 import { makeTempRepo, pushEnv, removeTemp, worktreeRoot } from './helpers.js';
 
-vi.mock('../src/tools/copilot-app.js', () => ({
-  copilotAppOpenState: vi.fn(() => false),
-}));
+vi.mock('../src/tools/copilot-app.js', () => {
+  const copilotAppOpenState = vi.fn((): boolean | 'unknown' => false);
+  return {
+    copilotAppOpenState,
+    copilotAppControl: { openState: () => copilotAppOpenState(), close: vi.fn((): number | null => 1), reopen: vi.fn(() => true) },
+  };
+});
 
 describe('journal', () => {
   let root = '';
@@ -23,6 +27,8 @@ describe('journal', () => {
     outside = fs.mkdtempSync(path.join(os.tmpdir(), 'su-builder-out-'));
     restore = pushEnv({ SURFACE_ULTRA_REPO: root });
     vi.mocked(copilotAppOpenState).mockReturnValue(false);
+    vi.mocked(copilotAppControl.close).mockReset().mockReturnValue(1);
+    vi.mocked(copilotAppControl.reopen).mockReset().mockReturnValue(true);
   });
 
   afterEach(() => {
@@ -46,6 +52,16 @@ describe('journal', () => {
     expect(stored[0].result).toBe('ok');
     expect(stored[0].tool).toBe('set_preset_value');
     expect(stored[0].undo[0].previous).toBe('before\n');
+  });
+
+  it('writes state files over an existing file without leaving a partial copy', () => {
+    const file = path.join(root, 'config', 'overrides.json');
+    fs.writeFileSync(file, '{"old":true}\n', 'utf8');
+    writeFileAtomic(file, '{"new":true}\n');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"new":true}\n');
+    expect(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    writeFileAtomic(file, '{"newer":true}\n');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"newer":true}\n');
   });
 
   it('restores files newest first and appends a note', () => {
@@ -132,6 +148,42 @@ describe('journal', () => {
     expect(fs.existsSync(`${db}-wal`)).toBe(false);
     expect(fs.existsSync(`${db}-shm`)).toBe(false);
     spy.mockRestore();
+  });
+
+  it('closes a Copilot app left open in the tray, restores its database, and opens it again', () => {
+    const home = path.join(outside, 'home');
+    const spy = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const db = path.join(home, '.copilot', 'data.db');
+    const backup = path.join(home, '.copilot', 'data.db.backup-20261211-155906');
+    fs.mkdirSync(path.dirname(db), { recursive: true });
+    fs.writeFileSync(db, 'changed', 'utf8');
+    fs.writeFileSync(backup, 'original', 'utf8');
+    appendEntry('register_copilot', { recipe: 'minicpm-v-4.7-fast' }, [{ file: db, previous: backup }]);
+    markResult(1, 'ok');
+
+    vi.mocked(copilotAppOpenState).mockReturnValue(true);
+    vi.mocked(copilotAppControl.close).mockImplementation(() => {
+      vi.mocked(copilotAppOpenState).mockReturnValue(false);
+      return 0;
+    });
+    expect(rollback(0)).toBe(1);
+    expect(fs.readFileSync(db, 'utf8')).toBe('original');
+    expect(copilotAppControl.close).toHaveBeenCalledTimes(1);
+    expect(copilotAppControl.reopen).toHaveBeenCalledTimes(1);
+    const done = readJournal().at(-1);
+    expect(done?.args.ok).toBe(true);
+    expect(done?.args.couldNotRestoreCopilot).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('does not close Copilot for a rollback that does not touch its database', () => {
+    const file = path.join(root, 'config', 'note.txt');
+    fs.writeFileSync(file, 'after\n', 'utf8');
+    appendEntry('set_preset_value', { recipe: 'qwen3.8-27b-fast' }, [{ file, previous: 'before\n' }]);
+    vi.mocked(copilotAppOpenState).mockReturnValue(true);
+    expect(rollback(0)).toBe(1);
+    expect(copilotAppControl.close).not.toHaveBeenCalled();
+    expect(copilotAppControl.reopen).not.toHaveBeenCalled();
   });
 
   it('does not restore a data.db that is not the Copilot database', () => {

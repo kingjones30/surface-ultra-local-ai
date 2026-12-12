@@ -10,7 +10,7 @@ const pages: Page[] = [
 
 describe('feature channels', () => {
   it('allows the channels the app already uses', () => {
-    for (const channel of ['brand', 'models:download', 'download-progress', 'build-stream', 'build:start', 'catalog-updated', 'update-status', 'log', 'window', 'script:run', 'settings:get', 'chat:list', 'shell:openExternal', 'local:open']) {
+    for (const channel of ['brand', 'models:download', 'models:get-settings', 'models:set-setting', 'models:thinking-props', 'download-progress', 'build-stream', 'build:start', 'catalog-updated', 'update-status', 'log', 'window', 'script:run', 'settings:get', 'chat:list', 'shell:openExternal', 'local:open']) {
       expect(channelAllowed(channel)).toBe(true);
     }
     expect(channelAllowed('local:event:11111111-1111-4111-8111-111111111111')).toBe(true);

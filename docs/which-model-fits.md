@@ -98,6 +98,42 @@ editions. Details are in each recipe page ([Qwen3.6](recipes/qwen3.6-35b-a3b.md#
 two-turn prompt-cache test. It writes `logs\fit-report-<date>.md` (no user or computer names in it), which is how the
 32 GB and 128 GB rows above get confirmed.
 
+## Build with a local model
+
+Build with Copilot can also run with a model on this PC instead of Copilot: pick **A model on this PC (no account
+needed)** on the Build page. The builder model must already be downloaded and already pass its own checks. Two
+protocols: **agent** (the builder model gets the same tools Copilot gets and does the whole job) and **guided** (the
+model answers one small question at a time, for smaller models). **Auto** picks agent when the builder recipe's catalog
+record says agent is verified, else guided.
+
+A 32 GB PC cannot hold the builder and the target together, so the build unloads one before loading the other and the
+progress bars say "Switching models". When both fit together, both stay loaded with no swaps.
+
+Model budgets: a 32 GB laptop gives a model about **21 GB**, a 64 GB PC about **48 GB**, a 128 GB PC about **116 GB**
+(all three measured). A 48 GB PC gives about **33 GB, estimated with the formula until measured on a real 48 GB PC** —
+no 48 GB laptop has been measured yet, so treat that row as planning, not fact.
+
+Builder candidates (guided `builder-eval` scores, 23 scenarios each, engine b12974-3 on the Jones 2 64 GB PC,
+2026-12-12; always-pick-1 baseline 9 of 23; the agent column lands when that run ends):
+
+| Builder candidate | 32 GB PC | 48 GB PC | 64 GB PC | 128 GB PC |
+|---|---|---|---|---|
+| qwen3.6-35b-a3b-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| kat-coder-v2.5-dev-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| ornith-1.5-35b-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| gemma-4-26b-a4b-fast | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+| lfm2.5-24b-a2b-thinking | 10 of 23 guided | 10 of 23 guided | 10 of 23 guided | 10 of 23 guided |
+| nemotron-3.5-bolt-e4b-fast | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided |
+| ornith-1.5-9b-fast | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| qwen4-35b-a3b-fast | — | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| qwen3.8-27b-fast | — | 16 of 23 guided | 16 of 23 guided | 16 of 23 guided |
+| nemotron-3.5-lightning-fast | — | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
+| gemma-4-31b-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+| kat-coder-v2.5-dev-fast | — | 21 of 23 guided | 21 of 23 guided | 21 of 23 guided |
+| nemotron-3.5-bolt-74b-fast | — | 17 of 23 guided | 17 of 23 guided | 17 of 23 guided |
+| inkling-2-mini-fast | — | 16 of 23 guided | 16 of 23 guided | 16 of 23 guided |
+| minicpm-v-4.7-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+
 ## How the numbers were measured
 
 Each recipe's `fitGB` in `recipes\catalog.json` is the GPU memory of its `llama-server` process (Windows' dedicated

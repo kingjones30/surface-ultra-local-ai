@@ -7,10 +7,11 @@ import { Button } from '../../components/Button';
 import { Chip, SectionHeader } from '../../components/Card';
 import { Drawer } from '../../components/Drawer';
 import { Icon, Spinner } from '../../components/Icon';
-import { fmtGB } from '../../lib/format';
+import { fmtGB, fmtSpeed } from '../../lib/format';
 import { familyGradient, monogramOf } from '../../lib/models';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
-import { gateLabel, measureRows, presentPhase, reduceBuildEvents, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
+import { buildStages, gateLabel, gatesSummary, measureRows, presentPhase, reduceBuildEvents, type BuildTimelineState, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
+import { gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
 import { CopilotSignIn } from './SignIn';
 
 interface BuildSnapshot {
@@ -170,8 +171,95 @@ function ResultMark({ ok }: { ok: boolean }) {
   );
 }
 
-export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
+function Bar({ value, total }: { value: number; total: number }) {
+  const pct = total > 0 ? Math.min(100, Math.max(0, (value / total) * 100)) : 0;
+  return (
+    <div className="mprogress-bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+      <motion.span initial={false} animate={{ width: `${pct}%` }} transition={{ duration: 0.4 }} />
+    </div>
+  );
+}
+
+/** No measurable number: a sliding block with the step name, never an invented percent. */
+function IndeterminateBar() {
+  return (
+    <div className="mprogress-bar" aria-hidden="true">
+      <motion.span initial={{ x: '-110%' }} animate={{ x: '260%' }}
+        transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }} style={{ width: '38%' }} />
+    </div>
+  );
+}
+
+function fmtDur(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+}
+
+function ProgressBars({ timeline }: { timeline: BuildTimelineState }) {
+  const stages = buildStages(timeline);
+  const gates = gatesSummary(timeline);
+  const running = stages.stages.find((stage) => stage.status === 'running');
+  const download = timeline.download;
+  const agent = timeline.agentProgress;
+  const lastAttempt = [...timeline.entries].reverse().find((entry) => entry.kind === 'agent')?.attempt;
+  return (
+    <div className="build-bars">
+      <div className="build-bar">
+        <div className="build-bar-top"><span>{buildCopy.overall}</span><span className="muted">{stages.done} / {stages.total}{running ? ` · ${running.title}` : ''}</span></div>
+        <Bar value={stages.done} total={stages.total} />
+      </div>
+      <div className="build-bar">
+        <div className="build-bar-top"><span>{buildCopy.downloadBar}</span>
+          {download && (download.total ?? 0) > 0 && (download.done ?? 0) > 0 ? (
+            <span className="muted">{`${fmtGB(download.done ?? 0)} / ${fmtGB(download.total ?? 0)}${download.rate ? ` · ${fmtSpeed(download.rate)}` : ''}`}</span>
+          ) : download?.state === 'done' ? (
+            <span className="muted">{buildCopy.downloadDone}</span>
+          ) : download?.state === 'error' ? (
+            <span className="warn">{buildCopy.downloadFailed}</span>
+          ) : (
+            <span className="muted">{download?.label && download.label !== timeline.report?.recipe ? download.label : buildCopy.measuring}</span>
+          )}
+        </div>
+        {download && (download.total ?? 0) > 0 && download.state !== 'error'
+          ? <Bar value={download.done ?? 0} total={download.total ?? 0} />
+          : <IndeterminateBar />}
+      </div>
+      <div className="build-bar">
+        <div className="build-bar-top"><span>{buildCopy.gatesBar}</span><span className="muted">{gates.pass} / {gates.total}{gates.running ? ` · ${buildCopy.measuring}` : ''}</span></div>
+        {gates.running && gates.pass === 0 ? <IndeterminateBar /> : <Bar value={gates.pass} total={gates.total} />}
+      </div>
+      <div className="build-bar">
+        <div className="build-bar-top"><span>{buildCopy.attemptsBar}</span>
+          {agent && agent.total ? (
+            <span className="muted">{`${buildCopy.attemptOf(agent.done ?? 0, agent.total)} · ${buildCopy.timeOf(fmtDur(agent.rate ?? 0), fmtDur(agent.budgetMs ?? 0))}${agent.label === 'Switching models' ? ` · ${buildCopy.switchingModels}` : ''}`}</span>
+          ) : lastAttempt !== undefined ? (
+            <span className="muted">{`Attempt ${lastAttempt}`}</span>
+          ) : (
+            <span className="muted">{buildCopy.measuring}</span>
+          )}
+        </div>
+        {agent && agent.total ? <Bar value={agent.done ?? 0} total={agent.total} /> : <IndeterminateBar />}
+      </div>
+    </div>
+  );
+}
+
+export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; downloaded: Recipe[] }) {
   const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? '');
+  const [buildWith, setBuildWith] = useState<'copilot' | 'local'>('copilot');
+  const [builderMode, setBuilderMode] = useState<'agent' | 'guided' | 'auto'>('auto');
+  const [pcBudget, setPcBudget] = useState<GpuBudget | null>(null);
+  const downloadedIds = useMemo(() => new Set(downloaded.map((recipe) => recipe.id)), [downloaded]);
+  // Measured builders first (agent-verified, then guided-verified, by score); the rest say so honestly.
+  const recommended = useMemo(() => recommendBuilders(recipes, pcBudget), [recipes, pcBudget]);
+  const recommendedIds = useMemo(() => new Set(recommended.map((r) => r.id)), [recommended]);
+  const verified = useMemo(() => recommended.map((r) => recipes.find((x) => x.id === r.id)!).filter(Boolean), [recommended, recipes]);
+  const builderChoices = useMemo(() => [
+    ...verified,
+    ...recipes.filter((recipe) => !recommendedIds.has(recipe.id) && downloadedIds.has(recipe.id)),
+    ...recipes.filter((recipe) => !recommendedIds.has(recipe.id) && !downloadedIds.has(recipe.id)),
+  ], [recipes, verified, recommendedIds, downloadedIds]);
+  const [builderId, setBuilderId] = useState(downloaded[0]?.id ?? recipes[0]?.id ?? '');
   const [model, setModel] = useState(AUTO_MODEL);
   const [choices, setChoices] = useState<ModelChoices>(() => ({ state: preview || !bridge ? 'preview' : 'reading', models: [], error: '' }));
   const [attempts, setAttempts] = useState('5');
@@ -197,6 +285,10 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
     setRecipeId(recipes[0]?.id ?? '');
   }, [recipes, recipeId]);
 
+  useEffect(() => {
+    if (builderId && builderChoices.some((recipe) => recipe.id === builderId)) return;
+    setBuilderId(builderChoices[0]?.id ?? '');
+  }, [builderChoices, builderId]);
   const applySnapshot = (snap: BuildSnapshot) => {
     if (snap.seq < seen.current) return;
     seen.current = snap.seq;
@@ -234,6 +326,9 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
           : { state: 'failed', models: [], error: res.error ?? buildCopy.modelsError });
       })
       .catch(() => { if (!cancel) setChoices({ state: 'failed', models: [], error: buildCopy.modelsError }); });
+    invoke<{ gpuMem: string | null; totalMemGB: number | null }>('system')
+      .then((info) => { if (!cancel) setPcBudget(gpuBudget(info?.gpuMem, info?.totalMemGB)); })
+      .catch(() => { if (!cancel) setPcBudget(null); });
     return () => { cancel = true; };
   }, []);
 
@@ -250,7 +345,12 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
   const launch = async (dryRun: boolean, tuneSpeed = false) => {
     if (preview) { setFormError(buildCopy.previewBlock); return; }
     if (!recipeId) { setFormError(buildCopy.pickRecipe); return; }
-    if (!model) { setFormError(buildCopy.pickModel); return; }
+    const local = buildWith === 'local';
+    if (local) {
+      if (!builderId) { setFormError(buildCopy.noDownloadedBuilder); return; }
+      const found = recipes.find((recipe) => recipe.id === builderId);
+      if (!found || !downloadedIds.has(builderId)) { setFormError(buildCopy.needsDownload(found?.title ?? builderId)); return; }
+    } else if (!model) { setFormError(buildCopy.pickModel); return; }
     if (!/^\d+$/.test(attempts.trim()) || !/^\d+$/.test(budget.trim())) {
       setFormError(buildCopy.wholeNumbers);
       return;
@@ -268,7 +368,11 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
         if (engine && !engine.present) setStarting(buildCopy.installingEngine);
       }
       res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean }>('build:start', {
-        recipe: recipeId, model, maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun, tuneSpeed,
+        recipe: recipeId,
+        model: local ? builderId : model,
+        builderModel: local ? builderId : undefined,
+        builderMode: local ? builderMode : undefined,
+        maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun, tuneSpeed,
       });
     } catch {
       res = { ok: false };
@@ -350,7 +454,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
               <p>{buildCopy.slow.body}</p>
               <div className="row">
                 <Button variant="primary" type="button" onClick={() => setSlowKept(true)}>{buildCopy.slow.keep}</Button>
-                <Button type="button" onClick={() => void tuneSpeed()}><Icon name="wand" size={16} />{buildCopy.slow.tune}</Button>
+                <Button type="button" onClick={() => void tuneSpeed()}><Icon name="wand" size={16} />{buildWith === 'local' ? buildCopy.slow.tuneLocal : buildCopy.slow.tune}</Button>
               </div>
               <p className="fine muted">{buildCopy.slow.tuneNote}</p>
             </>
@@ -416,6 +520,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
             </div>
           </div>
           <p className="muted">{buildCopy.workingBody}</p>
+          <ProgressBars timeline={timeline} />
           <GateGrid report={timeline.report} />
           <Timeline entries={timeline.entries} follow />
         </div>
@@ -431,7 +536,7 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
         </div>
       )}
 
-      {!live && (
+      {!live && buildWith === 'copilot' && (
         <CopilotSignIn highlight={needsSignIn} onChange={(signedIn) => {
           if (signedIn && needsSignIn) { setNeedsSignIn(false); setFormError(''); }
         }} />
@@ -463,17 +568,60 @@ export function BuildWithCopilot({ recipes }: { recipes: Recipe[] }) {
                 </div>
               </div>
             )}
-            <label className="span-2">{buildCopy.model}
-              <select value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value={AUTO_MODEL}>{buildCopy.modelAuto}</option>
-                {modelGroups.map((group) => (
-                  <optgroup key={group.label} label={group.label}>
-                    {group.models.map((id) => <option key={id} value={id}>{id}</option>)}
-                  </optgroup>
-                ))}
-              </select>
-              <span className={`field-note fine ${choices.state === 'failed' ? 'warn' : 'muted'}`}>{modelNote}</span>
+            <label className="span-2">{buildCopy.buildWith}
+              <div className="row" role="radiogroup" aria-label={buildCopy.buildWith}>
+                <label><input type="radio" checked={buildWith === 'copilot'} onChange={() => setBuildWith('copilot')} />{buildCopy.copilotOption}</label>
+                <label><input type="radio" checked={buildWith === 'local'} onChange={() => setBuildWith('local')} />{buildCopy.localOption}</label>
+              </div>
+              <span className="field-note fine muted">{buildWith === 'copilot' ? buildCopy.copilotOptionBody : buildCopy.localOptionBody}</span>
             </label>
+            {buildWith === 'copilot' ? (
+              <label className="span-2">{buildCopy.model}
+                <select value={model} onChange={(e) => setModel(e.target.value)}>
+                  <option value={AUTO_MODEL}>{buildCopy.modelAuto}</option>
+                  {modelGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.models.map((id) => <option key={id} value={id}>{id}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+                <span className={`field-note fine ${choices.state === 'failed' ? 'warn' : 'muted'}`}>{modelNote}</span>
+              </label>
+            ) : (
+              <label className="span-2">{buildCopy.builderModel}
+                <select value={builderId} onChange={(e) => setBuilderId(e.target.value)} disabled={!builderChoices.length}>
+                  {verified.length > 0 && (
+                    <optgroup label={pcBudget ? buildCopy.recommendedForPc(String(pcBudget.budgetGB)) : buildCopy.recommendedUnknownPc}>
+                      {verified.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
+                    </optgroup>
+                  )}
+                  {builderChoices.filter((recipe) => !recommendedIds.has(recipe.id)).map((recipe) => (
+                    <option key={recipe.id} value={recipe.id}>
+                      {recipe.title}{downloadedIds.has(recipe.id) ? '' : ` (${buildCopy.notDownloaded}, ${buildCopy.notMeasuredYet})`}
+                    </option>
+                  ))}
+                </select>
+                <span className="field-note fine muted">
+                  {verified.length === 0 ? buildCopy.noVerifiedBuilder : buildCopy.localNote}
+                </span>
+              </label>
+            )}
+            {buildWith === 'local' && (
+              <label className="span-2">{buildCopy.builderMode}
+                <div className="row" role="radiogroup" aria-label={buildCopy.builderMode}>
+                  <label><input type="radio" checked={builderMode === 'auto'} onChange={() => setBuilderMode('auto')} />{buildCopy.autoMode}</label>
+                  <label><input type="radio" checked={builderMode === 'agent'} onChange={() => setBuilderMode('agent')} />{buildCopy.agentMode}</label>
+                  <label><input type="radio" checked={builderMode === 'guided'} onChange={() => setBuilderMode('guided')} />{buildCopy.guidedMode}</label>
+                </div>
+                <span className="field-note fine muted">{builderMode === 'agent' ? buildCopy.agentModeBody : builderMode === 'guided' ? buildCopy.guidedModeBody : buildCopy.autoModeBody}</span>
+              </label>
+            )}
+            {buildWith === 'local' && downloaded.length === 0 && (
+              verified.length > 0 && (() => {
+                const top = verified[0]!;
+                return <p className="field-note fine muted">{buildCopy.suggestedDownload(top.title, fmtGB(recipeBytes(top)))}</p>;
+              })()
+            )}
             <label>{buildCopy.attempts}
               <input value={attempts} onChange={(e) => setAttempts(e.target.value)} inputMode="numeric" />
             </label>

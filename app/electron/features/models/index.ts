@@ -12,4 +12,8 @@ export function register(ipc: IpcMain, ctx: Host) {
   ipc.handle('models:pause', (_event, recipeId: string, saveAs: string) => ctx.modelsPause(recipeId, saveAs));
   ipc.handle('models:cancel', (_event, recipeId: string, saveAs: string) => ctx.modelsCancel(recipeId, saveAs));
   ipc.handle('models:delete', (_event, recipeId: string) => ctx.modelsDelete(recipeId));
+  ipc.handle('models:get-settings', (_event, recipeId: string) => ctx.modelSettingsGet(recipeId));
+  ipc.handle('models:set-setting', (_event, recipeId: string, preset: unknown, key: string | null, value: unknown, thinking: unknown) => ctx.modelSettingsSet(recipeId, preset, key, value, thinking));
+  ipc.handle('models:thinking-props', (_event, recipeId: string) => ctx.modelThinkingProps(recipeId));
+  ipc.handle('models:try-settings', (_event, recipeId: string) => ctx.modelTrySettings(recipeId));
 }

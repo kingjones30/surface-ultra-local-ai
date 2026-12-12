@@ -1,0 +1,460 @@
+diff --git a/common/chat.cpp b/common/chat.cpp
+index c29948e..4e70687 100644
+--- a/common/chat.cpp
++++ b/common/chat.cpp
+@@ -2090,6 +2090,32 @@ const common_chat_msg & common_chat_session::finish(const common_chat_input & ch
+     return result;
+ }
+ 
++common_chat_msg common_chat_session::fix_unclosed_thinking(common_chat_msg msg) const {
++    if (!templated) {
++        return msg;
++    }
++    if (!msg.content.empty() || !msg.content_parts.empty() || !msg.tool_calls.empty() || msg.reasoning_content.empty()) {
++        return msg;
++    }
++    if (thinking_start.empty() || thinking_ends.empty()) {
++        return msg;
++    }
++    // the prompt must have force-opened thinking
++    if (!string_ends_with(trim_whitespace(generation_prompt_text), trim_whitespace(thinking_start))) {
++        return msg;
++    }
++    // the generated text must not hold a closing tag, otherwise thinking did close
++    for (const auto & end : thinking_ends) {
++        const std::string tag = trim_whitespace(end);
++        if (!tag.empty() && input.text.find(tag) != std::string::npos) {
++            return msg;
++        }
++    }
++    msg.content = std::move(msg.reasoning_content);
++    msg.reasoning_content.clear();
++    return msg;
++}
++
+ common_json common_chat_templates_get_caps(const common_chat_templates * chat_templates) {
+     GGML_ASSERT(chat_templates != nullptr);
+     GGML_ASSERT(chat_templates->template_default != nullptr);
+diff --git a/common/chat.h b/common/chat.h
+index fae6b62..992e437 100644
+--- a/common/chat.h
++++ b/common/chat.h
+@@ -458,6 +458,15 @@ class common_chat_session {
+ 
+     const common_chat_msg & finish(const common_chat_input & chunk = {});
+ 
++    // If the generation prompt force-opened thinking (ends with the thinking
++    // start tag) and the generated text holds only unclosed thinking - no
++    // closing tag, no content, no tool calls - return the message with the
++    // reasoning text moved to content, so a short answer that never closed
++    // its think block is not lost. Call only when generation ended naturally
++    // (EOS). A generation cut short (token limit, stop word) keeps the
++    // partial reasoning, so the caller must check the stop reason first.
++    common_chat_msg fix_unclosed_thinking(common_chat_msg msg) const;
++
+   private:
+     common_chat_prompt                  prompt_parts;
+     std::string                         grammar_text;
+diff --git a/common/parsers/inkling.cpp b/common/parsers/inkling.cpp
+index 082bd86..879cf18 100644
+--- a/common/parsers/inkling.cpp
++++ b/common/parsers/inkling.cpp
+@@ -69,7 +69,10 @@ common_chat_params common_chat_params_init_inkling(const common_chat_template &
+     data.preserved_tokens = { HEADER, THINK, TEXT, TOOL_JSON, END };
+ 
+     data.thinking_start_tag = THINK;
+-    data.thinking_end_tags  = { END };
++    // a spent budget forces the first entry: steer into a text block so the model must
++    // answer instead of re-opening thinking on an empty budget-0 close. The bare end tag
++    // stays listed so natural closes are still detected.
++    data.thinking_end_tags  = { END + HEADER + TEXT, END };
+ 
+     data.message_delimiters = {
+         { COMMON_CHAT_ROLE_ASSISTANT, HEADER               },
+diff --git a/tests/test-chat.cpp b/tests/test-chat.cpp
+index fcd9bde..f2a08a5 100644
+--- a/tests/test-chat.cpp
++++ b/tests/test-chat.cpp
+@@ -9740,6 +9740,58 @@ static void test_qwen4_chat_session() {
+     }
+ }
+ 
++// A short answer that never closed its think block: the prompt force-opened
++// thinking and generation ended (EOS) with no closing tag and no content.
++// The server moves the text to content via fix_unclosed_thinking; a cut by
++// max_tokens never calls it and keeps the partial reasoning.
++static void test_unclosed_thinking_eos() {
++    LOG_DBG("%s\n", __func__);
++
++    const auto run_case = [](const std::string & path, const std::string & output, const common_chat_msg & parsed,
++                              const common_chat_msg & fixed) {
++        auto tmpls = read_templates(path);
++
++        common_chat_templates_inputs inputs;
++        inputs.messages         = { message_user };
++        inputs.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
++
++        common_chat_session session(tmpls.get(), nullptr, inputs);
++        const auto msg = session.finish(common_chat_input(output));
++        assert_msg_equals(parsed, msg);
++        // EOS: the server applies the fix
++        assert_msg_equals(fixed, session.fix_unclosed_thinking(msg));
++    };
++
++    // MiniCPM5 (specialized parser, prompt ends with "<think>\n"): the pong case
++    run_case("models/templates/openbmb-MiniCPM5-1B.jinja", "Pong", simple_assist_msg("", "Pong"), simple_assist_msg("Pong"));
++    // closed thinking with content is untouched
++    run_case("models/templates/openbmb-MiniCPM5-1B.jinja", "Pong</think>\nHello", simple_assist_msg("Hello", "Pong"),
++             simple_assist_msg("Hello", "Pong"));
++    // closed thinking with no content is untouched, the block did close
++    run_case("models/templates/openbmb-MiniCPM5-1B.jinja", "Pong</think>", simple_assist_msg("", "Pong"), simple_assist_msg("", "Pong"));
++
++    // Qwen3.5 (differential autoparser, prompt ends with "<think>\n"): same rule
++    run_case("models/templates/Qwen3.5-4B.jinja", "Pong", simple_assist_msg("", "Pong"), simple_assist_msg("Pong"));
++    run_case("models/templates/Qwen3.5-4B.jinja", "Pong</think>\nHello", simple_assist_msg("Hello", "Pong"),
++             simple_assist_msg("Hello", "Pong"));
++    run_case("models/templates/Qwen3.5-4B.jinja", "Pong</think>", simple_assist_msg("", "Pong"), simple_assist_msg("", "Pong"));
++
++    // thinking off pre-closes the block, the prompt is not force-open: no fix
++    {
++        auto tmpls = read_templates("models/templates/openbmb-MiniCPM5-1B.jinja");
++
++        common_chat_templates_inputs off;
++        off.messages         = { message_user };
++        off.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
++        off.enable_thinking  = false;
++
++        common_chat_session session(tmpls.get(), nullptr, off);
++        const auto msg = session.finish(common_chat_input("Hello, world!"));
++        assert_msg_equals(simple_assist_msg("Hello, world!"), msg);
++        assert_msg_equals(msg, session.fix_unclosed_thinking(msg));
++    }
++}
++
+ static void test_chat_json_depth() {
+     LOG_DBG("%s\n", __func__);
+     const auto arrays = [](size_t n) {
+@@ -9859,6 +9911,200 @@ static void test_reasoning_budget_message_per_request() {
+     }
+ }
+ 
++static void test_thinking_off_beats_preset() {
++    LOG_DBG("%s\n", __func__);
++    // Qwen4 with a preset --reasoning-effort low + request enable_thinking=false: the
++    // preset effort must be dropped so the template renders thinking off, not raise.
++    {
++        auto tmpls = read_templates("models/templates/Qwen4-35B-A3B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++        opt.chat_template_kwargs = { {"reasoning_effort", json("low").dump()} };
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        assert_equals(std::string("<|im_start|>assistant\n<think></think>"), out_session.generation_prompt());
++        if (llama_params.contains("reasoning_effort")) {
++            throw std::runtime_error("preset reasoning_effort survived thinking-off");
++        }
++    }
++
++    // the preset still applies when the request leaves thinking on
++    {
++        auto tmpls = read_templates("models/templates/Qwen4-35B-A3B.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++        opt.chat_template_kwargs = { {"reasoning_effort", json("low").dump()} };
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (out_session.prompt().str().find("Reasoning effort is set to low.") == std::string::npos) {
++            throw std::runtime_error("preset reasoning_effort=low did not reach the template");
++        }
++    }
++
++    // Inkling reads only reasoning_effort, so enable_thinking=false maps to its none level
++    {
++        auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (out_session.prompt().str().find("Thinking effort level: 0<|end_message|>") == std::string::npos) {
++            throw std::runtime_error("enable_thinking=false did not map to Inkling effort none");
++        }
++    }
++
++    // a preset effort is replaced by none (not kept) when thinking turns off
++    {
++        auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++        opt.chat_template_kwargs = { {"reasoning_effort", json("medium").dump()} };
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++            {"chat_template_kwargs", json{{"enable_thinking", false}}},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (out_session.prompt().str().find("Thinking effort level: 0<|end_message|>") == std::string::npos) {
++            throw std::runtime_error("preset effort was not replaced by none on thinking-off");
++        }
++    }
++
++    // untouched Inkling request keeps the default effort
++    {
++        auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++        server_chat_params opt;
++        opt.tmpls            = std::move(tmpls);
++        opt.use_jinja        = true;
++        opt.enable_thinking  = true;
++        opt.reasoning_budget = -1;
++        opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++        json body = {
++            {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++        };
++        std::vector<raw_buffer> out_files;
++        common_chat_session     out_session;
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++        if (out_session.prompt().str().find("Thinking effort level: 0.9") == std::string::npos) {
++            throw std::runtime_error("default Inkling effort changed");
++        }
++    }
++}
++
++static void test_template_raise_is_invalid_request() {
++    LOG_DBG("%s\n", __func__);
++    // Qwen4 raising on an effort combo the model does not take must surface as
++    // std::invalid_argument (HTTP 400), not a jinja raised_exception (HTTP 500).
++    auto tmpls = read_templates("models/templates/Qwen4-35B-A3B.jinja");
++
++    server_chat_params opt;
++    opt.tmpls            = std::move(tmpls);
++    opt.use_jinja        = true;
++    opt.enable_thinking  = true;
++    opt.reasoning_budget = -1;
++    opt.reasoning_format = COMMON_REASONING_FORMAT_NONE;
++
++    json body = {
++        {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++        {"chat_template_kwargs", json{{"enable_thinking", true}, {"reasoning_effort", "off"}}},
++    };
++    std::vector<raw_buffer> out_files;
++    common_chat_session     out_session;
++    try {
++        oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++    } catch (const std::invalid_argument & e) {
++        if (std::string(e.what()).find("Conflicting thinking settings") == std::string::npos) {
++            throw std::runtime_error(std::string("wrong invalid_argument message: ") + e.what());
++        }
++        return;
++    }
++    throw std::runtime_error("template conflict did not throw std::invalid_argument");
++}
++
++static void test_inkling_budget_zero_steering() {
++    LOG_DBG("%s\n", __func__);
++    // budget 0 forces the first thinking end tag: for Inkling that must steer into a text
++    // block, or the model re-opens thinking forever on the empty close.
++    auto tmpls = read_templates("models/templates/thinkingmachines-Inkling-2-Small.jinja");
++
++    server_chat_params opt;
++    opt.tmpls            = std::move(tmpls);
++    opt.use_jinja        = true;
++    opt.enable_thinking  = true;
++    opt.reasoning_budget = -1;
++    opt.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
++
++    json body = {
++        {"messages", json::array({json{{"role", "user"}, {"content", "hello"}}})},
++        {"thinking_budget_tokens", 0},
++    };
++    std::vector<raw_buffer> out_files;
++    common_chat_session     out_session;
++    auto llama_params = oaicompat_chat_params_parse(nullptr, body, opt, out_files, out_session);
++
++    const std::vector<std::string> expected_ends = {
++        "<|end_message|><|message_model|><|content_text|>",
++        "<|end_message|>",
++    };
++    assert_equals(json(expected_ends).dump(), json(out_session.thinking_end_tags()).dump());
++    // the forced sequence is the front entry, the bare tag still detects natural closes
++    assert_equals(json(expected_ends).dump(), json(llama_params["reasoning_budget_end_tags"]).dump());
++
++    // the steered shape (empty thinking, then text) parses to content with no reasoning
++    auto tst = peg_tester("models/templates/thinkingmachines-Inkling-2-Small.jinja", false);
++    tst.specials({ "<|message_model|>", "<|content_thinking|>", "<|content_text|>", "<|content_invoke_tool_json|>", "<|end_message|>" });
++    tst.test(std::string("<|message_model|>") + "<|content_thinking|><|end_message|><|message_model|><|content_text|>Hello, world!<|end_message|>")
++        .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
++        .expect(simple_assist_msg("Hello, world!"))
++        .run();
++}
++
+ static void test_reasoning_effort_caps() {
+     LOG_DBG("%s\n", __func__);
+ 
+@@ -10076,9 +10322,13 @@ int main(int argc, char ** argv) {
+         test_prompt_parts();
+         test_chat_session();
+         test_qwen4_chat_session();
++        test_unclosed_thinking_eos();
+         test_chat_json_depth();
+         test_reasoning_budget_tokens_per_request();
+         test_reasoning_budget_message_per_request();
++        test_thinking_off_beats_preset();
++        test_template_raise_is_invalid_request();
++        test_inkling_budget_zero_steering();
+         test_template_output_peg_parsers(detailed_debug);
+         std::cout << "\n[chat] All tests passed!" << '\n';
+     }
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index af3ecd6..c602f72 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -1671,12 +1671,54 @@ json oaicompat_chat_params_parse(
+         }
+     }
+ 
++    // request beats preset: with thinking off, a reasoning_effort left in the kwargs by
++    // the server preset (e.g. --reasoning-effort) makes the template raise a conflict.
++    // Drop it, or swap it for the template's own off level when caps list one. A template
++    // that ignores enable_thinking (e.g. Inkling reads only reasoning_effort) gets the off
++    // level mapped in even when the request sent no effort, or thinking-off stays ignored.
++    if (!inputs.enable_thinking && !body.contains("reasoning_effort")) {
++        const auto levels  = caps.at("reasoning_effort_levels").get<std::vector<std::string>>();
++        const bool has_off  = std::find(levels.begin(), levels.end(), "off")  != levels.end();
++        const bool has_none = std::find(levels.begin(), levels.end(), "none") != levels.end();
++        auto it = inputs.chat_template_kwargs.find("reasoning_effort");
++        if (it != inputs.chat_template_kwargs.end()) {
++            if (has_off) {
++                it->second = json("off").dump();
++            } else if (has_none) {
++                it->second = json("none").dump();
++            } else {
++                inputs.chat_template_kwargs.erase(it);
++            }
++        } else if (has_off || has_none) {
++            const std::string src       = common_chat_templates_source(opt.tmpls.get());
++            const std::string src_tools = common_chat_templates_source(opt.tmpls.get(), "tool_use");
++            if (src.find("enable_thinking") == std::string::npos &&
++                src_tools.find("enable_thinking") == std::string::npos) {
++                inputs.chat_template_kwargs["reasoning_effort"] = json(has_off ? "off" : "none").dump();
++            }
++        }
++    }
++
+     inputs.force_pure_content = opt.force_pure_content;
+ 
+     // Apply chat template to the list of messages
+     common_chat_session_params session_params;
+     session_params.echo = json_value(body, "echo", false);
+-    out_session = common_chat_session(opt.tmpls.get(), vocab, inputs, session_params);
++    try {
++        out_session = common_chat_session(opt.tmpls.get(), vocab, inputs, session_params);
++    } catch (const jinja::raised_exception & e) {
++        // the template rejected the request settings (e.g. an effort level the model
++        // does not take): invalid request, not a server failure
++        throw std::invalid_argument(e.what());
++    } catch (const jinja::rethrown_exception & e) {
++        // statement execution wraps any raise_exception with source context; only map
++        // those (client sent settings the model does not take), anything else keeps
++        // propagating as a server error
++        if (std::string(e.what()).find("Jinja Exception:") != std::string::npos) {
++            throw std::invalid_argument(e.what());
++        }
++        throw;
++    }
+ 
+     llama_params["prompt"] = out_session.prompt().str();
+ 
+diff --git a/tools/server/server-models.cpp b/tools/server/server-models.cpp
+index a8077bd..9ba86f4 100644
+--- a/tools/server/server-models.cpp
++++ b/tools/server/server-models.cpp
+@@ -1664,10 +1664,16 @@ bool server_models::ensure_model_ready(const std::string & name, const std::func
+                     if (it->second.meta.is_failed()) {
+                         throw std::runtime_error("model name=" + name + " failed to load");
+                     }
+-                    break; // unloaded by another code path, caller reports "not running"
++                    // unloaded by another code path while we watched, not a failed load:
++                    // fall through and start a fresh load instead of reporting "not running"
++                    did_load    = false;
++                    saw_loading = false;
+                 }
+                 if (!queued) {
+-                    break; // not queued, and the load someone else started fell over
++                    // not queued, and the load someone else started fell over: take over
++                    sched->join(lk, name);
++                    sched->tick(lk);
++                    queued = true;
+                 }
+             }
+ 
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+index 865b4c9..d86aef1 100644
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -457,6 +457,21 @@ struct server_task_result_cmpl_final : server_task_result {
+     virtual void update(task_result_state & state) override {
+         is_updated = true;
+         oaicompat_msg = state.update_chat_msg(content, false, oaicompat_msg_diffs);
++        // A short answer that never closed its think block (prompt force-opened
++        // thinking, EOS with no closing tag and no content) would otherwise come
++        // back with empty content. Only for a natural end: a cut by max_tokens
++        // or a stop word keeps the partial reasoning as reasoning.
++        if (stop == STOP_TYPE_EOS && !truncated) {
++            const bool had_content = !oaicompat_msg.content.empty();
++            oaicompat_msg = state.chat_session.fix_unclosed_thinking(std::move(oaicompat_msg));
++            // A streaming client already got the text as reasoning deltas. Send it once more as content in the
++            // final chunk, so a client that shows only content (an editor chat, an agent) gets the answer.
++            if (!had_content && !oaicompat_msg.content.empty()) {
++                common_chat_msg_diff diff;
++                diff.content_delta = oaicompat_msg.content;
++                oaicompat_msg_diffs.push_back(std::move(diff));
++            }
++        }
+ 
+         oai_resp_id = state.oai_resp_id;
+         oai_resp_reasoning_id = state.oai_resp_reasoning_id;

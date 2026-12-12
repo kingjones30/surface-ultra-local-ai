@@ -5,6 +5,7 @@ import { fmtGB } from '../../lib/format';
 import { familyGradient, monogramOf, recipePagePath, recipePageUrl, speedOf, tagsOf } from '../../lib/models';
 import { externalOpenAllowed } from '../../../electron/linkPolicy';
 import { modelsCopy } from '../../copy/models';
+import { ModelSettings } from './ModelSettings';
 import { Icon } from '../../components/Icon';
 import { stagger } from '../../theme/motion';
 
@@ -83,6 +84,8 @@ export function ModelDetails({ recipe, fileState, brand, progress = {} }: {
             }}>{recipePagePath(recipe)}<Icon name="arrowUpRight" size={14} /></button>
           : <p className="muted">{modelsCopy.recipeLocal(recipePagePath(recipe))}</p>}
       </motion.section>
+
+      {ready && <ModelSettings recipe={recipe} />}
     </div>
   );
 }

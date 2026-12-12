@@ -111,6 +111,160 @@ try {
     Remove-Work $iniWork
 }
 
+Write-Host "User settings keys and bad ports"
+$userWork = New-Work
+try {
+    $models = Join-Path $userWork 'models'
+    $config = Join-Path $userWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $userWork 'logs') | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'u.bin') -Value 'x' -Encoding ascii
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{}
+        recipes = @(
+            [pscustomobject]@{
+                id = 'user-tuned'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'u.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 32768; temp = 0.7 }
+            }
+        )
+    }
+    @{ 'user-tuned' = @{ 'reasoning' = 'on'; 'reasoning-effort' = 'low'; 'reasoning-budget' = 512; 'reasoning-budget-message' = 'Brief wrap-up.'; temp = 1.4 } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $userWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+        CatalogPath = (Join-Path $userWork 'catalog.json')
+        RepoRoot = $userWork
+    }
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $ok = $ini -match 'reasoning = on' -and $ini -match 'reasoning-effort = low' -and $ini -match 'reasoning-budget = 512' -and $ini -match 'reasoning-budget-message = Brief wrap-up\.' -and $ini -match 'temp = 1\.4'
+    if ($ok) { Pass 'user settings reach the presets file' } else { Fail 'user settings reach the presets file' $ini }
+    @{ 'user-tuned' = @{ 'reasoning-budget-message' = "a`nb" } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    if ($ini -notmatch 'reasoning-budget-message') { Pass 'bad limit message is skipped' } else { Fail 'bad limit message is skipped' $ini }
+} catch {
+    Fail 'user settings keys' $_.Exception.Message
+} finally {
+    Remove-Work $userWork
+}
+
+Write-Host "Thinking off drops the effort"
+$thinkWork = New-Work
+try {
+    $models = Join-Path $thinkWork 'models'
+    $config = Join-Path $thinkWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $thinkWork 'logs') | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'qwen4.bin') -Value 'x' -Encoding ascii
+    # The real Qwen4 fast preset: thinking on with a low effort.
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{}
+        recipes = @(
+            [pscustomobject]@{
+                id = 'qwen4-35b-a3b-fast'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'qwen4.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 262144; 'reasoning' = 'on'; 'reasoning-effort' = 'low'; temp = 1.0 }
+            },
+            [pscustomobject]@{
+                id = 'qwen3.8-27b-fast'
+                files = @([pscustomobject]@{ role = 'model'; saveAs = 'qwen4.bin' })
+                preset = [pscustomobject]@{ 'ctx-size' = 131072; 'reasoning' = 'off'; temp = 0.7 }
+            }
+        )
+    }
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $thinkWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+        CatalogPath = (Join-Path $thinkWork 'catalog.json')
+        RepoRoot = $thinkWork
+    }
+    # Overriding reasoning to off leaves the catalog effort out of the presets file.
+    @{ 'qwen4-35b-a3b-fast' = @{ 'reasoning' = 'off' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
+    if ($fast -match 'reasoning = off' -and $fast -notmatch 'reasoning-effort') { Pass 'thinking off drops the catalog effort' } else { Fail 'thinking off drops the catalog effort' $fast }
+    # An override-only effort next to a catalog off is dropped too.
+    @{ 'qwen3.8-27b-fast' = @{ 'reasoning-effort' = 'low' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast38 = ($ini -split '\[qwen3.8-27b-fast\]')[1]
+    if ($fast38 -match 'reasoning = off' -and $fast38 -notmatch 'reasoning-effort') { Pass 'thinking off drops the override effort' } else { Fail 'thinking off drops the override effort' $fast38 }
+    # Thinking on keeps the effort.
+    @{ 'qwen4-35b-a3b-fast' = @{ temp = 0.5 } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
+    if ($fast -match 'reasoning-effort = low') { Pass 'thinking on keeps the effort' } else { Fail 'thinking on keeps the effort' $fast }
+    # A budget-method recipe keeps reasoning on and ends thinking with a zero limit.
+    $catalog.recipes[0] | Add-Member -NotePropertyName thinking -NotePropertyValue ([pscustomobject]@{ toggle = $true; off = 'budget' })
+    @{ 'qwen4-35b-a3b-fast' = @{ 'reasoning' = 'off' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
+    if ($fast -match 'reasoning = on' -and $fast -match 'reasoning-budget = 0' -and $fast -notmatch 'reasoning-effort') { Pass 'thinking off uses a zero limit for budget recipes' } else { Fail 'thinking off uses a zero limit for budget recipes' $fast }
+} catch {
+    Fail 'thinking off drops the effort' $_.Exception.Message
+} finally {
+    Remove-Work $thinkWork
+}
+try {
+    $env:SURFACE_ULTRA_ROUTERPORT = 'abc'
+    # Get-SurfaceUltraSettings is a plain function, so -WarningVariable is not honored; read the warning stream instead.
+    $out = @(Get-SurfaceUltraSettings 3>&1)
+    $warn = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { $_.Message })
+    $s = $out | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | Select-Object -First 1
+    if ($s.RouterPort -eq 9930 -and (($warn -join "`n") -match "RouterPort 'abc'")) { Pass 'bad router port falls back with a warning' } else { Fail 'bad router port falls back with a warning' "port=$($s.RouterPort) warn=$($warn -join ';')" }
+} catch {
+    Fail 'bad router port falls back with a warning' $_.Exception.Message
+} finally {
+    Remove-Item Env:SURFACE_ULTRA_ROUTERPORT -ErrorAction SilentlyContinue
+}
+
+Write-Host "Live catalog shape and ready-file sizes"
+$shapeWork = New-Work
+try {
+    Copy-ScriptTree $shapeWork
+    $models = Join-Path $shapeWork 'models'
+    New-Item -ItemType Directory -Force -Path $models | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $models 'good.bin'), [byte[]](1, 2, 3, 4, 5, 6, 7, 8))
+    $settings = [pscustomobject]@{ ModelsDir = $models }
+    $recipe = [pscustomobject]@{ id = 'sized'; files = @([pscustomobject]@{ role = 'model'; saveAs = 'good.bin'; size = 8; sha256 = ('a' * 64) }) }
+    if (Test-RecipeFilesPresent $settings $recipe) { Pass 'ready file with matching size' } else { Fail 'ready file with matching size' 'matching file reported not ready' }
+    $recipe.files[0].size = 9
+    if (-not (Test-RecipeFilesPresent $settings $recipe)) { Pass 'replaced file with wrong size is not ready' } else { Fail 'replaced file with wrong size is not ready' 'wrong-size file reported ready' }
+    $recipe.files[0].size = $null
+    if (Test-RecipeFilesPresent $settings $recipe) { Pass 'file with unknown size stays ready by existence' } else { Fail 'file with unknown size stays ready by existence' 'size-less file reported not ready' }
+
+    $bundled = Join-Path $shapeWork 'recipes\catalog.json'
+    $live = Join-Path $shapeWork 'config\live-catalog.json'
+    @{ recipes = @(@{ id = 'broken'; title = 'Broken'; files = @() }) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $live -Encoding utf8
+    if ((Get-CatalogPath $shapeWork) -eq $bundled) { Pass 'broken live catalog falls back to bundled' } else { Fail 'broken live catalog falls back to bundled' (Get-CatalogPath $shapeWork) }
+    Set-Content -LiteralPath $live -Value 'not json' -Encoding utf8
+    if ((Get-CatalogPath $shapeWork) -eq $bundled) { Pass 'unreadable live catalog falls back to bundled' } else { Fail 'unreadable live catalog falls back to bundled' (Get-CatalogPath $shapeWork) }
+    @{ recipes = @(@{ id = 'live-ok'; files = @(@{ role = 'model'; repo = 'a/b'; path = 'x.bin'; saveAs = 'x.bin'; size = 1; sha256 = ('c' * 64) }) }) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $live -Encoding utf8
+    if ((Get-CatalogPath $shapeWork) -eq $live) { Pass 'valid live catalog is used' } else { Fail 'valid live catalog is used' (Get-CatalogPath $shapeWork) }
+    Remove-Item -LiteralPath $live -Force
+    if ((Get-CatalogPath $shapeWork) -eq $bundled) { Pass 'missing live catalog uses bundled' } else { Fail 'missing live catalog uses bundled' (Get-CatalogPath $shapeWork) }
+
+    $oldWow = $env:PROCESSOR_ARCHITEW6432
+    try {
+        $env:PROCESSOR_ARCHITEW6432 = 'ARM64'
+        $sees = Test-WindowsArm64
+    } finally {
+        if ($null -eq $oldWow) { Remove-Item Env:PROCESSOR_ARCHITEW6432 -ErrorAction SilentlyContinue } else { $env:PROCESSOR_ARCHITEW6432 = $oldWow }
+    }
+    if ($sees) { Pass '32-bit shell on Arm64 counts as Arm64' } else { Fail '32-bit shell on Arm64 counts as Arm64' "$env:PROCESSOR_ARCHITECTURE/$env:PROCESSOR_ARCHITEW6432" }
+} catch {
+    Fail 'live catalog shape' $_.Exception.Message
+} finally {
+    Remove-Work $shapeWork
+}
+
 Write-Host "Windows argument quoting"
 try {
     $quote = Format-WindowsArg 'say "hi" C:\dir\'
