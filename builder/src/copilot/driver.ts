@@ -96,11 +96,17 @@ export function countToolCalls(stdout: string): number {
 
 export function summarizeCopilotOutput(stdout: string, stderr: string, timedOut: boolean, error?: string): string {
   const messages: string[] = [];
+  const sessionErrors: string[] = [];
   for (const line of stdout.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('{')) continue;
     try {
-      const obj = JSON.parse(trimmed) as { type?: string; data?: { content?: unknown }; content?: unknown };
+      const obj = JSON.parse(trimmed) as { type?: string; data?: { content?: unknown; message?: unknown }; content?: unknown };
+      // Copilot's own reason when a turn cannot run, e.g. `Execution failed: Model "x" is not available.` (CLI 1.0.125).
+      if (obj.type === 'session.error' && typeof obj.data?.message === 'string' && obj.data.message.trim()) {
+        sessionErrors.push(obj.data.message.trim());
+        continue;
+      }
       if (obj.type !== 'assistant.message') continue;
       const content = obj.data?.content ?? obj.content;
       if (typeof content === 'string' && content.trim()) messages.push(content.trim());
@@ -109,6 +115,7 @@ export function summarizeCopilotOutput(stdout: string, stderr: string, timedOut:
     }
   }
   if (messages.length > 0) return clip(messages[messages.length - 1]!);
+  if (sessionErrors.length > 0) return clip(`Copilot: ${sessionErrors[sessionErrors.length - 1]!}`);
   if (error) return clip(error);
   if (timedOut) return 'Copilot timed out before it exited';
   const tail = stderr.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ');
