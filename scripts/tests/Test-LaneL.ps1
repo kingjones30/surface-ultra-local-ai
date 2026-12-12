@@ -111,6 +111,46 @@ try {
     Remove-Work $iniWork
 }
 
+Write-Host "Live catalog shape and ready-file sizes"
+$shapeWork = New-Work
+try {
+    Copy-ScriptTree $shapeWork
+    $models = Join-Path $shapeWork 'models'
+    New-Item -ItemType Directory -Force -Path $models | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $models 'good.bin'), [byte[]](1, 2, 3, 4, 5, 6, 7, 8))
+    $settings = [pscustomobject]@{ ModelsDir = $models }
+    $recipe = [pscustomobject]@{ id = 'sized'; files = @([pscustomobject]@{ role = 'model'; saveAs = 'good.bin'; size = 8; sha256 = ('a' * 64) }) }
+    if (Test-RecipeFilesPresent $settings $recipe) { Pass 'ready file with matching size' } else { Fail 'ready file with matching size' 'matching file reported not ready' }
+    $recipe.files[0].size = 9
+    if (-not (Test-RecipeFilesPresent $settings $recipe)) { Pass 'replaced file with wrong size is not ready' } else { Fail 'replaced file with wrong size is not ready' 'wrong-size file reported ready' }
+    $recipe.files[0].size = $null
+    if (Test-RecipeFilesPresent $settings $recipe) { Pass 'file with unknown size stays ready by existence' } else { Fail 'file with unknown size stays ready by existence' 'size-less file reported not ready' }
+
+    $bundled = Join-Path $shapeWork 'recipes\catalog.json'
+    $live = Join-Path $shapeWork 'config\live-catalog.json'
+    @{ recipes = @(@{ id = 'broken'; title = 'Broken'; files = @() }) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $live -Encoding utf8
+    if ((Get-CatalogPath $shapeWork) -eq $bundled) { Pass 'broken live catalog falls back to bundled' } else { Fail 'broken live catalog falls back to bundled' (Get-CatalogPath $shapeWork) }
+    Set-Content -LiteralPath $live -Value 'not json' -Encoding utf8
+    if ((Get-CatalogPath $shapeWork) -eq $bundled) { Pass 'unreadable live catalog falls back to bundled' } else { Fail 'unreadable live catalog falls back to bundled' (Get-CatalogPath $shapeWork) }
+    @{ recipes = @(@{ id = 'live-ok'; files = @(@{ role = 'model'; repo = 'a/b'; path = 'x.bin'; saveAs = 'x.bin'; size = 1; sha256 = ('c' * 64) }) }) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $live -Encoding utf8
+    if ((Get-CatalogPath $shapeWork) -eq $live) { Pass 'valid live catalog is used' } else { Fail 'valid live catalog is used' (Get-CatalogPath $shapeWork) }
+    Remove-Item -LiteralPath $live -Force
+    if ((Get-CatalogPath $shapeWork) -eq $bundled) { Pass 'missing live catalog uses bundled' } else { Fail 'missing live catalog uses bundled' (Get-CatalogPath $shapeWork) }
+
+    $oldWow = $env:PROCESSOR_ARCHITEW6432
+    try {
+        $env:PROCESSOR_ARCHITEW6432 = 'ARM64'
+        $sees = Test-WindowsArm64
+    } finally {
+        if ($null -eq $oldWow) { Remove-Item Env:PROCESSOR_ARCHITEW6432 -ErrorAction SilentlyContinue } else { $env:PROCESSOR_ARCHITEW6432 = $oldWow }
+    }
+    if ($sees) { Pass '32-bit shell on Arm64 counts as Arm64' } else { Fail '32-bit shell on Arm64 counts as Arm64' "$env:PROCESSOR_ARCHITECTURE/$env:PROCESSOR_ARCHITEW6432" }
+} catch {
+    Fail 'live catalog shape' $_.Exception.Message
+} finally {
+    Remove-Work $shapeWork
+}
+
 Write-Host "Windows argument quoting"
 try {
     $quote = Format-WindowsArg 'say "hi" C:\dir\'
