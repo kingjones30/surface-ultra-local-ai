@@ -288,6 +288,13 @@ class SupertonicTTS:
         self.timings.update({"latent_s": round(t1 - t0, 3), "vocoder_s": round(t2 - t1, 3)})
         return wav[:wav_len]
 
+    def close(self) -> None:
+        """Frees the NPU vector-estimator and vocoder modules. They reload on the next request."""
+        if self.ve_npu is not None:
+            self.ve_npu.close()
+        if self.voc_npu is not None:
+            self.voc_npu.close()
+
     def synthesize(self, text: str, voice: str = "M1", lang: str = "en", steps: int = 8, speed: float = 1.05,
                    silence: float = 0.3, max_chunk: int | None = None, seed: int | None = None) -> np.ndarray:
         from supertonic.utils import chunk_text  # noqa: PLC0415

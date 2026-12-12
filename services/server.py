@@ -20,6 +20,9 @@ OpenAI-style endpoints (default http://127.0.0.1:9940):
   POST /v1/audio/transcriptions  multipart: file=<audio>, model=?, response_format=json|text
   POST /v1/audio/speech          {"input": str, "model": ?, "voice": "af_heart", "speed": 1.0, "lang": ?,
                                   "response_format": "wav"}
+  POST /admin/unload-idle        {"idle_seconds": 0} frees loaded models idle that long (0 = all); they reload
+                                  on their next request. AI_SERVICES_IDLE_UNLOAD_SECONDS (default 600) does the
+                                  same on a timer while the server runs.
 """
 import io
 import os
@@ -95,6 +98,7 @@ class Lazy:
 
     def __init__(self, loader):
         self._loader, self._lock, self._obj, self.load_seconds = loader, threading.Lock(), None, None
+        self.last_used = time.monotonic()
 
     def get(self):
         if self._obj is None:
@@ -103,11 +107,32 @@ class Lazy:
                     t = time.perf_counter()
                     self._obj = self._loader()
                     self.load_seconds = round(time.perf_counter() - t, 2)
+        self.last_used = time.monotonic()
         return self._obj
 
     @property
     def loaded(self):
         return self._obj is not None
+
+    def unload(self) -> bool:
+        """Frees the loaded model. The next get() loads it again. True when something was freed."""
+        with self._lock:
+            obj, self._obj = self._obj, None
+        if obj is None:
+            return False
+        close = getattr(obj, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - freeing the reference below is the part that matters
+                pass
+        return True
+
+    def unload_idle(self, idle_seconds: float) -> bool:
+        """Unloads when the model has not been used for idle_seconds. An in-flight get() reloads it."""
+        if self._obj is None or time.monotonic() - self.last_used < idle_seconds:
+            return False
+        return self.unload()
 
 
 class ModelNotDownloaded(Exception):
@@ -418,6 +443,53 @@ def health():
             "cpu_models_loaded": {k: v.loaded for k, v in MODELS.items()}}
 
 
+IDLE_UNLOAD_SECONDS = float(os.environ.get("AI_SERVICES_IDLE_UNLOAD_SECONDS", "600"))
+
+
+def unload_idle_models(idle_seconds: float) -> list[str]:
+    """Frees every loaded model that has been idle for idle_seconds (0 frees all of them).
+
+    The GPU and NPU share one memory pool on this PC, so the model router asks for
+    this before it loads a model that needs the room. Everything here reloads on
+    its next request: CPU models through their Lazy, NPU buckets through theirs.
+    Returns the names of the models that were freed.
+    """
+    freed: list[str] = []
+    for name, lazy in MODELS.items():
+        if lazy.unload_idle(idle_seconds):
+            freed.append(name)
+    for name, (_kind, _dev, lazy) in SPEECH_MODELS.items():
+        if lazy.unload_idle(idle_seconds):
+            freed.append(name)
+    npu = NPU._obj
+    if npu is not None:
+        for name in npu.unload_idle(idle_seconds):
+            if name not in freed:
+                freed.append(name)
+    return freed
+
+
+def _idle_sweeper() -> None:
+    while True:
+        time.sleep(30)
+        if IDLE_UNLOAD_SECONDS > 0:
+            freed = unload_idle_models(IDLE_UNLOAD_SECONDS)
+            if freed:
+                print(f"services: unloaded idle models {freed}", flush=True)
+
+
+class UnloadIdleRequest(BaseModel):
+    idle_seconds: float | None = None  # default: AI_SERVICES_IDLE_UNLOAD_SECONDS; 0 frees every idle model now
+
+
+@app.post("/admin/unload-idle")
+def unload_idle(req: UnloadIdleRequest | None = None):
+    idle = IDLE_UNLOAD_SECONDS if req is None or req.idle_seconds is None else req.idle_seconds
+    if not (0 <= idle <= 86400):
+        raise HTTPException(400, "idle_seconds must be between 0 and 86400")
+    return {"unloaded": unload_idle_models(idle), "idle_seconds": idle}
+
+
 @app.get("/v1/models")
 def models():
     data = [{"id": k, "object": "model", "owned_by": "local", "device": "cpu",
@@ -635,6 +707,8 @@ def voices(model: str | None = None):
 if __name__ == "__main__":
     import uvicorn
     print(f"power throttling opt-out: {opt_out_of_power_throttling()}", flush=True)
+    if IDLE_UNLOAD_SECONDS > 0:
+        threading.Thread(target=_idle_sweeper, daemon=True, name="services-idle-unload").start()
     if os.environ.get("AI_SERVICES_PRELOAD", "1") == "1":
         npu = NPU.get()
         if npu is not None:

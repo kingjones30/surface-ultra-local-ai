@@ -373,6 +373,17 @@ class GraniteSpeechNPU:
         with self._mu:
             return sorted(self.loaded)
 
+    def close(self) -> None:
+        """Frees every loaded bucket. Buckets reload on the next transcription."""
+        import time  # noqa: PLC0415
+        with self._mu:
+            for T0 in sorted(self.loaded):
+                if self.pins.get(T0, 0) > 0:
+                    continue
+                self.dev.cuda.bind()
+                self.loaded.pop(T0).close()
+                self.last_used[T0] = time.monotonic()
+
     def unload_idle(self, max_idle_s: float, keep_smallest: bool = True) -> list[int]:
         """Frees buckets unused for max_idle_s. A pinned bucket stays until the request checks it back in."""
         import time  # noqa: PLC0415

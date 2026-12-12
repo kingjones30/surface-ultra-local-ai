@@ -111,6 +111,45 @@ try {
     Remove-Work $iniWork
 }
 
+Write-Host "Model modes: iced out, always counted"
+$modeWork = New-Work
+try {
+    $models = Join-Path $modeWork 'models'
+    $config = Join-Path $modeWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $modeWork 'logs') | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'a.bin') -Value 'x' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $models 'b.bin') -Value 'y' -Encoding ascii
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{}
+        recipes = @(
+            [pscustomobject]@{ id = 'alpha'; files = @([pscustomobject]@{ role = 'model'; saveAs = 'a.bin' }); preset = [pscustomobject]@{ 'ctx-size' = 8192 } },
+            [pscustomobject]@{ id = 'beta'; files = @([pscustomobject]@{ role = 'model'; saveAs = 'b.bin' }); preset = [pscustomobject]@{ 'ctx-size' = 8192 } }
+        )
+    }
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $modeWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+    }
+    @{ alpha = 'iced'; beta = 'always' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'model-modes.json') -Encoding utf8
+    $ready = @(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $modes = Get-ModelModes $settings
+    $ok = $ini -notmatch '\[alpha\]' -and $ini -match '\[beta\]' -and $ready -notcontains 'alpha' -and $ready -contains 'beta' `
+        -and (Get-ModelsMax $modes $ready) -eq 2
+    if ($ok) { Pass 'iced model left out, always counted' } else { Fail 'iced model left out, always counted' $ini }
+
+    Set-Content -LiteralPath (Join-Path $config 'model-modes.json') -Value '{broken' -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    if ($ini -match '\[alpha\]' -and $ini -match '\[beta\]') { Pass 'broken modes file means swap for all' } else { Fail 'broken modes file means swap for all' $ini }
+} catch {
+    Fail 'model modes' $_.Exception.Message
+} finally {
+    Remove-Work $modeWork
+}
+
 Write-Host "User settings keys and bad ports"
 $userWork = New-Work
 try {
