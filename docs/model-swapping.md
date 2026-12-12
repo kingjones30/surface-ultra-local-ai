@@ -71,20 +71,36 @@ you change the context size, register the model again so Copilot's prompt cap fo
 
 ### Turning thinking off
 
-Whether the Thinking switch works depends on the model family. Measured with the
-shipped engine (build 12974); a newer engine may fix these, and the card stays safe
-on this one either way.
+Measured on engine 12974-3 on Jones 2, 2026-12-12: each model started with its
+recipe's reasoning setting (or with `--reasoning on` for recipes whose preset is
+off), asked "What is 17 times 3?" at temperature 0. Every model answered 51
+correctly in every case except the Inkling budget-0 loop; turn-2 prompt cache
+reuse was 96-99% on every model.
 
-| Model | Thinking levels it accepts | What turns thinking off | Notes |
-|---|---|---|---|
-| Qwen4 35B-A3B | low, high, xhigh | only a zero thinking limit | Turning thinking off next to a level fails every request, so the presets file never writes both together |
-| Qwen3.8 27B | low, medium, xhigh | the Thinking switch, no level, or a zero limit | |
-| MiniCPM-V 4.7 | none | the Thinking switch | This model has no Effort choice |
-| Inkling 2 Mini | none, minimal, low, medium, high, max | nothing on this engine | Its template ignores the switch; a zero limit loops forever. A small limit (32 tokens) works |
+| Model (recipes) | Effort levels the template accepts | Thinking switch off | Budget 0 | Budget 64 |
+|---|---|---|---|---|
+| MiniCPM-V 4.7 (fast, thinking) | none | works | works | works |
+| Ornith 1.5 35B (fast, 32gb, thinking), Ornith 1.5 9B (fast, thinking) | none | works | works | works |
+| Qwen3.6 35B-A3B (fast, 32gb, thinking) | none | works | works | works (559 -> 179 chars) |
+| Qwen4 35B-A3B (fast, thinking) | low, high, xhigh | works (was HTTP 500 on the old engine) | works | works |
+| Qwen3.8 27B (fast) | low, medium, xhigh | works | works | works |
+| GLM 4.7 Flash (fast, thinking) | none | works | works | works |
+| LFM2.5 24B-A2B (thinking) | none | ignored | works | works |
+| Nemotron 3.5 Lightning (fast), Bolt 74B (fast) | none | works | ignored | Lightning works, Bolt ignored |
+| Nemotron 3.5 Bolt E4B (fast) | never thinks | — | — | — |
+| Muse Glimmer 30B (fast) | none, minimal, low, medium, high, xhigh, max | only shortens it (328 -> 110 chars) | ignored | ignored |
+| Inkling 2 Mini (fast, lossless) | none, minimal, low, medium, high, max | only shortens it (146 -> 119 chars) | LOOPS: 1500 tokens, no answer | works (32 also works) |
+| Gemma 4 26B-A4B, 31B, E2B (fast) | none | works | works | works |
+| KAT-Coder v2.5 dev (fast, 32gb) | none | works | works | works |
+| LFM3 1.7B, LFM3-VL 2B (fast) | none | works | works | works |
 
-Where a model cannot switch thinking off, its card hides the switch. Where only a
-zero limit works, turning thinking off keeps reasoning on with a 0-token limit and
-drops the level.
+Where a model always thinks (Muse Glimmer 30B, Inkling 2 Mini), its card shows
+Always on instead of a Thinking switch, and no zero thinking limit is offered
+(a 0-token limit is ignored or, on Inkling, loops forever). Nemotron Lightning
+and Bolt 74B likewise offer no zero limit: the card hides the "at once" choice
+and refuses a custom limit below 32 tokens. The engine lane is fixing the
+Inkling loop, the ignored budgets and the ignored switch for a later engine
+revision; the list above describes the engine that ships now (revision 3).
 
 ## Measured swap times
 

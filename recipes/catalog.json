@@ -23,6 +23,7 @@
   "recipes": [
     {
       "id": "qwen3.8-27b-fast",
+      "thinking": { "toggle": true, "efforts": ["low", "medium", "xhigh"], "off": "switch" },
       "title": "Qwen3.8-27B fast",
       "family": "qwen3.8-27b",
       "summary": "Qwen3.8-27B (dense, vision) with NVIDIA's NVFP4-QAD weights (waseigo's bit-exact GGUF) and ggml-org's DFlash2 draft (7 drafted tokens), 128K context.",
@@ -79,6 +80,7 @@
     },
     {
       "id": "nemotron-3.5-lightning-fast",
+      "thinking": { "toggle": true, "off": "switch", "zeroLimit": false },
       "title": "Nemotron 3.5 Lightning fast",
       "family": "nemotron-3.5-lightning",
       "summary": "NVIDIA Nemotron 3.5 Lightning 30B-A3B NVFP4 with its own MTP head (2 drafted tokens), 256K context.",
@@ -122,6 +124,7 @@
     },
     {
       "id": "muse-glimmer-30b-fast",
+      "thinking": { "toggle": false, "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"], "zeroLimit": false },
       "title": "Muse Glimmer 30B fast",
       "family": "muse-glimmer-30b",
       "summary": "Muse Glimmer 30B NVFP4 with DFlash draft (15 drafted tokens) and vision projector, 128K context.",
@@ -169,6 +172,7 @@
     },
     {
       "id": "inkling-2-mini-fast",
+      "thinking": { "toggle": false, "efforts": ["none", "minimal", "low", "medium", "high", "max"], "zeroLimit": false },
       "title": "Inkling 2 Mini fast",
       "family": "inkling-2-mini",
       "summary": "Inkling 2 Mini UD-Q4_K_XL (original NVFP4 experts) with n-gram drafting and vision, 128K context, micro-batch 512.",
@@ -210,6 +214,7 @@
     },
     {
       "id": "minicpm-v-4.7-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "MiniCPM-V 4.7 fast",
       "family": "minicpm-v-4.7",
       "summary": "MiniCPM-V 4.7 35B-A3B NVFP4 with DSpark draft (3 drafted tokens), vision, instruct mode, 256K context.",
@@ -265,6 +270,7 @@
     },
     {
       "id": "minicpm-v-4.7-thinking",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "MiniCPM-V 4.7 thinking",
       "family": "minicpm-v-4.7",
       "summary": "MiniCPM-V 4.7 35B-A3B NVFP4 with DSpark draft (3 drafted tokens), vision, thinking on, 256K context.",
@@ -320,6 +326,7 @@
     },
     {
       "id": "inkling-2-mini-lossless",
+      "thinking": { "toggle": false, "efforts": ["none", "minimal", "low", "medium", "high", "max"], "zeroLimit": false },
       "title": "Inkling 2 Mini lossless",
       "family": "inkling-2-mini",
       "summary": "Inkling 2 Mini UD-Q8_K_XL (lossless copy of the official checkpoint) with n-gram drafting and vision, 128K context, micro-batch 512.",
@@ -361,6 +368,7 @@
     },
     {
       "id": "gemma-4-26b-a4b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Gemma 4 26B-A4B fast",
       "family": "gemma-4",
       "summary": "Gemma 4 26B-A4B (MoE, vision) with NVIDIA's calibrated NVFP4 experts and Q8_0 attention, Google's MTP draft head plus n-gram drafting, 256K context.",
@@ -417,6 +425,7 @@
     },
     {
       "id": "ornith-1.5-35b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 35B fast",
       "family": "ornith-1.5",
       "summary": "Ornith 1.5 35B-A3B (reasoning coder, MoE, vision) with ornith-ai's NVFP4 experts and Q8_0 attention, ornith-ai's DFlash draft (4 tokens), thinking off, 256K context.",
@@ -473,6 +482,7 @@
     },
     {
       "id": "ornith-1.5-35b-32gb",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 35B fast (32 GB edition)",
       "family": "ornith-1.5",
       "summary": "Ornith 1.5 35B-A3B for 32 GB laptops: mudler's APEX I-Mini (MoE-aware mixed precision, imatrix) with ornith-ai's DFlash draft (4 tokens), vision, thinking off.",
@@ -531,6 +541,7 @@
     },
     {
       "id": "ornith-1.5-35b-thinking",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 35B thinking",
       "family": "ornith-1.5",
       "summary": "Same files as Ornith 1.5 35B fast with reasoning on, drafting with n-gram plus ornith-ai's DFlash draft (4 tokens), 256K context.",
@@ -587,6 +598,7 @@
     },
     {
       "id": "ornith-1.5-9b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 9B fast",
       "family": "ornith-1.5",
       "summary": "Ornith 1.5 9B (dense reasoning coder, vision) at Q8_0 with n-gram plus ornith-ai's DFlash draft (5 tokens), thinking off, 256K context.",
@@ -643,6 +655,7 @@
     },
     {
       "id": "ornith-1.5-9b-thinking",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 9B thinking",
       "family": "ornith-1.5",
       "summary": "Same files as Ornith 1.5 9B fast with reasoning on, 256K context.",
@@ -699,6 +712,7 @@
     },
     {
       "id": "qwen3.6-35b-a3b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Qwen3.6-35B-A3B fast",
       "family": "qwen3.6-35b-a3b",
       "summary": "Qwen3.6-35B-A3B (hybrid MoE, vision) with NVIDIA's NVFP4 experts and Q8_0 attention, ggml-org's DFlash draft (4 tokens), thinking off, 256K context.",
@@ -755,6 +769,7 @@
     },
     {
       "id": "qwen3.6-35b-a3b-32gb",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Qwen3.6-35B-A3B fast (32 GB edition)",
       "family": "qwen3.6-35b-a3b",
       "summary": "Qwen3.6-35B-A3B for 32 GB laptops: mudler's APEX I-Mini (MoE-aware mixed precision, imatrix) with ggml-org's DFlash draft (4 tokens), vision, thinking off.",
@@ -813,6 +828,7 @@
     },
     {
       "id": "qwen3.6-35b-a3b-thinking",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Qwen3.6-35B-A3B thinking",
       "family": "qwen3.6-35b-a3b",
       "summary": "Same model file as Qwen3.6-35B-A3B fast with reasoning on, ggml-org's MTP head (2 tokens) plus n-gram drafting, 256K context.",
@@ -869,6 +885,7 @@
     },
     {
       "id": "qwen4-35b-a3b-fast",
+      "thinking": { "toggle": true, "efforts": ["low", "high", "xhigh"], "off": "switch" },
       "title": "Qwen4-35B-A3B fast",
       "family": "qwen4-35b-a3b",
       "summary": "Qwen4-35B-A3B (hybrid MoE, 20B n-gram memory read from disk, vision) in ggml-org's Q4_K_M (3 files), its MTP head (2 tokens), low reasoning effort (a short think, then the answer; tool calls stay reliable), 256K context.",
@@ -946,6 +963,7 @@
     },
     {
       "id": "qwen4-35b-a3b-thinking",
+      "thinking": { "toggle": true, "efforts": ["low", "high", "xhigh"], "off": "switch" },
       "title": "Qwen4-35B-A3B thinking",
       "family": "qwen4-35b-a3b",
       "summary": "Same files as Qwen4-35B-A3B fast with Qwen4's default (high) reasoning effort, MTP head (2 tokens), 256K context.",
@@ -1022,6 +1040,7 @@
     },
     {
       "id": "glm-4.7-flash-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "GLM-4.7-Flash fast",
       "family": "glm-4.7-flash",
       "summary": "GLM-4.7-Flash (30B-A3B MoE, text) at Q8_0 with a q8_0 KV cache and n-gram drafting, thinking off, 200K context.",
@@ -1058,6 +1077,7 @@
     },
     {
       "id": "glm-4.7-flash-thinking",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "GLM-4.7-Flash thinking",
       "family": "glm-4.7-flash",
       "summary": "Same file as GLM-4.7-Flash fast with reasoning on, 200K context.",
@@ -1094,6 +1114,7 @@
     },
     {
       "id": "gemma-4-31b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Gemma 4 31B fast",
       "family": "gemma-4",
       "summary": "Gemma 4 31B (dense, vision) with NVIDIA's calibrated NVFP4 weights, Google's MTP draft head (3 tokens) plus n-gram drafting, q8_0 KV cache, 256K context.",
@@ -1152,6 +1173,7 @@
     },
     {
       "id": "nemotron-3.5-bolt-74b-fast",
+      "thinking": { "toggle": true, "off": "switch", "zeroLimit": false },
       "title": "Nemotron 3.5 Bolt 74B fast",
       "family": "nemotron-3.5-bolt",
       "summary": "NVIDIA Nemotron 3.5 Bolt 74B-A9B 24GB (hybrid Mamba-Transformer MoE, 9B active, vision) in NVIDIA's native 2-bit QAT GGUF, with NVIDIA's LiLiCorr DFlash drafter (7 tokens), thinking off, 256K context.",
@@ -1264,6 +1286,7 @@
     },
     {
       "id": "kat-coder-v2.5-dev-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "KAT-Coder-V2.5-Dev fast",
       "family": "kat-coder-v2.5",
       "summary": "KAT-Coder-V2.5-Dev (Kwaipilot's 35B-A3B agentic coder on Qwen3.6) in Myric's APEX i-quality-v2 GGUF, with Qwen3.6's DFlash draft (4 tokens), thinking off, 256K context.",
@@ -1312,6 +1335,7 @@
     },
     {
       "id": "kat-coder-v2.5-dev-32gb",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "KAT-Coder-V2.5-Dev fast (32 GB edition)",
       "family": "kat-coder-v2.5",
       "summary": "KAT-Coder-V2.5-Dev for 32 GB laptops: mudler's APEX I-Mini (MoE-aware mixed precision, imatrix) with Qwen3.6's DFlash draft (4 tokens), thinking off.",
@@ -1362,6 +1386,7 @@
     },
     {
       "id": "gemma-4-e2b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "Gemma 4 E2B fast",
       "family": "gemma-4",
       "summary": "Gemma 4 E2B (smallest Gemma 4, vision) at Q8_0 with Google's MTP draft head (2 tokens) plus n-gram drafting, thinking off, 128K context.",
@@ -1418,6 +1443,7 @@
     },
     {
       "id": "lfm2.5-24b-a2b-thinking",
+      "thinking": { "toggle": true, "off": "budget" },
       "title": "LFM2.5-24B-A2B thinking",
       "family": "lfm",
       "summary": "Liquid AI LFM2.5-24B-A2B (24B MoE, 2B active, text, always reasons) in Liquid's QAD Q4_0, no drafting (DSpark and n-gram were slower), 128K context.",
@@ -1455,6 +1481,7 @@
     },
     {
       "id": "lfm3-1.7b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "LFM3-1.7B fast",
       "family": "lfm",
       "summary": "Liquid AI LFM3-1.7B (text, tool calling) in Liquid's NVFP4 GGUF with n-gram drafting, thinking off, 256K context.",
@@ -1494,6 +1521,7 @@
     },
     {
       "id": "lfm3-vl-2b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
       "title": "LFM3-VL-2B fast",
       "family": "lfm",
       "summary": "Liquid AI LFM3-VL-2B (vision: documents, charts, screens) in Liquid's NVFP4 GGUF with the F16 projector and n-gram drafting, thinking off, 128K context.",
