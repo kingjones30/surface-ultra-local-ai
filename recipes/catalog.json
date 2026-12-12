@@ -208,7 +208,7 @@
         "top-k": 0,
         "min-p": 0.0
       },
-      "builder": { "guided": { "score": "12 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
+      "builder": { "guided": { "score": "16 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Inkling 2 Mini fast",
         "vision": true,
@@ -1487,7 +1487,7 @@
         "min-p": 0.0,
         "repeat-penalty": 1.05
       },
-      "builder": { "guided": { "score": "0 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
+      "builder": { "guided": { "score": "10 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "LFM2.5 24B thinking",
         "vision": false,

@@ -122,7 +122,7 @@ Builder candidates (guided `builder-eval` scores, 23 scenarios each, engine b129
 | kat-coder-v2.5-dev-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
 | ornith-1.5-35b-32gb | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
 | gemma-4-26b-a4b-fast | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
-| lfm2.5-24b-a2b-thinking | 0 of 23 guided | 0 of 23 guided | 0 of 23 guided | 0 of 23 guided |
+| lfm2.5-24b-a2b-thinking | 10 of 23 guided | 10 of 23 guided | 10 of 23 guided | 10 of 23 guided |
 | nemotron-3.5-bolt-e4b-fast | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided |
 | ornith-1.5-9b-fast | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
 | qwen4-35b-a3b-fast | — | 19 of 23 guided | 19 of 23 guided | 19 of 23 guided |
@@ -131,7 +131,7 @@ Builder candidates (guided `builder-eval` scores, 23 scenarios each, engine b129
 | gemma-4-31b-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
 | kat-coder-v2.5-dev-fast | — | 21 of 23 guided | 21 of 23 guided | 21 of 23 guided |
 | nemotron-3.5-bolt-74b-fast | — | 17 of 23 guided | 17 of 23 guided | 17 of 23 guided |
-| inkling-2-mini-fast | — | 12 of 23 guided | 12 of 23 guided | 12 of 23 guided |
+| inkling-2-mini-fast | — | 16 of 23 guided | 16 of 23 guided | 16 of 23 guided |
 | minicpm-v-4.7-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
 
 ## How the numbers were measured
