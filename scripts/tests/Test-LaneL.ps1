@@ -152,8 +152,10 @@ try {
 }
 try {
     $env:SURFACE_ULTRA_ROUTERPORT = 'abc'
-    $warn = @()
-    $s = Get-SurfaceUltraSettings -WarningVariable warn
+    # Get-SurfaceUltraSettings is a plain function, so -WarningVariable is not honored; read the warning stream instead.
+    $out = @(Get-SurfaceUltraSettings 3>&1)
+    $warn = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { $_.Message })
+    $s = $out | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | Select-Object -First 1
     if ($s.RouterPort -eq 9930 -and (($warn -join "`n") -match "RouterPort 'abc'")) { Pass 'bad router port falls back with a warning' } else { Fail 'bad router port falls back with a warning' "port=$($s.RouterPort) warn=$($warn -join ';')" }
 } catch {
     Fail 'bad router port falls back with a warning' $_.Exception.Message
