@@ -69,6 +69,23 @@ your settings differ from the recommendation, the gate says so (for example "you
 settings differ: temp 1.4"). Registered Copilot providers keep the router's defaults; if
 you change the context size, register the model again so Copilot's prompt cap follows it.
 
+### Turning thinking off
+
+Whether the Thinking switch works depends on the model family. Measured with the
+shipped engine (build 12974); a newer engine may fix these, and the card stays safe
+on this one either way.
+
+| Model | Thinking levels it accepts | What turns thinking off | Notes |
+|---|---|---|---|
+| Qwen4 35B-A3B | low, high, xhigh | only a zero thinking limit | Turning thinking off next to a level fails every request, so the presets file never writes both together |
+| Qwen3.8 27B | low, medium, xhigh | the Thinking switch, no level, or a zero limit | |
+| MiniCPM-V 4.7 | none | the Thinking switch | This model has no Effort choice |
+| Inkling 2 Mini | none, minimal, low, medium, high, max | nothing on this engine | Its template ignores the switch; a zero limit loops forever. A small limit (32 tokens) works |
+
+Where a model cannot switch thinking off, its card hides the switch. Where only a
+zero limit works, turning thinking off keeps reasoning on with a 0-token limit and
+drops the level.
+
 ## Measured swap times
 
 Each swap below was timed on this PC with the router's own load endpoint: `POST /models/load` and then polling `GET /models` until the model read `loaded`. Each time includes unloading the model in the "Swapped from" column. "First reply" is a short request sent right after the swap.
