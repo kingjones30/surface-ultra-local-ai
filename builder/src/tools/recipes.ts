@@ -8,7 +8,14 @@ export function listRecipes(): { id: string; title: string; memoryGB: number; fi
     id: recipe.id,
     title: recipe.title,
     memoryGB: recipe.memoryGB,
-    filesPresent: recipe.files.every((file) => fs.existsSync(recipeFilePath(settings, file))),
+    filesPresent: recipe.files.every((file) => {
+      // A merely-existing file is not ready: a partial copy or a replaced file has a different size.
+      try {
+        return fs.statSync(recipeFilePath(settings, file)).size === file.size;
+      } catch {
+        return false;
+      }
+    }),
   }));
 }
 

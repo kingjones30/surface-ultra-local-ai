@@ -231,10 +231,23 @@ describe('recipes, logs, and load', () => {
       ['present-recipe', false],
       ['missing-recipe', false],
     ]);
-    fs.writeFileSync(path.join(root, 'models', 'present.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'present.bin'), 'x', 'utf8');
     const listed = listRecipes();
     expect(listed.find((recipe) => recipe.id === 'present-recipe')?.filesPresent).toBe(true);
     expect(listed.find((recipe) => recipe.id === 'missing-recipe')?.filesPresent).toBe(false);
+    fs.writeFileSync(path.join(root, 'models', 'present.bin'), 'xy', 'utf8');
+    expect(listRecipes().find((recipe) => recipe.id === 'present-recipe')?.filesPresent).toBe(false);
+  });
+
+  it('ignores a live catalog that lost its shape', () => {
+    const bundled = path.join(root, 'recipes', 'catalog.json');
+    const live = path.join(root, 'config', 'live-catalog.json');
+    fs.writeFileSync(live, JSON.stringify({ recipes: [{ id: 'broken', files: [] }] }), 'utf8');
+    expect(loadSettings().catalogPath).toBe(bundled);
+    fs.writeFileSync(live, 'not json', 'utf8');
+    expect(loadSettings().catalogPath).toBe(bundled);
+    fs.copyFileSync(bundled, live);
+    expect(loadSettings().catalogPath).toBe(live);
   });
 
   it('does not journal a download, and an unknown recipe never starts the script', async () => {
@@ -340,8 +353,7 @@ describe('recipes, logs, and load', () => {
     expect(staleReads).toBeGreaterThanOrEqual(2);
   });
 
-  it('calls the gate harness for a known recipe', async () => {
-    // The temp repo used by these tests has no standards/ folder, so reaching the real harness shows up as its
+  it('calls the gate harness for a known recipe', async () => {    // The temp repo used by these tests has no standards/ folder, so reaching the real harness shows up as its
     // "Standard not found" error: proof the tool delegates to runGates() instead of judging anything itself.
     await expect(runGatesTool('inkling-2-mini-fast')).rejects.toThrow(/Standard not found/);
   });
