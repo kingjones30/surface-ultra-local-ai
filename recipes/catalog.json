@@ -1061,7 +1061,7 @@
       "title": "GLM-4.7-Flash thinking",
       "family": "glm-4.7-flash",
       "summary": "Same file as GLM-4.7-Flash fast with reasoning on, 200K context.",
-      "highlight": "code edit 83.0 tok/s",
+      "highlight": "prose 45.1 tok/s",
       "memoryGB": 38.3,
       "files": [
         {

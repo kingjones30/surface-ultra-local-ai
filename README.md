@@ -137,7 +137,7 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | Ornith 1.5 9B fast | Small dense coder at Q8_0, thinking off, vision | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | Ornith 1.5 9B thinking | Same files, reasoning on | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | GLM-4.7-Flash fast | Agentic coder at Q8_0, text only | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
-| GLM-4.7-Flash thinking | Same file, reasoning on | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
+| GLM-4.7-Flash thinking | Same file, reasoning on | prose 45.1, code edit 44.4 tok/s (thinking text is not drafted) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
 | Nemotron 3.5 Bolt 74B fast | NVIDIA's agentic 74B MoE (9B active) in 24 GB, native 2-bit, vision | prose 47.9, code edit 92.5 tok/s (LiLiCorr drafter, 7 tokens) | 31.2 GB at 256K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
 | Nemotron 3.5 Bolt E4B fast | NVIDIA's small agent model (Gemma 4 E4B base), vision | prose 67.3, code edit 190.3 tok/s (DFlash 7 + n-gram) | 9.1 GB at 64K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
 | KAT-Coder-V2.5-Dev fast | Kwaipilot's agentic coder (Qwen3.6-based MoE) | prose 78.4, code edit 135.8 tok/s (Qwen3.6 DFlash, 4 tokens) | 30.3 GB at 256K | No | [KAT-Coder-V2.5](docs/recipes/kat-coder-v2.5.md) |
