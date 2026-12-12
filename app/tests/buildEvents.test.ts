@@ -63,8 +63,22 @@ describe('JSONL build events', () => {
     expect(finishJsonl('still not json')).toEqual([]);
   });
 
-  it('lists report files newest first and rejects path names', () => {
-    const older = summarizeReport('gemma-4-26b-a4b-fast-2026-01-01T00-00-00-000Z.json', JSON.stringify({
+  it('parses download and agent progress with real numbers, and rejects a bad scope', () => {
+    const download = parseBuildEventLine(JSON.stringify({
+      type: 'progress', at, scope: 'download', label: 'm.gguf', done: 100, total: 200, rate: 50, state: 'downloading', extra: 'ignored',
+    }));
+    expect(download).toEqual({ type: 'progress', at, progress: { scope: 'download', label: 'm.gguf', done: 100, total: 200, rate: 50, state: 'downloading' } });
+    const agent = parseBuildEventLine(JSON.stringify({
+      type: 'progress', at, scope: 'agent', done: 2, total: 5, rate: 60000, budgetMs: 5400000,
+    }));
+    expect(agent).toEqual({ type: 'progress', at, progress: { scope: 'agent', done: 2, total: 5, rate: 60000, budgetMs: 5400000 } });
+    expect(parseBuildEventLine(JSON.stringify({ type: 'progress', at, scope: 'timer' }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'progress', at, scope: 'download', done: 'half' }))).toEqual({
+      type: 'progress', at, progress: { scope: 'download' },
+    });
+  });
+
+  it('lists report files newest first and rejects path names', () => {    const older = summarizeReport('gemma-4-26b-a4b-fast-2026-01-01T00-00-00-000Z.json', JSON.stringify({
       recipe: 'gemma-4-26b-a4b-fast', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:10:00.000Z', pass: false, gates: [],
     }));
     const newer = summarizeReport('gemma-4-26b-a4b-fast-2026-01-02T00-00-00-000Z.json', JSON.stringify({

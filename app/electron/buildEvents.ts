@@ -21,10 +21,29 @@ export interface GateReport {
   pass: boolean;
 }
 
+export type BuildProgressScope = 'download' | 'agent';
+
+export interface BuildProgress {
+  scope: BuildProgressScope;
+  /** The recipe file being written (download), set while bytes are moving. */
+  label?: string;
+  /** Bytes written (download) or attempts used, 1-based (agent). */
+  done?: number;
+  /** Total bytes (download) or maxAttempts (agent). */
+  total?: number;
+  /** Measured bytes per second (download) or milliseconds used of the budget (agent). */
+  rate?: number;
+  /** Milliseconds of time budget (agent). */
+  budgetMs?: number;
+  /** downloading, done, or error (download). */
+  state?: string;
+}
+
 export type BuildEvent =
   | { type: 'step'; at: string; step: string; status: 'start' | 'ok' | 'fail'; detail?: string }
   | { type: 'gates'; at: string; report: GateReport }
   | { type: 'agent'; at: string; attempt: number; status: 'start' | 'done' | 'error'; summary?: string; toolCalls?: number }
+  | { type: 'progress'; at: string; progress: BuildProgress }
   | { type: 'rollback'; at: string; reverted: number }
   | { type: 'done'; at: string; pass: boolean; summary: string; report: GateReport | null };
 
@@ -89,6 +108,29 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+export function parseBuildProgress(value: unknown): BuildProgress | null {
+  if (!isRecord(value)) return null;
+  if (value.scope !== 'download' && value.scope !== 'agent') return null;
+  const progress: BuildProgress = { scope: value.scope };
+  const label = optionalString(value.label);
+  if (label !== undefined) progress.label = label;
+  const done = optionalNumber(value.done);
+  if (done !== undefined) progress.done = done;
+  const total = optionalNumber(value.total);
+  if (total !== undefined) progress.total = total;
+  const rate = optionalNumber(value.rate);
+  if (rate !== undefined) progress.rate = rate;
+  const budgetMs = optionalNumber(value.budgetMs);
+  if (budgetMs !== undefined) progress.budgetMs = budgetMs;
+  const state = optionalString(value.state);
+  if (state !== undefined) progress.state = state;
+  return progress;
+}
+
 export function parseBuildEvent(value: unknown): BuildEvent | null {
   if (!isRecord(value) || typeof value.type !== 'string' || typeof value.at !== 'string') return null;
   switch (value.type) {
@@ -120,6 +162,11 @@ export function parseBuildEvent(value: unknown): BuildEvent | null {
         ...(summary !== undefined ? { summary } : {}),
         ...(toolCalls !== undefined ? { toolCalls } : {}),
       };
+    }
+    case 'progress': {
+      const progress = parseBuildProgress(value);
+      if (!progress) return null;
+      return { type: 'progress', at: value.at, progress };
     }
     case 'rollback': {
       if (typeof value.reverted !== 'number' || !Number.isInteger(value.reverted) || value.reverted < 0) return null;

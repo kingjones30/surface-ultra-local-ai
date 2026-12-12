@@ -65,7 +65,8 @@ describe('Build with Copilot sign-in', () => {
 
   it('refuses a real build with no sign-in before installing anything, and hands the token only to the builder', () => {
     const run = read('electron/buildRun.ts');
-    const refuse = run.indexOf('if (!request.dryRun && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true }');
+    // A local builder model needs no sign-in; Copilot builds still refuse first.
+    const refuse = run.indexOf('if (!request.dryRun && !request.builderModel && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true }');
     expect(refuse).toBeGreaterThan(0);
     expect(refuse).toBeLessThan(run.indexOf('await host.ensureEngine()'));
     expect(run).toMatch(/builderChildEnv\(process\.env, \{\s+githubToken: token,/);
@@ -106,7 +107,8 @@ describe('a speed below target is the user’s call', () => {
     expect(buildCliArgs({ recipe: 'r', model: 'auto', maxAttempts: 5, timeBudgetMin: 90, dryRun: false })).not.toContain('--tune-speed');
     const page = read('src/features/build/Build.tsx');
     expect(page).toContain('{buildCopy.slow.keep}');
-    expect(page).toContain('{buildCopy.slow.tune}');
+    expect(page).toContain('buildCopy.slow.tuneLocal');
+    expect(page).toContain('buildCopy.slow.tune}');
     expect(page).toContain('await launch(false, true);');
   });
 });

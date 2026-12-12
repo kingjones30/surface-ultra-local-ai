@@ -130,7 +130,11 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
   const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const recipe = validRecipeId(body.recipe, host.recipeIds());
   if (!recipe) return { ok: false, error: 'Pick a recipe from the catalog.' };
-  const model = validModelId(body.model);
+  const builderModel = typeof body.builderModel === 'string' && body.builderModel
+    ? validRecipeId(body.builderModel, host.recipeIds())
+    : null;
+  if (body.builderModel && !builderModel) return { ok: false, error: 'Pick a builder model from the list.' };
+  const model = builderModel ?? validModelId(body.model);
   if (!model) return { ok: false, error: 'Pick a Copilot model.' };
   const maxAttempts = wholeNumber(body.maxAttempts);
   if (maxAttempts === null) return { ok: false, error: 'Attempts must be a whole number, 0 or more.' };
@@ -140,9 +144,11 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
   if (!fs.existsSync(script)) return { ok: false, error: 'The build tool is not installed with this copy of the app.' };
 
   const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true, tuneSpeed: body.tuneSpeed === true };
+  if (builderModel) request.builderModel = builderModel;
   const token = buildToken();
   // Checked first: without a sign-in the run would measure for minutes and then fail every Copilot attempt.
-  if (!request.dryRun && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true };
+  // A local builder model needs no sign-in: nothing is sent to GitHub.
+  if (!request.dryRun && !request.builderModel && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true };
   if (!request.dryRun) {
     // A dry run changes nothing, so only a real build installs the engine.
     starting = true;
