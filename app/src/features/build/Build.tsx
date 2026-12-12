@@ -246,7 +246,7 @@ function ProgressBars({ timeline }: { timeline: BuildTimelineState }) {
 
 export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; downloaded: Recipe[] }) {
   const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? '');
-  const [buildWith, setBuildWith] = useState<'copilot' | 'local'>('copilot');
+  const [buildWith, setBuildWith] = useState<'copilot' | 'local' | 'script'>('copilot');
   const [builderMode, setBuilderMode] = useState<'agent' | 'guided' | 'auto'>('auto');
   const [pcBudget, setPcBudget] = useState<GpuBudget | null>(null);
   const downloadedIds = useMemo(() => new Set(downloaded.map((recipe) => recipe.id)), [downloaded]);
@@ -346,12 +346,13 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
     if (preview) { setFormError(buildCopy.previewBlock); return; }
     if (!recipeId) { setFormError(buildCopy.pickRecipe); return; }
     const local = buildWith === 'local';
+    const script = buildWith === 'script';
     if (local) {
       if (!builderId) { setFormError(buildCopy.noDownloadedBuilder); return; }
       const found = recipes.find((recipe) => recipe.id === builderId);
       if (!found || !downloadedIds.has(builderId)) { setFormError(buildCopy.needsDownload(found?.title ?? builderId)); return; }
-    } else if (!model) { setFormError(buildCopy.pickModel); return; }
-    if (!/^\d+$/.test(attempts.trim()) || !/^\d+$/.test(budget.trim())) {
+    } else if (!script && !model) { setFormError(buildCopy.pickModel); return; }
+    if ((!script && !/^\d+$/.test(attempts.trim())) || !/^\d+$/.test(budget.trim())) {
       setFormError(buildCopy.wholeNumbers);
       return;
     }
@@ -367,13 +368,15 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
         const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
         if (engine && !engine.present) setStarting(buildCopy.installingEngine);
       }
-      res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean }>('build:start', {
-        recipe: recipeId,
-        model: local ? builderId : model,
-        builderModel: local ? builderId : undefined,
-        builderMode: local ? builderMode : undefined,
-        maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun, tuneSpeed,
-      });
+      res = await invoke<{ ok: boolean; error?: string; smartAppControl?: boolean; needsSignIn?: boolean }>('build:start', script
+        ? { recipe: recipeId, script: true, timeBudgetMin: budget.trim(), dryRun }
+        : {
+            recipe: recipeId,
+            model: local ? builderId : model,
+            builderModel: local ? builderId : undefined,
+            builderMode: local ? builderMode : undefined,
+            maxAttempts: attempts.trim(), timeBudgetMin: budget.trim(), dryRun, tuneSpeed,
+          });
     } catch {
       res = { ok: false };
     } finally {
@@ -454,9 +457,9 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
               <p>{buildCopy.slow.body}</p>
               <div className="row">
                 <Button variant="primary" type="button" onClick={() => setSlowKept(true)}>{buildCopy.slow.keep}</Button>
-                <Button type="button" onClick={() => void tuneSpeed()}><Icon name="wand" size={16} />{buildWith === 'local' ? buildCopy.slow.tuneLocal : buildCopy.slow.tune}</Button>
+                {buildWith !== 'script' && <Button type="button" onClick={() => void tuneSpeed()}><Icon name="wand" size={16} />{buildWith === 'local' ? buildCopy.slow.tuneLocal : buildCopy.slow.tune}</Button>}
               </div>
-              <p className="fine muted">{buildCopy.slow.tuneNote}</p>
+              <p className="fine muted">{buildWith === 'script' ? buildCopy.slow.scriptNote : buildCopy.slow.tuneNote}</p>
             </>
           )}
         </div>
@@ -572,10 +575,11 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
               <div className="row" role="radiogroup" aria-label={buildCopy.buildWith}>
                 <label><input type="radio" checked={buildWith === 'copilot'} onChange={() => setBuildWith('copilot')} />{buildCopy.copilotOption}</label>
                 <label><input type="radio" checked={buildWith === 'local'} onChange={() => setBuildWith('local')} />{buildCopy.localOption}</label>
+                <label><input type="radio" checked={buildWith === 'script'} onChange={() => setBuildWith('script')} />{buildCopy.scriptOption}</label>
               </div>
-              <span className="field-note fine muted">{buildWith === 'copilot' ? buildCopy.copilotOptionBody : buildCopy.localOptionBody}</span>
+              <span className="field-note fine muted">{buildWith === 'copilot' ? buildCopy.copilotOptionBody : buildWith === 'local' ? buildCopy.localOptionBody : buildCopy.scriptOptionBody}</span>
             </label>
-            {buildWith === 'copilot' ? (
+            {buildWith === 'script' ? null : buildWith === 'copilot' ? (
               <label className="span-2">{buildCopy.model}
                 <select value={model} onChange={(e) => setModel(e.target.value)}>
                   <option value={AUTO_MODEL}>{buildCopy.modelAuto}</option>
@@ -622,9 +626,11 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
                 return <p className="field-note fine muted">{buildCopy.suggestedDownload(top.title, fmtGB(recipeBytes(top)))}</p>;
               })()
             )}
-            <label>{buildCopy.attempts}
-              <input value={attempts} onChange={(e) => setAttempts(e.target.value)} inputMode="numeric" />
-            </label>
+            {buildWith !== 'script' && (
+              <label>{buildCopy.attempts}
+                <input value={attempts} onChange={(e) => setAttempts(e.target.value)} inputMode="numeric" />
+              </label>
+            )}
             <label>{buildCopy.budget}
               <input value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="numeric" />
             </label>

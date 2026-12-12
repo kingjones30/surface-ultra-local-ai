@@ -10,6 +10,7 @@ From `builder/` after `npm run build`:
 
 ```text
 node dist/cli.js run --recipe <id> --model <copilot-model> [--max-attempts 5] [--time-budget 90] [--no-register] [--dry-run] [--local-agent]
+node dist/cli.js run --recipe <id> --script [--time-budget 90] [--no-register] [--dry-run]
 node dist/cli.js gates --recipe <id>
 ```
 
@@ -22,6 +23,7 @@ node dist/cli.js gates --recipe <id>
 | `--no-register` | Skip `register_copilot` and the `copilot` gate. |
 | `--dry-run` | Print the plan and the Copilot command. Writes nothing and starts nothing. Exit 0. |
 | `--local-agent` | Use the router as the Copilot model. `--model` must be the same recipe id. The router loads one model at a time, so a different local model cannot be the agent while gates load this recipe. |
+| `--script` | Script deploy: the same steps with no AI. No model is asked anything and no sign-in is needed; the first failed download, router start or gate ends the run. Cannot be combined with `--model`, `--builder-model`, `--local-agent`, `--max-attempts` or `--tune-speed`. |
 
 `gates` accepts only `--recipe`. It runs `runGates` once and prints the report.
 

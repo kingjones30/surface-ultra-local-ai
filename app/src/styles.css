@@ -346,6 +346,15 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 .details-block h4{margin-top:22px}
 .details-copilot{display:flex;align-items:center;gap:8px;margin:0;color:var(--text-2);font-size:13.5px;flex-wrap:wrap}
 .details-copilot code{font-size:12px;padding:2px 7px;border-radius:6px;background:var(--surface-2);border:1px solid var(--border);color:var(--muted)}
+.deploy{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)}
+.deploy>p{margin:0}
+.deploy .row{flex-wrap:wrap;gap:16px}
+.deploy .row[role=radiogroup] label{display:inline-flex;flex:none;flex-direction:row;align-items:center;gap:8px;white-space:nowrap;font-size:13.5px;color:var(--text-2);cursor:pointer}
+.deploy .row[role=radiogroup] input{flex:none;width:16px;height:16px;margin:0;padding:0}
+.deploy-pick{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text-2)}
+.deploy-pick select{max-width:100%}
+.deploy-problem{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.deploy-problem p{margin:0}
 .file-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden}
 .file-list li{display:flex;gap:10px;align-items:center;padding:10px 12px;color:var(--text-2);font-size:13px;border-bottom:1px solid var(--border)}
 .file-list li:last-child{border-bottom:0}

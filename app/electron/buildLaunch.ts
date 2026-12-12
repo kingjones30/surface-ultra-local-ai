@@ -13,9 +13,16 @@ export interface LaunchRequest {
   dryRun: boolean;
   /** The user chose "Let Copilot tune speed": a slow speed fails instead of warning. */
   tuneSpeed?: boolean;
+  /** Script deploy: the same steps with no AI repair; needs no model and no sign-in. */
+  script?: boolean;
 }
 
 export function buildCliArgs(request: LaunchRequest): string[] {
+  if (request.script) {
+    const args = ['run', '--recipe', request.recipe, '--script', '--time-budget', String(request.timeBudgetMin)];
+    if (request.dryRun) args.push('--dry-run');
+    return args;
+  }
   if (request.builderModel) {
     const args = [
       'run',

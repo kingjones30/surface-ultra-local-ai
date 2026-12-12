@@ -72,7 +72,9 @@ The script sends a fixed two-turn conversation and passes when turn 2 reuses at 
 .\scripts\Install-Startup.ps1 -Remove  # remove it again
 ```
 
-This creates a hidden shortcut ("Surface Ultra Local Models Router") that runs `Start-Local-Models.ps1` at sign-in. The router starts with no model loaded, so sign-in costs no GPU memory; the first model loads on its first request, as usual.
+This creates a hidden shortcut ("Surface Ultra Local Models Router") that runs `Start-At-SignIn.ps1` at sign-in. The router starts with no model loaded, so sign-in costs no GPU memory; the first model loads on its first request, as usual.
+
+The app hands scripts its engine folder, models folder and ports only while it runs, so `Install-Startup.ps1` saves them in `config\sign-in.json` and `Start-At-SignIn.ps1` sets them before it runs `Start-Local-Models.ps1`. It tries up to 4 times, 30 seconds apart, while drivers and disks finish starting. The last sign-in is in `logs\sign-in.log`, and its result (`logs\sign-in.json`) shows on **Home** under **Start with Windows**. The app rewrites the shortcut each time it starts and whenever the engine folder, models folder or router port changes. Shortcuts made by 1.0.4 and earlier ran `Start-Local-Models.ps1` without those values, looked for the engine in the wrong folder and never started the router; opening the app once fixes them.
 
 Stop the router any time with `.\scripts\Stop-Local-Models.ps1`, which stops only the PID the starter saved (and checks it really is this router first). `Stop-Local-Models.ps1 -Model <id>` unloads one model and leaves the router running.
 

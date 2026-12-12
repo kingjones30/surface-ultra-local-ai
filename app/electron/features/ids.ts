@@ -39,7 +39,7 @@ export const UI_CHANNELS = [
   'services:health', 'services:speech', 'services:transcribe', 'services:voices',
   'settings:get', 'settings:save',
   'shell:openExternal',
-  'startup:status',
+  'startup:last', 'startup:status',
   'system',
   'tour:get', 'tour:set',
   'update-status',

@@ -38,4 +38,12 @@ describe('builder launch', () => {
     ]);
     expect(buildCliArgs({ recipe: 'r', model: 'b', builderModel: 'b', maxAttempts: 5, timeBudgetMin: 90, dryRun: true })).toContain('--dry-run');
   });
+
+  it('runs a script deploy with no model, attempts or tuning', () => {
+    expect(buildCliArgs({ recipe: 'gemma-4-26b-a4b-fast', model: '', maxAttempts: 0, timeBudgetMin: 90, dryRun: false, script: true })).toEqual([
+      'run', '--recipe', 'gemma-4-26b-a4b-fast', '--script', '--time-budget', '90',
+    ]);
+    const dry = buildCliArgs({ recipe: 'r', model: '', maxAttempts: 0, timeBudgetMin: 30, dryRun: true, script: true, tuneSpeed: true });
+    expect(dry).toEqual(['run', '--recipe', 'r', '--script', '--time-budget', '30', '--dry-run']);
+  });
 });

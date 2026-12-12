@@ -130,6 +130,9 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
   const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const recipe = validRecipeId(body.recipe, host.recipeIds());
   if (!recipe) return { ok: false, error: 'Pick a recipe from the catalog.' };
+  // A script deploy asks no model: no Copilot model, no builder model, no sign-in, no repair attempts.
+  const scripted = body.script === true;
+  if (scripted && (body.builderModel || body.model)) return { ok: false, error: 'A script deploy uses no model. Pick Script or a model, not both.' };
   const builderModel = typeof body.builderModel === 'string' && body.builderModel
     ? validRecipeId(body.builderModel, host.recipeIds())
     : null;
@@ -137,24 +140,26 @@ async function start(host: Host, raw: unknown): Promise<{ ok: boolean; error?: s
   const rawMode = typeof body.builderMode === 'string' ? body.builderMode : 'auto';
   const builderMode = rawMode === 'agent' || rawMode === 'guided' || rawMode === 'auto' ? rawMode : null;
   if (body.builderMode !== undefined && builderMode === null) return { ok: false, error: 'Pick a builder mode: agent, guided or auto.' };
-  const model = builderModel ?? validModelId(body.model);
-  if (!model) return { ok: false, error: 'Pick a Copilot model.' };
-  const maxAttempts = wholeNumber(body.maxAttempts);
+  const model = scripted ? '' : builderModel ?? validModelId(body.model);
+  if (model === null || (!scripted && !model)) return { ok: false, error: 'Pick a Copilot model.' };
+  const maxAttempts = scripted ? 0 : wholeNumber(body.maxAttempts);
   if (maxAttempts === null) return { ok: false, error: 'Attempts must be a whole number, 0 or more.' };
   const timeBudgetMin = wholeNumber(body.timeBudgetMin);
   if (timeBudgetMin === null) return { ok: false, error: 'Time budget must be a whole number of minutes, 0 or more.' };
   const script = path.join(host.repoRoot(), 'builder', 'dist', 'cli.js');
   if (!fs.existsSync(script)) return { ok: false, error: 'The build tool is not installed with this copy of the app.' };
 
-  const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true, tuneSpeed: body.tuneSpeed === true };
-  if (builderModel) {
+  const request: LaunchRequest = { recipe, model, maxAttempts, timeBudgetMin, dryRun: body.dryRun === true, tuneSpeed: !scripted && body.tuneSpeed === true };
+  if (scripted) request.script = true;
+  else if (builderModel) {
     request.builderModel = builderModel;
     request.builderMode = builderMode ?? 'auto';
   }
-  const token = buildToken();
+  // A script deploy sends nothing to GitHub, so it gets no token.
+  const token = scripted ? undefined : buildToken();
   // Checked first: without a sign-in the run would measure for minutes and then fail every Copilot attempt.
-  // A local builder model needs no sign-in: nothing is sent to GitHub.
-  if (!request.dryRun && !request.builderModel && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true };
+  // A local builder model and a script deploy need no sign-in: nothing is sent to GitHub.
+  if (!request.dryRun && !request.script && !request.builderModel && !token) return { ok: false, error: SIGN_IN_FIRST, needsSignIn: true };
   if (!request.dryRun) {
     // A dry run changes nothing, so only a real build installs the engine.
     starting = true;

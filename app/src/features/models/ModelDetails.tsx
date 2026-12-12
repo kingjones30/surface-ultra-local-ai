@@ -6,12 +6,23 @@ import { familyGradient, monogramOf, recipePagePath, recipePageUrl, speedOf, tag
 import { externalOpenAllowed } from '../../../electron/linkPolicy';
 import { modelsCopy } from '../../copy/models';
 import { ModelSettings } from './ModelSettings';
+import { DeployPanel } from './DeployPanel';
+import { deployCopy } from '../../copy/deploy';
 import { Icon } from '../../components/Icon';
 import { stagger } from '../../theme/motion';
 
-export function ModelDetails({ recipe, fileState, brand, progress = {} }: {
+/** What the card needs to deploy: the catalog, what is on this PC, and where progress shows. */
+export interface DeployWiring {
+  recipes: Recipe[];
+  downloaded: Recipe[];
+  onStarted: () => void;
+  openBuild: () => void;
+}
+
+export function ModelDetails({ recipe, fileState, brand, progress = {}, deploy }: {
   recipe: Recipe; fileState: Record<string, { present: boolean; partBytes: number; size: number }>; brand: Brand;
   progress?: Record<string, Progress>;
+  deploy?: DeployWiring;
 }) {
   const url = recipePageUrl(recipe, brand.repoUrl);
   const total = recipe.files.reduce((a, f) => a + f.size, 0);
@@ -47,12 +58,19 @@ export function ModelDetails({ recipe, fileState, brand, progress = {} }: {
         {specs.map((s) => <div key={s.label}><dt>{s.label}</dt><dd>{s.value}</dd></div>)}
       </motion.dl>
 
-      <motion.section className="details-block" {...stagger(3)}>
+      {deploy && (
+        <motion.section className="details-block" {...stagger(3)}>
+          <h4>{deployCopy.title}</h4>
+          <DeployPanel recipe={recipe} recipes={deploy.recipes} downloaded={deploy.downloaded} onStarted={deploy.onStarted} openBuild={deploy.openBuild} />
+        </motion.section>
+      )}
+
+      <motion.section className="details-block" {...stagger(4)}>
         <h4>{modelsCopy.inCopilot}</h4>
         <p className="details-copilot"><Icon name="copilot" size={15} /><span>{recipe.copilot.name}</span><code>{recipe.id}</code></p>
       </motion.section>
 
-      <motion.section className="details-block" {...stagger(4)}>
+      <motion.section className="details-block" {...stagger(5)}>
         <h4>{modelsCopy.files}</h4>
         <ul className="file-list">
           {recipe.files.map((f) => {
@@ -74,7 +92,7 @@ export function ModelDetails({ recipe, fileState, brand, progress = {} }: {
         </ul>
       </motion.section>
 
-      <motion.section className="details-block" {...stagger(5)}>
+      <motion.section className="details-block" {...stagger(6)}>
         <h4>{modelsCopy.recipe}</h4>
         {url
           ? <button type="button" className="ext-link" onClick={() => {

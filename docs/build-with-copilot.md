@@ -181,6 +181,16 @@ For `--local-agent` the builder writes a temporary `providers.json` and sets `CO
 
 `--model` is the recipe id, which is the `models[].id` above. No API key is written.
 
+## Deploy from the model card, or by script
+
+Every model card on **Models** has a **Deploy** section that runs this same pipeline (download, start the engine, gates, add to Copilot) and then opens **Build** to show its progress. It offers three ways:
+
+- **Script (no AI)** runs `super-ultra-build run --recipe <id> --script`. No model is asked anything and no sign-in is needed. The first failed download, router start or gate ends the deploy (attempts are 0), and the summary says which check failed.
+- **A model on this PC** repairs a failed check with a downloaded model: tested builders for this PC first, never the recipe being deployed.
+- **GitHub Copilot** repairs with any model the Copilot CLI lists (Auto, or Claude, GPT, Gemini and the rest), after the Build page sign-in.
+
+The **Build** page offers the same three choices under **Build with**.
+
 ## What the builder runs
 
 `builder/README.md` describes `super-ultra-build run` and `super-ultra-build gates`. A dry run prints the plan, the MXC policy, the broker URL with the bearer token redacted, and the Copilot command that would run inside the container. It does not write config, bind a port, start a container, start Copilot, or change the recipe.

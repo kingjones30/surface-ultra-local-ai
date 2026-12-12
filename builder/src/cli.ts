@@ -17,6 +17,7 @@ export type CliRequest =
 export type ParseResult = { ok: true; request: CliRequest } | { ok: false; message: string };
 
 const HELP = `super-ultra-build run --recipe <id> --model <id> [--max-attempts 5] [--time-budget 90] [--no-register] [--dry-run] [--local-agent] [--builder-model <id>] [--builder-mode agent|guided|auto] [--allow-unsandboxed] [--tune-speed]
+super-ultra-build run --recipe <id> --script [--time-budget 90] [--no-register] [--dry-run]
 super-ultra-build gates --recipe <id>
 super-ultra-build builder-eval --model <id> [--recipe <id>] [--mode guided|agent|both] [--json]
 
@@ -24,6 +25,9 @@ run    Set up a recipe. Copilot may change presets only through the builder MCP 
 run with --builder-model  Repair with a local builder model instead of Copilot: --builder-mode agent (the same tools
        Copilot gets), guided (one small question at a time), or auto (the mode with the better measured score in the
        builder recipe's catalog record, agent on a tie, else guided). Cannot combine with --local-agent.
+run with --script  Deploy with no AI: download, start the router, run the gates, register in Copilot. No model is
+       asked anything and no sign-in is needed; the first failed step ends the deploy. Takes no --model,
+       --builder-model, --local-agent or --max-attempts.
 gates  Run runGates once and print the report.
 builder-eval  Replay recorded failure scenarios against a live model and score whether it picks the right action.
 --local-agent  Use the router as the Copilot model. --model must be the same recipe id.
@@ -61,10 +65,13 @@ export function parseArgs(argv: string[]): ParseResult {
   let localAgent = false;
   let allowUnsandboxed = false;
   let tuneSpeed = false;
+  let script = false;
+  let attemptsGiven = false;
   let runFlags = false;
 
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i] ?? '';
+    if (arg === '--script') { script = true; runFlags = true; continue; }
     if (arg === '--no-register') { registerCopilot = false; runFlags = true; continue; }
     if (arg === '--dry-run') { dryRun = true; runFlags = true; continue; }
     if (arg === '--local-agent') { localAgent = true; runFlags = true; continue; }
@@ -121,6 +128,7 @@ export function parseArgs(argv: string[]): ParseResult {
       const parsed = parseIntFlag(got.value, '--max-attempts');
       if (!parsed.ok) return parsed;
       maxAttempts = parsed.value;
+      attemptsGiven = true;
       runFlags = true;
       i = got.next;
       continue;
@@ -147,7 +155,23 @@ export function parseArgs(argv: string[]): ParseResult {
     if (!model) return { ok: false, message: 'builder-eval needs --model' };
     return { ok: true, request: { kind: 'builder-eval', model, recipe: recipe || model, mode: evalMode, json: evalJson } };
   }
-  if (!model && !builderModel) return { ok: false, message: '--model is required (or --builder-model for the local agent)' };
+  if (script) {
+    if (model || builderModel || localAgent || attemptsGiven || tuneSpeed) {
+      return { ok: false, message: '--script asks no model: leave out --model, --builder-model, --local-agent, --max-attempts and --tune-speed' };
+    }
+    const options: BuildOptions & { localAgent?: boolean } = {
+      recipe,
+      model: '',
+      maxAttempts: 0,
+      timeBudgetMin,
+      registerCopilot,
+      dryRun,
+      localAgent: false,
+      script: true,
+    };
+    return { ok: true, request: { kind: 'run', options } };
+  }
+  if (!model && !builderModel) return { ok: false, message: '--model is required (or --builder-model for the local agent, or --script)' };
   if (builderModel && localAgent) {
     return { ok: false, message: '--builder-model cannot be combined with --local-agent' };
   }

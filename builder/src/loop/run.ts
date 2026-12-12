@@ -94,7 +94,31 @@ function mergeCopilot(main: GateReport, copilot: GateReport): GateReport {
   };
 }
 
+/** The plan for a script deploy: the same steps, no model, no Copilot command. */
+function scriptPlan(options: RunOptions): { text: string; commandLine: string } {
+  const commandLine = `super-ultra-build run --recipe ${options.recipe} --script --time-budget ${options.timeBudgetMin}${options.registerCopilot ? '' : ' --no-register'}`;
+  const lines = [
+    `Plan for ${options.recipe} (script deploy, no AI)`,
+    '1. check_pc',
+    '2. download_recipe if a catalog file is missing or the wrong size',
+    '3. start_router',
+    '4. run_gates for the standard gates except copilot',
+    '5. If the download, the router start or a gate fails: stop there and report it. No model is asked to repair it.',
+    options.registerCopilot
+      ? '6. If those gates pass: register_copilot, then the copilot gate'
+      : '6. Registration is off (--no-register): stop after the gates pass',
+    `7. If a step fails or ${options.timeBudgetMin} minutes run out: rollback, then report pass false`,
+    '',
+    'Command:',
+    commandLine,
+    '',
+    'Dry run: nothing was changed.',
+  ];
+  return { text: lines.join('\n'), commandLine };
+}
+
 export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string; commandLine: string } {
+  if (options.script) return scriptPlan(options);
   const recipe = getRecipe(options.recipe, deps.settings);
   const cwd = path.join(deps.settings.stateDir, 'agent', 'dry-run');
   const prompt = buildPrompt(recipe, null);
@@ -458,11 +482,13 @@ async function repair(
   budgetGB: number | null,
 ): Promise<{ report: GateReport; gaveUp: boolean; summary: string }> {
   let report = initial;
-  if (options.maxAttempts <= 0) {
+  if (options.script || options.maxAttempts <= 0) {
     return {
       report,
       gaveUp: true,
-      summary: options.builderModel ? 'No local-agent attempts were allowed' : 'No Copilot attempts were allowed',
+      summary: options.script
+        ? 'A script deploy stops at the first failed check. Deploy again with a model on this PC or with Copilot to have it repaired.'
+        : options.builderModel ? 'No local-agent attempts were allowed' : 'No Copilot attempts were allowed',
     };
   }
   for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
