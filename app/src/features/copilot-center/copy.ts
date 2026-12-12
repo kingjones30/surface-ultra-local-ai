@@ -25,6 +25,7 @@ export const copilotCenterCopy = {
   repairing: 'Adding…',
   repairAllHelp: 'Add every downloaded recipe to GitHub Copilot again.',
   repairDone: 'Every downloaded recipe was added.',
+  reopenedFail: 'Saved, but GitHub Copilot could not be opened again. Open it from the Start menu.',
   tools: 'Recommended tools',
   toolsLead: 'These are the MCP servers from the Copilot tools doc. Adding one writes it into Copilot’s tools file. Your own entries stay. Copilot must be closed.',
   added: 'Added',
