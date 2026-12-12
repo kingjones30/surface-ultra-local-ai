@@ -63,7 +63,7 @@ export const TROUBLESHOOTING = [
   '- quality gate: sampling settings are not yours to change.',
   '  - The image check fails (the vision text is wrong or empty, for example "HERON 024"): the image got too few tokens to read small text. Set image-min-tokens 1024, call start_router, then run_gates; if it still misreads, try 2048.',
   '  - If only the tool-call check fails, report it with the gate detail.',
-  '- copilot gate: call register_copilot. If it says the GitHub Copilot app is running, stop and tell the user to quit Copilot fully (also from the system tray) and run the build again.',
+  '- copilot gate: call register_copilot (it closes the GitHub Copilot app, registers the recipe, and opens Copilot again), then run_gates. If it says Copilot did not close, stop and tell the user to quit Copilot fully (also from the system tray) and run the build again.',
   '- When the fix is outside your tools (the engine, the NVIDIA driver, disk space, the network, an open app), stop and say in one plain sentence what the user must do.',
 ].join('\n');
 

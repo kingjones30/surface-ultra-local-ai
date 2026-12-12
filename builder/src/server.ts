@@ -147,6 +147,8 @@ export interface HttpBroker {
   port: number;
   url: string;
   token: string;
+  /** MCP requests that carried this run's token and reached /mcp. 0 after an attempt: Copilot never reached the tools. */
+  mcpRequests: () => number;
   close: () => Promise<void>;
 }
 
@@ -212,6 +214,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 export async function startHttpBroker(token: string = createBrokerToken()): Promise<HttpBroker> {
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; mcp: McpServer }>();
   let port = 0;
+  let mcpRequests = 0;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -243,6 +246,7 @@ export async function startHttpBroker(token: string = createBrokerToken()): Prom
         sendJson(res, 404, { error: 'not found' });
         return;
       }
+      mcpRequests += 1;
       const method = req.method ?? 'GET';
       if (method !== 'POST' && method !== 'GET' && method !== 'DELETE') {
         sendJson(res, 405, { error: 'method not allowed' });
@@ -303,6 +307,7 @@ export async function startHttpBroker(token: string = createBrokerToken()): Prom
     port,
     url: `http://127.0.0.1:${port}/mcp`,
     token,
+    mcpRequests: () => mcpRequests,
     close: async () => {
       for (const session of sessions.values()) {
         await session.transport.close().catch(() => undefined);
