@@ -313,7 +313,7 @@ export function evalScenarios(recipe: string): EvalScenario[] {
         status: 'fail',
         measured: { state: 'failed' },
         threshold: { loadTimeoutSec: 300 },
-        detail: `Load failed: ${recipe} state is failed. The router log shows: unknown argument "--draft-mtp-x", invalid value for the engine.`,
+        detail: `Load failed: ${recipe} state is failed. The router log shows: unknown argument "--ubatch-size-x", invalid value for the engine.`,
         durationMs: 0,
       }),
       tried: [],
