@@ -121,7 +121,28 @@ export const COPILOT_NOT_FOUND_SUMMARY =
 export const COPILOT_NOT_SIGNED_IN_SUMMARY =
   'GitHub Copilot could not sign in for Build with Copilot: there is no sign-in, or GitHub no longer accepts it. On Build with Copilot, sign out, press Sign in with GitHub, then run the build again.';
 
-/** Copilot never started (missing CLI or signed out), so re-measuring only burns the budget. */
+/**
+ * Copilot ran but never reached the builder's MCP server, so it had no tools and could change nothing. Measured
+ * 2026-12-11: Copilot CLI 1.0.125 got 403 from the sandbox proxy and answered "the super-ultra-builder MCP tools
+ * aren't available in this session" on every attempt. Super Ultra decides this from the broker's own request count,
+ * never from Copilot's words.
+ */
+export const COPILOT_TOOLS_UNREACHABLE_SUMMARY =
+  'Copilot started but could not reach Super Ultra\'s builder tools, so it changed nothing. This is a Super Ultra problem, not your model or your settings: check for a Super Ultra update, then run the build again.';
+
+/**
+ * A contained attempt whose broker counted no MCP request never had tools: Copilot then says so in its own words, or
+ * says nothing, and another attempt would end the same way. An attempt that never started or ran out of time already
+ * says why, and is returned as it is.
+ */
+export function withToolsReachedCheck(result: CopilotRunResult, mcpRequests: number): CopilotRunResult {
+  if (mcpRequests > 0 || result.toolCalls > 0 || result.timedOut) return result;
+  if (result.exitCode === null && result.error) return result;
+  const error = result.error ? `${result.error} ${COPILOT_TOOLS_UNREACHABLE_SUMMARY}` : COPILOT_TOOLS_UNREACHABLE_SUMMARY;
+  return { ...result, error };
+}
+
+/** Copilot never started (missing CLI or signed out) or never reached its tools, so re-measuring only burns the budget. */
 export function copilotStartFailureSummary(text: string | undefined): string | null {
   if (!text) return null;
   if (/Copilot CLI was not found/i.test(text) || /copilot was not found on PATH/i.test(text)) {
@@ -137,6 +158,7 @@ export function copilotStartFailureSummary(text: string | undefined): string | n
   ) {
     return COPILOT_NOT_SIGNED_IN_SUMMARY;
   }
+  if (text.includes(COPILOT_TOOLS_UNREACHABLE_SUMMARY)) return COPILOT_TOOLS_UNREACHABLE_SUMMARY;
   return null;
 }
 
