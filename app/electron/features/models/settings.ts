@@ -110,7 +110,7 @@ export function readRecipeOverrides(repoRoot: string, recipeId: string): Record<
   if (!RECIPE_RE.test(recipeId)) throw new Error(`'${recipeId}' is not a recipe id.`);
   const file = overridesFile(repoRoot);
   if (!fs.existsSync(file)) return {};
-  const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   if (!text.trim()) return {};
   let all: unknown;
   try {
@@ -148,16 +148,16 @@ export function writeRecipeOverrides(repoRoot: string, recipeId: string, key: st
   const file = overridesFile(repoRoot);
   let all: Record<string, unknown> = {};
   if (fs.existsSync(file)) {
-    const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+    const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
     if (text.trim()) {
+      let parsed: unknown;
       try {
-        const parsed: unknown = JSON.parse(text);
-        if (!isPlain(parsed)) throw new Error('config/overrides.json must be a JSON object, so nothing was changed.');
-        all = parsed;
+        parsed = JSON.parse(text);
       } catch (error) {
-        if (error instanceof Error && error.message.includes('so nothing was changed')) throw error;
-        throw new Error('config/overrides.json is not valid JSON, so nothing was changed.');
+        throw new Error('config/overrides.json is not valid JSON, so nothing was changed.', { cause: error });
       }
+      if (!isPlain(parsed)) throw new Error('config/overrides.json must be a JSON object, so nothing was changed.');
+      all = parsed;
     }
   }
   const next: Record<string, unknown> = { ...all };
@@ -231,7 +231,7 @@ function getJson(base: string, target: string, timeoutMs = 5000): Promise<HttpRe
         let text = '';
         res.on('data', (chunk) => { text += chunk; });
         res.on('end', () => {
-          let json: unknown = null;
+          let json: unknown;
           try { json = JSON.parse(text); } catch { json = null; }
           gate.finish({ status: res.statusCode ?? 0, json });
         });
@@ -260,7 +260,7 @@ function postJson(base: string, target: string, payload: unknown, timeoutMs = 20
         let text = '';
         res.on('data', (chunk) => { text += chunk; });
         res.on('end', () => {
-          let json: unknown = null;
+          let json: unknown;
           try { json = JSON.parse(text); } catch { json = null; }
           gate.finish({ status: res.statusCode ?? 0, json });
         });
