@@ -333,7 +333,9 @@ export interface SettingsSaveResult {
 /**
  * Validates one card change, saves it to config/overrides.json, rewrites the presets
  * file the normal way, and reloads the router. value null resets the key; key null
- * resets every setting on the recipe.
+ * resets every setting on the recipe. thinking is the recipe's catalog thinking block:
+ * a budget-method recipe turns thinking off through a zero token limit (the presets
+ * writer keeps reasoning on), so the saved message says so.
  */
 export async function saveModelSetting(
   deps: SettingsSaveDeps,
@@ -341,6 +343,7 @@ export async function saveModelSetting(
   preset: Record<string, unknown>,
   key: string | null,
   value: unknown,
+  thinking?: unknown,
 ): Promise<SettingsSaveResult> {
   if (!RECIPE_RE.test(recipeId)) return { ok: false, detail: `'${recipeId}' is not a recipe id.`, applied: 'none', engineBuild: null };
   const spec = key === null ? null : specFor(key);
@@ -390,7 +393,9 @@ export async function saveModelSetting(
   let head: string;
   if (key === null) head = `All settings for ${recipeId} are back to the recommendations.`;
   else if (value === null) head = `Reset ${spec?.label ?? key} to ${recommendedText(preset, key).toLowerCase()} for ${recipeId}.`;
-  else head = `Saved ${spec?.label ?? key} = ${formatValue(checked as string | number)} for ${recipeId}.`;
+  else if (key === 'reasoning' && checked === 'off' && isPlain(thinking) && thinking.off === 'budget') {
+    head = `Saved Thinking = off for ${recipeId}: thinking ends at once, reasoning stays on with a 0-token limit.`;
+  } else head = `Saved ${spec?.label ?? key} = ${formatValue(checked as string | number)} for ${recipeId}.`;
   if (key === 'ctx-size') head += ' If this model is registered in GitHub Copilot, register it again so its prompt cap follows the new context size.';
   return { ok: true, detail: `${head}${suffix}`, applied, engineBuild: build };
 }

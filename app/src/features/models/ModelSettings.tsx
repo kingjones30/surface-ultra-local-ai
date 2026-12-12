@@ -72,7 +72,7 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
     setNotice('');
     setFieldError('');
     try {
-      const res = await invoke<SetResponse>('models:set-setting', recipe.id, recipe.preset ?? {}, key, value === undefined ? null : value);
+      const res = await invoke<SetResponse>('models:set-setting', recipe.id, recipe.preset ?? {}, key, value === undefined ? null : value, recipe.thinking ?? null);
       setNotice(res.detail || settingsCopy.saveFailed);
       setNoticeOk(res.ok);
       await refresh();
@@ -204,6 +204,9 @@ export function ModelSettings({ recipe }: { recipe: Recipe }) {
           <option value="on">On</option>
           <option value="off">Off</option>
         </select>,
+      )}
+      {showThinking && capability.mode === 'switchable' && recipe.thinking?.off === 'budget' && (
+        <p className="fine muted">{settingsCopy.budgetOff}</p>
       )}
       {showThinking && capability.efforts.length > 0 && field('reasoning-effort',
         <select

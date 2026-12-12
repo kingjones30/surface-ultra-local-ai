@@ -818,7 +818,7 @@ async function modelSettingsGet(recipeId: unknown) {
   }
 }
 /** Saves one card change (value null resets the key, key null resets all), rewrites the presets and reloads. */
-async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown, value: unknown) {
+async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown, value: unknown, thinking: unknown) {
   if (typeof recipeId !== 'string' || !recipeId) return { ok: false as const, detail: 'That recipe is not valid.', applied: 'none' as const, engineBuild: null };
   if (key !== null && typeof key !== 'string') return { ok: false as const, detail: 'That setting is not valid.', applied: 'none' as const, engineBuild: null };
   const catalogPreset = preset && typeof preset === 'object' && !Array.isArray(preset) ? preset as Record<string, unknown> : {};
@@ -840,6 +840,7 @@ async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown
     catalogPreset,
     key,
     value === undefined ? null : value,
+    thinking,
   );
 }
 /** What the router reports about one model's template (its chat_template_caps). */

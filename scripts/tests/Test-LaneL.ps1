@@ -200,6 +200,13 @@ try {
     $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
     $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
     if ($fast -match 'reasoning-effort = low') { Pass 'thinking on keeps the effort' } else { Fail 'thinking on keeps the effort' $fast }
+    # A budget-method recipe keeps reasoning on and ends thinking with a zero limit.
+    $catalog.recipes[0] | Add-Member -NotePropertyName thinking -NotePropertyValue ([pscustomobject]@{ toggle = $true; off = 'budget' })
+    @{ 'qwen4-35b-a3b-fast' = @{ 'reasoning' = 'off' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'overrides.json') -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $fast = ($ini -split '\[qwen4-35b-a3b-fast\]')[1]
+    if ($fast -match 'reasoning = on' -and $fast -match 'reasoning-budget = 0' -and $fast -notmatch 'reasoning-effort') { Pass 'thinking off uses a zero limit for budget recipes' } else { Fail 'thinking off uses a zero limit for budget recipes' $fast }
 } catch {
     Fail 'thinking off drops the effort' $_.Exception.Message
 } finally {

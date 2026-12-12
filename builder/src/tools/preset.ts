@@ -104,11 +104,15 @@ function sameIniValue(ini: string, value: unknown): boolean {
  * Entries the presets writer emits for one recipe: the catalog preset first, then
  * overrides replacing the same key or appending new ones. When the effective reasoning
  * is off, reasoning-effort is left out: the engine answers HTTP 500 to thinking off
- * next to an effort. Mirrors Get-RecipePresetEntries in scripts/common.ps1.
+ * next to an effort. A recipe whose catalog thinking block says off "budget" cannot
+ * switch thinking off at all: reasoning stays on, thinking ends at once with a zero
+ * token limit, and the effort is dropped. Mirrors Get-RecipePresetEntries in
+ * scripts/common.ps1.
  */
 export function effectivePresetEntries(
   catalogPreset: Record<string, unknown>,
   overrides: Record<string, unknown>,
+  thinking?: { off?: unknown },
 ): [string, unknown][] {
   const entries: [string, unknown][] = [];
   const written = new Set<string>();
@@ -121,7 +125,14 @@ export function effectivePresetEntries(
     entries.push([name, value]);
   }
   const reasoning = entries.find(([name]) => name === 'reasoning')?.[1];
-  if (reasoning === 'off') return entries.filter(([name]) => name !== 'reasoning-effort');
+  if (reasoning === 'off') {
+    if (thinking?.off === 'budget') {
+      const kept = entries.filter(([name]) => name !== 'reasoning-effort' && name !== 'reasoning' && name !== 'reasoning-budget');
+      kept.push(['reasoning', 'on'], ['reasoning-budget', 0]);
+      return kept;
+    }
+    return entries.filter(([name]) => name !== 'reasoning-effort');
+  }
   return entries;
 }
 
@@ -143,12 +154,15 @@ export function overridesDifferFromIni(settings: Settings = loadSettings()): boo
     const values = overrides[recipeId];
     if (!isPlain(values)) return true;
     let catalogPreset: Record<string, unknown>;
+    let thinking: { off?: unknown } | undefined;
     try {
-      catalogPreset = getRecipe(recipeId, settings).preset as Record<string, unknown>;
+      const recipe = getRecipe(recipeId, settings);
+      catalogPreset = recipe.preset as Record<string, unknown>;
+      thinking = recipe.thinking;
     } catch {
       return true;
     }
-    const expected = new Map(effectivePresetEntries(catalogPreset, values));
+    const expected = new Map(effectivePresetEntries(catalogPreset, values, thinking));
     const section = sections[recipeId] ?? {};
     for (const key of Object.keys(values)) {
       // The writer leaves this out (an effort next to thinking off): not a difference.
@@ -158,7 +172,7 @@ export function overridesDifferFromIni(settings: Settings = loadSettings()): boo
       if (!(key in section) || !sameIniValue(section[key], value)) return true;
     }
     // The writer never emits an effort next to thinking off, so one in the file is stale.
-    if (expected.get('reasoning') === 'off' && 'reasoning-effort' in section) return true;
+    if (!expected.has('reasoning-effort') && 'reasoning-effort' in section) return true;
   }
   return false;
 }

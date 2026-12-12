@@ -79,6 +79,13 @@ describe('main-process setting validation', () => {
     await expect(saveModelSetting(deps, 'tiny', {}, 'temp', 1)).resolves.toMatchObject({ ok: false });
     expect(() => readRecipeOverrides(deps.repoRoot, 'tiny')).toThrow(/not valid JSON/);
   });
+  it('says what a budget-method off does', async () => {
+    const deps = stubDeps();
+    const result = await saveModelSetting(deps, 'tiny', { reasoning: 'on' }, 'reasoning', 'off', { toggle: true, off: 'budget' });
+    expect(result.ok).toBe(true);
+    expect(result.detail).toMatch(/thinking ends at once/);
+    expect(readRecipeOverrides(deps.repoRoot, 'tiny')).toEqual({ reasoning: 'off' });
+  });
   it('reloads presets without reloading a model that is not loaded', async () => {
     const deps = stubDeps({ routerModels: async () => [{ id: 'tiny', state: 'unloaded' }] });
     const result = await saveModelSetting(deps, 'tiny', {}, 'temp', 0.5);

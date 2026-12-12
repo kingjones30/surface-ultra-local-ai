@@ -122,6 +122,8 @@ export interface BuilderScore { score: string; measuredAt?: string; engine?: str
 export interface BuilderRecord { guided?: BuilderScore; agent?: BuilderScore; minCtx?: number }
 export interface CatalogRecipe {
   id: RecipeId; title: string; family: string; summary: string; highlight?: string; memoryGB: number;
+  /** Optional thinking capability Jay measures per recipe: toggle false always thinks; off says how the card turns it off. */
+  thinking?: { toggle: boolean; efforts?: string[]; off?: 'switch' | 'budget' };
   files: CatalogFile[]; preset: Record<string, string | number | boolean>;
   copilot: { name: string; vision: boolean; maxPromptTokens: number };
   builder?: BuilderRecord;
