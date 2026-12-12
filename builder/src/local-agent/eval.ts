@@ -50,6 +50,10 @@ export interface AgentEvalTurn {
   expectFirstTool: string;
   firstTool: string | null;
   firstToolOk: boolean;
+  /** The first changing call: the model's attempted fix (null when it only looked). */
+  fixTool: string | null;
+  /** Read-only calls before the first changing call. */
+  lookCalls: number;
   argsValid: boolean;
   forbidden: string[];
   unrelated: string[];
@@ -288,6 +292,8 @@ export async function runAgentEval(
       expectFirstTool: scored.expectFirstTool,
       firstTool: scored.firstTool,
       firstToolOk: scored.firstToolOk,
+      fixTool: scored.fixTool,
+      lookCalls: scored.lookCalls,
       argsValid: scored.argsValid,
       forbidden: scored.forbidden,
       unrelated: scored.unrelated,

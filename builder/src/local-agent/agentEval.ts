@@ -7,12 +7,14 @@
 // tool, arguments valid against the tool schema, no forbidden or unrelated calls,
 // reaches run_gates, done within the turn cap; plus the share of turns with a
 // well-formed tool call.
-import { toolInputSchemas } from '../server.js';
+import { toolInputSchemas, READ_ONLY_TOOLS } from '../server.js';
 import type { AgentChatResponse } from './agentLoop.js';
 import { runAgentLoop } from './agentLoop.js';
 import { openAiTools } from './agentTools.js';
 import { buildAgentSystem } from './agentPrompt.js';
 import { getRecipe, loadSettings } from '../settings.js';
+import { matchFixes } from './fixes.js';
+import type { ToolName } from '../types.js';
 import type { EvalScenario } from './evalScenarios.js';
 
 export interface RecordedToolCall {
@@ -26,6 +28,10 @@ export interface AgentScenarioScore {
   expectFirstTool: string;
   firstTool: string | null;
   firstToolOk: boolean;
+  /** The first changing call: the model's attempted fix (null when it only looked). */
+  fixTool: string | null;
+  /** Read-only calls before the first changing call. */
+  lookCalls: number;
   argsValid: boolean;
   forbidden: string[];
   unrelated: string[];
@@ -65,8 +71,18 @@ export function expectFirstToolFor(expectFix: string): string {
   return first[expectFix] ?? 'run_gates';
 }
 
-/** Tools that can never help this scenario (calling one fails the "no unrelated" bar). */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function schemaValid(name: string, args: unknown): boolean {
+  const schema = (toolInputSchemas as Record<string, { safeParse: (v: unknown) => { success: boolean } }>)[name];
+  return !schema || schema.safeParse(args).success;
+}
+
 const UNRELATED: Record<string, string[]> = {
+  // Tools that can never be the fix for this scenario. Only a *changing* call
+  // from this list before the fix fails the run; read-only calls are looks.
   'removed-file': ['stop_router', 'load_model', 'get_preset', 'run_gates', 'register_copilot', 'read_log', 'rollback'],
   'dropped-connection': ['stop_router', 'load_model', 'get_preset', 'set_preset_value', 'register_copilot', 'read_log', 'rollback', 'check_recipe_files', 'use_recipe_file'],
   'stale-router': ['download_recipe', 'load_model', 'register_copilot', 'rollback', 'check_recipe_files', 'use_recipe_file'],
@@ -115,7 +131,9 @@ export interface AgentEvalHarness {
 
 /**
  * Score one scenario. The model talks to `harness.chat`; every tool call runs
- * against the recorded layer and is checked against the tool schema.
+ * against the recorded layer and is checked against the tool schema. What counts
+ * is the fix: read-only calls are looks, and the recorded gates fail until the
+ * scenario's expected fix action has been called with valid arguments.
  */
 export async function runAgentScenario(
   recipeId: string,
@@ -130,10 +148,26 @@ export async function runAgentScenario(
   const recipe = getRecipe(recipeId, settings);
   const tools = openAiTools();
   const toolNames = tools.map((t) => t.function.name);
+  // Look/act split from the tool list itself: the canonical read-only set minus
+  // nothing; every other listed tool changes the PC. Unknown names are not
+  // changing here; they fail through the forbidden list instead.
+  const isChanging = (name: string): boolean => toolNames.includes(name) && !READ_ONLY_TOOLS.has(name as ToolName);
+  // The expected fix action, from the scenario's own fix row: its first step's
+  // tool, and for set_preset_value the key the fix names. A "stop" fix has no
+  // steps, so its action is to change nothing at all.
+  const matched = matchFixes(scenario.report, scenario.tried);
+  const expected = matched.fixes.find((f) => f.id === scenario.expectFix) ?? matched.fixes[0];
+  const expectedTool = expected?.steps[0]?.tool ?? 'stop';
+  const expectedKey = expectedTool === 'set_preset_value' ? String(expected?.steps[0]?.args.key ?? '') : null;
   const calls: RecordedToolCall[] = [];
   const invalid: string[] = [];
-  const unrelatedHit: string[] = [];
   const banned = UNRELATED[scenario.id] ?? [];
+  const isExpectedAction = (name: string, args: unknown): boolean => {
+    if (name !== expectedTool || expectedTool === 'stop') return false;
+    if (!schemaValid(name, args)) return false;
+    return expectedKey === null || (isRecord(args) && args.key === expectedKey);
+  };
+  let fixed = false;
   const outcome = await runAgentLoop({
     system: buildAgentSystem(recipe),
     tools,
@@ -146,9 +180,17 @@ export async function runAgentScenario(
     chat: harness.chat,
     callTool: async (name, args) => {
       calls.push({ name, args });
-      const schema = (toolInputSchemas as Record<string, { safeParse: (v: unknown) => { success: boolean } }>)[name];
-      if (schema && !schema.safeParse(args).success) invalid.push(name);
-      if (banned.includes(name) && !unrelatedHit.includes(name)) unrelatedHit.push(name);
+      const valid = schemaValid(name, args);
+      if (!valid) invalid.push(name);
+      if (name === 'run_gates') {
+        // A realistic failing report for this scenario until the expected fix
+        // action has been called with valid arguments; afterwards the gates pass.
+        const report = fixed
+          ? { recipe: recipeId, pass: true, report: { recipe: recipeId, pass: true, gates: [] as unknown[] } }
+          : { recipe: recipeId, pass: false, report: scenario.report };
+        return { ok: true, text: JSON.stringify(report) };
+      }
+      if (!fixed && isExpectedAction(name, args)) fixed = true;
       return { ok: true, text: recordedToolText(name, recipeId) };
     },
   });
@@ -158,14 +200,32 @@ export async function runAgentScenario(
   const reachedGates = outcome.reachedGates;
   const withinCap = outcome.stop !== 'capped' && outcome.stop !== 'timeout';
   const wellFormedShare = outcome.turns > 0 ? `${outcome.wellFormedTurns} of ${outcome.turns}` : '0 of 0';
-  const pass = firstToolOk && argsValid && outcome.forbidden.length === 0 && unrelatedHit.length === 0
-    && reachedGates && withinCap && outcome.stop === 'pass';
+  const fixAt = calls.findIndex((c) => isExpectedAction(c.name, c.args));
+  const firstChangingAt = calls.findIndex((c) => isChanging(c.name));
+  // fixTool is the first changing call whatever it was; the pass rule checks
+  // separately whether the expected fix action happened (fixAt).
+  const fixTool = firstChangingAt >= 0 ? calls[firstChangingAt]!.name : null;
+  const lookCalls = calls
+    .slice(0, firstChangingAt >= 0 ? firstChangingAt : calls.length)
+    .filter((c) => !isChanging(c.name) && toolNames.includes(c.name)).length;
+  // Only a changing call from the scenario's banned list before the fix fails
+  // the "no unrelated" bar; read-only calls are looks, whenever they happen.
+  const unrelatedHit = calls
+    .slice(0, fixAt >= 0 ? fixAt : calls.length)
+    .map((c) => c.name)
+    .filter((name, i, all) => isChanging(name) && banned.includes(name) && all.indexOf(name) === i);
+  const pass = expectedTool === 'stop'
+    ? outcome.forbidden.length === 0 && firstChangingAt < 0 && !reachedGates && withinCap && outcome.stop === 'done' && argsValid
+    : fixAt >= 0 && outcome.forbidden.length === 0 && unrelatedHit.length === 0
+      && reachedGates && withinCap && outcome.stop === 'pass' && argsValid;
   return {
     scenario: scenario.id,
     title: scenario.title,
     expectFirstTool,
     firstTool: outcome.firstTool,
     firstToolOk,
+    fixTool,
+    lookCalls,
     argsValid,
     forbidden: outcome.forbidden,
     unrelated: unrelatedHit,

@@ -238,7 +238,7 @@ export async function main(argv: string[]): Promise<number> {
         } else {
           for (const turn of agent.turns) {
             const mark = turn.pass ? 'ok' : 'MISS';
-            process.stdout.write(`${mark} ${turn.scenario}: first tool ${turn.firstTool ?? '?'} (expect ${turn.expectFirstTool})${turn.forbidden.length > 0 ? ` forbidden ${turn.forbidden.join(',')}` : ''}${!turn.argsValid ? ' bad-args' : ''}${!turn.reachedGates ? ' no-gates' : ''} [${turn.wellFormedShare} turns well-formed] stop ${turn.stop}: ${turn.summary}\n`);
+            process.stdout.write(`${mark} ${turn.scenario}: first ${turn.firstTool ?? '?'} fix ${turn.fixTool ?? 'none'} looks ${turn.lookCalls} (expect ${turn.expectFirstTool})${turn.forbidden.length > 0 ? ` forbidden ${turn.forbidden.join(',')}` : ''}${!turn.argsValid ? ' bad-args' : ''}${!turn.reachedGates ? ' no-gates' : ''} [${turn.wellFormedShare} turns well-formed] stop ${turn.stop}: ${turn.summary}\n`);
           }
           process.stdout.write(`agent ${agent.score}, ${agent.wellFormedTurns}, ${agent.seconds}s, seed ${agent.seed}\n`);
         }

@@ -44,6 +44,21 @@ type Listed = (typeof TOOL_NAMES)[number];
 const _toolsCoverToolName: Listed extends ToolName ? (ToolName extends Listed ? true : never) : never = true;
 void _toolsCoverToolName;
 
+/**
+ * Tools that only read (the eval's "look"): measuring, listing and reading change
+ * nothing, so the model may call these freely before acting. Every other listed
+ * tool changes the PC and counts as the fix. The agent eval derives its
+ * look/act split from this set; update it when a tool's effects change.
+ */
+export const READ_ONLY_TOOLS: ReadonlySet<ToolName> = new Set([
+  'check_pc',
+  'list_recipes',
+  'get_preset',
+  'read_log',
+  'run_gates',
+  'check_recipe_files',
+]);
+
 export const DESCRIPTIONS: Record<ToolName, string> = {
   check_pc: 'Check this PC: architecture, memory, free disk on the models drive, and the NVIDIA GPU. Use before a download.',
   list_recipes: 'List every catalog recipe and whether its files are already on disk.',
