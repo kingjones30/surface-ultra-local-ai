@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { localProviderForRecipe, runCopilot, type CopilotRunResult } from '../copilot/driver.js';
+import { localProviderForRecipe, runCopilot, withToolsReachedCheck, type CopilotRunResult } from '../copilot/driver.js';
 import { buildPrompt } from '../copilot/prompt.js';
 import { runGates } from '../gates/index.js';
 import { journalHead, rollback, setRollbackFloor } from '../journal.js';
@@ -169,7 +169,7 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
       }
       const broker = await startHttpBroker();
       try {
-        return await runContainedCopilot({
+        const result = await runContainedCopilot({
           cwd,
           model: request.model,
           prompt,
@@ -178,6 +178,7 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
           broker: { url: broker.url, token: broker.token, port: broker.port },
           routerPort: settings.routerPort,
         });
+        return withToolsReachedCheck(result, broker.mcpRequests());
       } finally {
         await broker.close();
       }
