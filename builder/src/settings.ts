@@ -65,6 +65,11 @@ export function catalogPathFor(root: string): string {
   return path.join(root, 'recipes', 'catalog.json');
 }
 
+/** A bad value in config/settings.json (or its SURFACE_ULTRA_<NAME> override) falls back to the default with a warning naming it, instead of failing later with a confusing fetch error. */
+function warnBad(name: string, value: unknown, fallback: unknown): void {
+  console.warn(`[surface-ultra] ${name} '${String(value)}' is not valid, so ${String(fallback)} is used.`);
+}
+
 export function loadSettings(): Settings {
   const root = repoRoot();
   const values: Record<string, string | number> = {
@@ -86,8 +91,13 @@ export function loadSettings(): Settings {
     const env = process.env[`SURFACE_ULTRA_${k.toUpperCase()}`];
     if (env && env.trim()) values[k] = env;
   }
-  const listen = String(values.ListenAddress);
-  const port = Number(values.RouterPort);
+  const listenRaw = String(values.ListenAddress);
+  const listen = listenRaw.trim() ? listenRaw : '127.0.0.1';
+  if (!listenRaw.trim()) warnBad('ListenAddress', values.ListenAddress, listen);
+  let port = Number(values.RouterPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { warnBad('RouterPort', values.RouterPort, 9930); port = 9930; }
+  let servicesPort = Number(values.ServicesPort);
+  if (!Number.isInteger(servicesPort) || servicesPort < 1 || servicesPort > 65535) { warnBad('ServicesPort', values.ServicesPort, 9940); servicesPort = 9940; }
   return {
     repoRoot: root,
     modelsDir: abs(String(values.ModelsDir), root),
@@ -95,7 +105,7 @@ export function loadSettings(): Settings {
     routerPort: port,
     listenAddress: listen,
     servicesDir: abs(String(values.ServicesDir), root),
-    servicesPort: Number(values.ServicesPort),
+    servicesPort,
     configDir: path.join(root, 'config'),
     catalogPath: catalogPathFor(root),
     overridesPath: path.join(root, 'config', 'overrides.json'),
