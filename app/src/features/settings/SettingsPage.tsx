@@ -3,7 +3,7 @@ import { invoke, preview, type Brand, type Settings, type UpdateState } from '..
 import { settingsCopy } from '../../copy/settings';
 import { Button } from '../../components/Button';
 import { SectionHeader } from '../../components/Card';
-import { Field, Segmented, Select, Tabs, TextInput } from '../../components/Controls';
+import { Field, Segmented, Select, Switch, Tabs, TextInput } from '../../components/Controls';
 
 export function SettingsPage({ settings, setSettings, brand }: { settings: Settings; setSettings: (s: Settings) => void; brand: Brand }) {
   const [msg, setMsg] = useState('');
@@ -53,6 +53,9 @@ export function SettingsPage({ settings, setSettings, brand }: { settings: Setti
           <Field label={settingsCopy.engineFolder}><TextInput value={settings.engineDir} onChange={(e) => setSettings({ ...settings, engineDir: e.target.value })} /></Field>
           <Field label={settingsCopy.theme}>
             <Segmented label={settingsCopy.theme} value={settings.theme} onChange={(theme) => save({ ...settings, theme })} options={[{ value: 'dark', label: settingsCopy.dark }, { value: 'light', label: settingsCopy.light }]} />
+          </Field>
+          <Field label={settingsCopy.keepInTray} note={settingsCopy.keepInTrayNote}>
+            <Switch label={settingsCopy.keepInTray} checked={settings.keepInTray} onChange={(keepInTray) => save({ ...settings, keepInTray })} />
           </Field>
           <div><Button variant="primary" onClick={() => save(settings)}>{settingsCopy.save}</Button></div>
           {msg && <p>{msg}</p>}

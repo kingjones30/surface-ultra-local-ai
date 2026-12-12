@@ -4,6 +4,7 @@ import { cspFor } from './csp';
 import { createHost } from './host';
 import { registerAll } from './features/registry';
 import { externalOpenAllowed, navigationAllowed, permissionGranted, type NavOptions } from './windowPolicy';
+import { installTray, markTrayQuitting, trayQuitting } from './tray';
 
 // One copy at a time. A second launch (Start menu, desktop icon, a double click) brings the open window forward and
 // ends before it creates anything, so two copies never run two update checks, two installs or two routers.
@@ -15,8 +16,9 @@ function showOpenWindow() {
   const win = BrowserWindow.getAllWindows()[0];
   if (!win) return;
   if (win.isMinimized()) win.restore();
-  // A window that is not shown yet shows itself on ready-to-show.
-  if (win.isVisible()) win.focus();
+  // A window hidden in the tray comes back; a visible one just takes focus.
+  if (!win.isVisible()) win.show();
+  win.focus();
 }
 
 function start() {
@@ -41,10 +43,11 @@ function start() {
       });
     });
     createWindow(host);
+    installTray(host, showOpenWindow);
     host.onReady();
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => host.stopTracked());
+  app.on('before-quit', () => { markTrayQuitting(); host.stopTracked(); });
   // A normal quit (exit code 0) installs a downloaded, accepted update silently, as electron-updater's own
   // install-on-quit would, but only after this app's checks (host.installUpdateOnQuit).
   app.on('quit', (_event, exitCode) => { if (exitCode === 0) host.installUpdateOnQuit(); });
@@ -77,6 +80,14 @@ function createWindow(host: ReturnType<typeof createHost>) {
   win.webContents.on('will-navigate', blockNavigation);
   win.webContents.on('will-redirect', blockNavigation);
   host.attachWindow(win);
+  // With "Keep running in the tray" on (the default), closing hides the window and the
+  // tray icon keeps the engine controls at hand. Off, closing quits as before.
+  win.on('close', (event) => {
+    if (!trayQuitting() && host.loadSettings().keepInTray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   win.once('ready-to-show', () => win.show());
   if (!app.isPackaged) win.loadURL('http://127.0.0.1:5173'); else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
