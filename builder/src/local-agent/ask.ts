@@ -11,7 +11,11 @@ import { executeContained } from '../mxc/runtime.js';
 import { windowsCommand } from '../mxc/command-line.js';
 import { cleanupCopilotDirs, containerEnvironment, prepareCopilotDirs } from '../mxc/home.js';
 import { startFilterProxy } from '../mxc/filter-proxy.js';
-import { resolveEgressCidrs, COPILOT_EGRESS_HOSTS } from '../mxc/hosts.js';
+
+/** A local build needs no internet: the local proxy starts with no egress pins. */
+export function localProxyPins(): Record<string, readonly string[]> {
+  return {};
+}
 
 /**
  * Reads one JSON object from stdin and asks the router for one constrained answer.
@@ -32,7 +36,7 @@ export const ASK_SCRIPT = [
   'let u;',
   "try{u=new URL(s.baseUrl+'/chat/completions')}catch(e){process.stderr.write('ASK:bad input');process.exit(2);return}",
   'const lib=u.protocol===\'https:\'?https:http;',
-  'const body=JSON.stringify({model:s.model,messages:[{role:\'user\',content:s.prompt}],temperature:0,max_tokens:s.maxTokens||200,response_format:s.schema,stream:false});',
+  'const body=JSON.stringify({model:s.model,messages:[{role:\'user\',content:s.prompt}],temperature:0,max_tokens:s.maxTokens||200,response_format:s.schema,stream:false,reasoning_effort:s.reasoningEffort||\'none\',chat_template_kwargs:{enable_thinking:s.enableThinking===true}});',
   'const req=lib.request({hostname:u.hostname,port:u.port||80,path:u.pathname+(u.search||\'\'),method:\'POST\',headers:{\'content-type\':\'application/json\',\'content-length\':Buffer.byteLength(body)},timeout:120000},(res)=>{',
   "let out='';",
   "res.on('data',(c)=>{out+=c});",
@@ -54,6 +58,9 @@ export interface AskPayload {
   prompt: string;
   maxTokens: number;
   schema: Record<string, unknown>;
+  /** Guided picks: thinking off. Defaults to 'none' / false when omitted. */
+  reasoningEffort?: string;
+  enableThinking?: boolean;
 }
 
 export interface AskResult {
@@ -129,6 +136,9 @@ export interface ContainedAskRequest {
   timeoutMs: number;
   brokerPort: number;
   routerPort: number;
+  /** Guided picks: thinking off. Defaults to 'none' / false when omitted. */
+  reasoningEffort?: string;
+  enableThinking?: boolean;
 }
 
 function askError(stdout: string, stderr: string, timedOut: boolean, exitCode: number | null): string | undefined {
@@ -150,11 +160,11 @@ export async function runContainedAsk(request: ContainedAskRequest): Promise<Ask
     return { stdout: '', stderr: '', exitCode: null, timedOut: true, error: 'No time left in the build budget' };
   }
   const agentDir = path.resolve(request.cwd);
-  const resolved = await resolveEgressCidrs(COPILOT_EGRESS_HOSTS);
+  // No egress pins: a local build must not reach the internet at all.
   const proxy = await startFilterProxy({
     brokerPort: request.brokerPort,
     routerPort: request.routerPort,
-    pins: resolved.pins,
+    pins: localProxyPins(),
   });
   let dirs: ReturnType<typeof prepareCopilotDirs> | undefined;
   try {
@@ -169,6 +179,8 @@ export async function runContainedAsk(request: ContainedAskRequest): Promise<Ask
       prompt: request.prompt,
       maxTokens: request.maxTokens,
       schema: request.schema,
+      reasoningEffort: request.reasoningEffort ?? 'none',
+      enableThinking: request.enableThinking ?? false,
     });
     const outcome = await executeContained({
       command: askCommand(process.execPath),

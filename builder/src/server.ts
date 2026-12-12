@@ -100,6 +100,13 @@ export const toolInputSchemas = {
   }).strict(),
 } satisfies Record<ToolName, z.ZodTypeAny>;
 
+/** The exact tool list this MCP server advertises, for the local agent loop. */
+export interface AdvertisedTool { name: ToolName; description: string; schema: z.ZodTypeAny }
+
+export function listAdvertisedTools(): AdvertisedTool[] {
+  return TOOL_NAMES.map((name) => ({ name, description: DESCRIPTIONS[name], schema: toolInputSchemas[name] }));
+}
+
 function toolResult(value: unknown) {
   return { content: [{ type: 'text' as const, text: redactToolOutput(JSON.stringify(value, null, 2)) }] };
 }

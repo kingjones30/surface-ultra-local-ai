@@ -138,10 +138,15 @@ export interface BuildOptions {
   model: string;
   /**
    * Local builder model: an installed recipe that already passes its gates. When set,
-   * the local agent (a 12B-friendly menu protocol) repairs failures instead of Copilot;
-   * `model` is then unused.
+   * the local agent repairs failures instead of Copilot; `model` is then unused.
    */
   builderModel?: string;
+  /**
+   * Which local protocol to use with `builderModel`: `agent` (the same tools Copilot
+   * gets), `guided` (one small question at a time), or `auto` (agent when the builder
+   * recipe's catalog record says agent is verified, else guided). Default `auto`.
+   */
+  builderMode?: 'agent' | 'guided' | 'auto';
   maxAttempts: number;      // per failing gate set, default 5
   timeBudgetMin: number;    // whole build, default 90
   registerCopilot: boolean; // run the copilot gate + register at the end, default true
