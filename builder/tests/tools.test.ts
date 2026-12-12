@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readJournal } from '../src/journal.js';
 import { getRecipe, loadSettings } from '../src/settings.js';
 import { checkPc, describeEngine, modelBudgetGB, parseNvidiaSmiCsv } from '../src/tools/check-pc.js';
-import { overridesDifferFromIni, getPreset, setPresetValue } from '../src/tools/preset.js';
+import { overridesDifferFromIni, effectivePresetEntries, getPreset, setPresetValue } from '../src/tools/preset.js';
 import { readLog } from '../src/tools/read-log.js';
 import { downloadRecipe, listRecipes } from '../src/tools/recipes.js';
 import { backupFileFromOutput, newestBackupSince } from '../src/tools/register-copilot.js';
@@ -174,6 +174,75 @@ describe('overrides compared with the ini', () => {
     fs.writeFileSync(settings.overridesPath, '{', 'utf8');
     expect(overridesDifferFromIni()).toBe(true);
   });
+
+  it('leaves reasoning-effort out of the written preset when thinking is off', () => {
+    const settings = loadSettings();
+    // The real Qwen4 fast preset: thinking on with a low effort.
+    const recipe = getRecipe('qwen4-35b-a3b-fast', settings);
+    expect(recipe.preset['reasoning']).toBe('on');
+    expect(recipe.preset['reasoning-effort']).toBe('low');
+    const preset = recipe.preset as Record<string, unknown>;
+    const off = new Map(effectivePresetEntries(preset, { reasoning: 'off' }));
+    expect(off.get('reasoning')).toBe('off');
+    expect(off.has('reasoning-effort')).toBe(false);
+    const overrideOnly = new Map(effectivePresetEntries({ reasoning: 'off' }, { 'reasoning-effort': 'low' }));
+    expect(overrideOnly.has('reasoning-effort')).toBe(false);
+    const on = new Map(effectivePresetEntries(preset, { temp: 0.5 }));
+    expect(on.get('reasoning-effort')).toBe('low');
+  });
+
+  it('matches a presets file the writer produced for thinking off', () => {
+    const settings = loadSettings();
+    fs.writeFileSync(settings.overridesPath, JSON.stringify({
+      'qwen4-35b-a3b-fast': { reasoning: 'off', 'reasoning-effort': 'low' },
+    }) + '\n', 'utf8');
+    const ini = path.join(settings.configDir, 'local-models.ini');
+    fs.writeFileSync(ini, '[qwen4-35b-a3b-fast]\nreasoning = off\n', 'utf8');
+    expect(overridesDifferFromIni()).toBe(false);
+    // A stale effort next to thinking off still needs a rewrite.
+    fs.writeFileSync(ini, '[qwen4-35b-a3b-fast]\nreasoning = off\nreasoning-effort = low\n', 'utf8');
+    expect(overridesDifferFromIni()).toBe(true);
+  });
+
+  it('turns thinking off through a zero token limit for budget recipes', () => {
+    const preset = { reasoning: 'on', 'reasoning-effort': 'low' } as Record<string, unknown>;
+    const off = new Map(effectivePresetEntries(preset, { reasoning: 'off' }, { off: 'budget' }));
+    expect(off.get('reasoning')).toBe('on');
+    expect(off.get('reasoning-budget')).toBe(0);
+    expect(off.has('reasoning-effort')).toBe(false);
+    const settings = loadSettings();
+    fs.writeFileSync(path.join(root, 'recipes', 'catalog.json'), JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'budget-off-model',
+        files: [{ role: 'model', saveAs: 'b.bin' }],
+        preset: { reasoning: 'on', 'reasoning-effort': 'low' },
+        thinking: { toggle: true, efforts: ['low'], off: 'budget' },
+        copilot: { name: 'B', vision: false, maxPromptTokens: 1 },
+      }],
+    }), 'utf8');
+    fs.writeFileSync(settings.overridesPath, JSON.stringify({ 'budget-off-model': { reasoning: 'off' } }) + '\n', 'utf8');
+    const ini = path.join(settings.configDir, 'local-models.ini');
+    fs.writeFileSync(ini, '[budget-off-model]\nreasoning = on\nreasoning-budget = 0\n', 'utf8');
+    expect(overridesDifferFromIni()).toBe(false);
+    fs.writeFileSync(ini, '[budget-off-model]\nreasoning = off\nreasoning-effort = low\n', 'utf8');
+    expect(overridesDifferFromIni()).toBe(true);
+  });
+
+  it('never writes a zero thinking limit for recipes that ignore it', () => {
+    const preset = { reasoning: 'on', 'reasoning-effort': 'low' } as Record<string, unknown>;
+    // An override of 0 becomes no limit.
+    const dropped = new Map(effectivePresetEntries(preset, { 'reasoning-budget': 0 }, { off: 'switch', zeroLimit: false }));
+    expect(dropped.has('reasoning-budget')).toBe(false);
+    expect(dropped.get('reasoning')).toBe('on');
+    // A catalog 0 goes the same way, while other budgets pass through.
+    const catalogZero = new Map(effectivePresetEntries({ ...preset, 'reasoning-budget': 0 }, {}, { zeroLimit: false }));
+    expect(catalogZero.has('reasoning-budget')).toBe(false);
+    const small = new Map(effectivePresetEntries(preset, { 'reasoning-budget': 31 }, { zeroLimit: false }));
+    expect(small.get('reasoning-budget')).toBe(31);
+    const kept = new Map(effectivePresetEntries(preset, { 'reasoning-budget': 0 }, { off: 'switch' }));
+    expect(kept.get('reasoning-budget')).toBe(0);
+  });
 });
 
 describe('recipes, logs, and load', () => {
@@ -231,10 +300,24 @@ describe('recipes, logs, and load', () => {
       ['present-recipe', false],
       ['missing-recipe', false],
     ]);
-    fs.writeFileSync(path.join(root, 'models', 'present.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'present.bin'), 'x', 'utf8');
     const listed = listRecipes();
     expect(listed.find((recipe) => recipe.id === 'present-recipe')?.filesPresent).toBe(true);
     expect(listed.find((recipe) => recipe.id === 'missing-recipe')?.filesPresent).toBe(false);
+    fs.writeFileSync(path.join(root, 'models', 'present.bin'), 'xy', 'utf8');
+    expect(listRecipes().find((recipe) => recipe.id === 'present-recipe')?.filesPresent).toBe(false);
+  });
+
+  it('ignores a live catalog that lost its shape', () => {
+    const bundled = path.join(root, 'recipes', 'catalog.json');
+    const live = path.join(root, 'config', 'live-catalog.json');
+    fs.writeFileSync(live, JSON.stringify({ recipes: [{ id: 'broken', files: [] }] }), 'utf8');
+    expect(loadSettings().catalogPath).toBe(bundled);
+    fs.writeFileSync(live, 'not json', 'utf8');
+    expect(loadSettings().catalogPath).toBe(bundled);
+    fs.copyFileSync(bundled, live);
+    expect(loadSettings().catalogPath).toBe(live);
+    expect(() => getRecipe('no-such-recipe' as never, loadSettings())).toThrow(/in config\/live-catalog\.json/);
   });
 
   it('does not journal a download, and an unknown recipe never starts the script', async () => {
@@ -340,8 +423,7 @@ describe('recipes, logs, and load', () => {
     expect(staleReads).toBeGreaterThanOrEqual(2);
   });
 
-  it('calls the gate harness for a known recipe', async () => {
-    // The temp repo used by these tests has no standards/ folder, so reaching the real harness shows up as its
+  it('calls the gate harness for a known recipe', async () => {    // The temp repo used by these tests has no standards/ folder, so reaching the real harness shows up as its
     // "Standard not found" error: proof the tool delegates to runGates() instead of judging anything itself.
     await expect(runGatesTool('inkling-2-mini-fast')).rejects.toThrow(/Standard not found/);
   });
@@ -477,6 +559,79 @@ describe('powershell scripts', () => {
     expect(presentAgain).toMatch(/ctx-size = 131072(\.0)?/);
     expect(presentAgain).toMatch(/temp = 1(\.0)?/);
     expect(presentAgain).not.toMatch(/flash-attn/);
+  }, 40_000);
+
+  it('writes thinking off without the effort to local-models.ini', async () => {
+    // The real Qwen4 fast preset: thinking on with a low effort.
+    fs.writeFileSync(path.join(root, 'recipes', 'catalog.json'), JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'qwen4-35b-a3b-fast',
+        files: [{ role: 'model', saveAs: 'qwen4.bin' }],
+        preset: { 'ctx-size': 262144, reasoning: 'on', 'reasoning-effort': 'low', temp: 1 },
+      }],
+    }), 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'qwen4.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'config', 'overrides.json'), JSON.stringify({
+      'qwen4-35b-a3b-fast': { reasoning: 'off' },
+    }), 'utf8');
+
+    const first = await runIni(root);
+    expect(first.code).toBe(0);
+    const iniPath = path.join(root, 'config', 'local-models.ini');
+    const ini = fs.readFileSync(iniPath, 'ascii');
+    expect(ini).toMatch(/reasoning = off/);
+    expect(ini).not.toMatch(/reasoning-effort/);
+  }, 40_000);
+
+  it('writes thinking off through a zero token limit for budget recipes', async () => {
+    fs.writeFileSync(path.join(root, 'recipes', 'catalog.json'), JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'qwen4-35b-a3b-fast',
+        files: [{ role: 'model', saveAs: 'qwen4.bin' }],
+        preset: { 'ctx-size': 262144, reasoning: 'on', 'reasoning-effort': 'low' },
+        thinking: { toggle: true, efforts: ['low', 'high', 'xhigh'], off: 'budget' },
+      }],
+    }), 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'qwen4.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'config', 'overrides.json'), JSON.stringify({
+      'qwen4-35b-a3b-fast': { reasoning: 'off' },
+    }), 'utf8');
+
+    const first = await runIni(root);
+    expect(first.code).toBe(0);
+    const iniPath = path.join(root, 'config', 'local-models.ini');
+    const ini = fs.readFileSync(iniPath, 'ascii');
+    expect(ini).toMatch(/reasoning = on/);
+    expect(ini).toMatch(/reasoning-budget = 0/);
+    expect(ini).not.toMatch(/reasoning-effort/);
+  }, 40_000);
+
+  it('writes no zero thinking limit for recipes that ignore it', async () => {
+    // The real Inkling fast preset with an override of 0: the writer drops it and says so.
+    fs.writeFileSync(path.join(root, 'recipes', 'catalog.json'), JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'inkling-2-mini-fast',
+        files: [{ role: 'model', saveAs: 'inkling.bin' }],
+        preset: { 'ctx-size': 131072, reasoning: 'on', temp: 1 },
+        thinking: { toggle: false, zeroLimit: false },
+      }],
+    }), 'utf8');
+    fs.writeFileSync(path.join(root, 'models', 'inkling.bin'), '', 'utf8');
+    fs.writeFileSync(path.join(root, 'config', 'overrides.json'), JSON.stringify({
+      'inkling-2-mini-fast': { 'reasoning-budget': 0 },
+    }), 'utf8');
+
+    const first = await runIni(root);
+    expect(first.code).toBe(0);
+    const iniPath = path.join(root, 'config', 'local-models.ini');
+    const ini = fs.readFileSync(iniPath, 'ascii');
+    expect(ini).toMatch(/reasoning = on/);
+    expect(ini).not.toMatch(/reasoning-budget/);
+    // Write-Warning wraps at the console width, so compare with whitespace collapsed.
+    expect(`${first.stdout}\n${first.stderr}`.replace(/\s+/g, ' ')).toMatch(/no limit was written/);
   }, 40_000);
 
   it('decodes powershell output and stops a script that exceeds its timeout', async () => {

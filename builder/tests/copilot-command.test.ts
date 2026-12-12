@@ -205,4 +205,17 @@ describe('JSONL output', () => {
     expect(summarizeCopilotOutput('', 'router down', true, 'spawn failed')).toBe('spawn failed');
     expect(summarizeCopilotOutput('', '', true)).toBe('Copilot timed out before it exited');
   });
+
+  it("shows Copilot's own session error when it never answered", () => {
+    // Copilot CLI 1.0.125 on the Surface (2026-12-11), asked for a router model it would not use.
+    const stdout = [
+      JSON.stringify({ type: 'session.start', data: { selectedModel: 'minicpm-v-4.7-thinking' } }),
+      JSON.stringify({ type: 'session.error', data: { errorType: 'query', message: 'Execution failed: Model "minicpm-v-4.7-thinking" is not available.' } }),
+      JSON.stringify({ type: 'session.shutdown', data: {} }),
+    ].join('\n');
+    expect(summarizeCopilotOutput(stdout, '', false)).toBe('Copilot: Execution failed: Model "minicpm-v-4.7-thinking" is not available.');
+    // An answer still wins over an error from earlier in the session.
+    const answered = `${stdout}\n${JSON.stringify({ type: 'assistant.message', data: { content: 'Set ctx-size 65536.' } })}`;
+    expect(summarizeCopilotOutput(answered, '', false)).toBe('Set ctx-size 65536.');
+  });
 });

@@ -86,6 +86,55 @@ describe('parseArgs', () => {
     const budget = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'any-model', '--time-budget', '90m']);
     expect(budget.ok).toBe(false);
   });
+
+  it('takes a builder model instead of a Copilot model', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast']);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.request.kind !== 'run') throw new Error('expected a run request');
+    expect(parsed.request.options.builderModel).toBe('lfm3-1.7b-fast');
+  });
+
+  it('rejects a builder model that is the recipe being built', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'gemma-4-26b-a4b-fast']);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.message).toContain('cannot fix itself');
+  });
+
+  it('rejects --builder-model combined with --local-agent', () => {
+    const parsed = parseArgs([
+      'run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast', '--local-agent', '--model', 'gemma-4-26b-a4b-fast',
+    ]);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.message).toContain('cannot be combined');
+  });
+
+  it('parses builder-eval with the recipe defaulting to the model', () => {
+    const parsed = parseArgs(['builder-eval', '--model', 'lfm3-1.7b-fast']);
+    expect(parsed).toEqual({ ok: true, request: { kind: 'builder-eval', model: 'lfm3-1.7b-fast', recipe: 'lfm3-1.7b-fast', mode: 'both', json: false } });
+    const withRecipe = parseArgs(['builder-eval', '--model', 'lfm3-1.7b-fast', '--recipe', 'gemma-4-26b-a4b-fast']);
+    expect(withRecipe).toEqual({
+      ok: true, request: { kind: 'builder-eval', model: 'lfm3-1.7b-fast', recipe: 'gemma-4-26b-a4b-fast', mode: 'both', json: false },
+    });
+    const guided = parseArgs(['builder-eval', '--model', 'lfm3-1.7b-fast', '--mode', 'guided', '--json']);
+    expect(guided).toEqual({
+      ok: true, request: { kind: 'builder-eval', model: 'lfm3-1.7b-fast', recipe: 'lfm3-1.7b-fast', mode: 'guided', json: true },
+    });
+    expect(parseArgs(['builder-eval']).ok).toBe(false);
+    expect(parseArgs(['builder-eval', '--model', 'x', '--mode', 'wrong']).ok).toBe(false);
+  });
+
+  it('parses --builder-mode agent|guided|auto and rejects the rest', () => {
+    for (const mode of ['agent', 'guided', 'auto']) {
+      const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast', '--builder-mode', mode]);
+      expect(parsed.ok, mode).toBe(true);
+      if (!parsed.ok || parsed.request.kind !== 'run') continue;
+      expect(parsed.request.options.builderMode).toBe(mode);
+    }
+    expect(parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'm', '--builder-mode', 'auto']).ok).toBe(true);
+    expect(parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast', '--builder-mode', 'wrong']).ok).toBe(false);
+  });
 });
 
 describe('main', () => {

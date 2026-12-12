@@ -111,6 +111,15 @@ export async function loadModel(
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) note = `POST /models/load returned ${res.status}.`;
+    if (res.status === 404) {
+      // Unknown to the router: polling cannot list what was never registered. Say so now, not in 5 minutes.
+      return {
+        ok: false,
+        state: null,
+        seconds: seconds(),
+        detail: `The router has no model named '${recipe}'. Start the router again so it reloads the presets, then load the model.`,
+      };
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, state: null, seconds: seconds(), detail: `Could not reach the router. ${message}` };

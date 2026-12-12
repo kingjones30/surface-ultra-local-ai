@@ -31,4 +31,11 @@ describe('builder launch', () => {
     expect(wholeNumber('5.5')).toBeNull();
     expect(wholeNumber(-1)).toBeNull();
   });
+
+  it('passes the builder model and mode for a local build', () => {
+    expect(buildCliArgs({ recipe: 'gemma-4-26b-a4b-fast', model: 'lfm2.5-24b-a2b-thinking', builderModel: 'lfm2.5-24b-a2b-thinking', builderMode: 'agent', maxAttempts: 5, timeBudgetMin: 90, dryRun: false })).toEqual([
+      'run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm2.5-24b-a2b-thinking', '--max-attempts', '5', '--time-budget', '90', '--builder-mode', 'agent',
+    ]);
+    expect(buildCliArgs({ recipe: 'r', model: 'b', builderModel: 'b', maxAttempts: 5, timeBudgetMin: 90, dryRun: true })).toContain('--dry-run');
+  });
 });

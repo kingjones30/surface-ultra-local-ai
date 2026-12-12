@@ -22,7 +22,7 @@ import { readJournal } from '../src/journal.js';
 import { loadSettings } from '../src/settings.js';
 import { queryWinProcess, runRepoScript } from '../src/tools/run-script.js';
 import { setPresetValue } from '../src/tools/preset.js';
-import { commandLineArgs, commandOwnsPreset, startRouter, stopRouter } from '../src/tools/router.js';
+import { commandLineArgs, commandOwnsPreset, loadModel, startRouter, stopRouter } from '../src/tools/router.js';
 import { makeTempRepo, pushEnv, removeTemp } from './helpers.js';
 
 function listen(host: string, handler: http.RequestListener): Promise<{ server: http.Server; port: number }> {
@@ -218,6 +218,25 @@ describe('start_router and stop_router', () => {
     expect(result.detail).toMatch(/not started by this repo, so it was not restarted/);
     expect(calls).toEqual(['Start-Local-Models.ps1']);
   });
+
+  it('fails fast when the router has no such model instead of waiting out the timeout', async () => {
+    const routing = await listen(host(), (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (_req.url === '/models/load') {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: 'unknown model' }));
+        return;
+      }
+      res.end(JSON.stringify({ data: [] }));
+    });
+    servers.push(routing.server);
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(routing.port);
+    const started = Date.now();
+    const result = await loadModel('qwen3.8-27b-fast', { timeoutSec: 30, pollMs: 20 });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toMatch(/has no model named 'qwen3.8-27b-fast'/);
+  }, 60_000);
 
   it('does not stop a llama-server that uses another preset file', async () => {
     writeChangedOverrides();

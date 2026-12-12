@@ -4,6 +4,10 @@ import { withoutSecrets } from './childProcess';
 export interface LaunchRequest {
   recipe: string;
   model: string;
+  /** A local builder model: passed as --builder-model instead of --model, and needs no Copilot sign-in. */
+  builderModel?: string;
+  /** Local protocol: agent (same tools Copilot gets), guided, or auto (verified agent else guided). */
+  builderMode?: 'agent' | 'guided' | 'auto';
   maxAttempts: number;
   timeBudgetMin: number;
   dryRun: boolean;
@@ -12,6 +16,19 @@ export interface LaunchRequest {
 }
 
 export function buildCliArgs(request: LaunchRequest): string[] {
+  if (request.builderModel) {
+    const args = [
+      'run',
+      '--recipe', request.recipe,
+      '--builder-model', request.builderModel,
+      '--max-attempts', String(request.maxAttempts),
+      '--time-budget', String(request.timeBudgetMin),
+    ];
+    if (request.builderMode) args.push('--builder-mode', request.builderMode);
+    if (request.dryRun) args.push('--dry-run');
+    if (request.tuneSpeed) args.push('--tune-speed');
+    return args;
+  }
   const args = [
     'run',
     '--recipe', request.recipe,

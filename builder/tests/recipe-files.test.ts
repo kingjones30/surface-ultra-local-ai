@@ -98,6 +98,15 @@ describe('check_recipe_files and use_recipe_file', () => {
     expect(fs.existsSync(path.join(root, 'config', 'live-catalog.json'))).toBe(false);
   });
 
+  it('pins over a live catalog the app already wrote', async () => {
+    // A rename onto an existing file fails on Windows: the pin must replace it, not throw.
+    fs.writeFileSync(path.join(root, 'config', 'live-catalog.json'), JSON.stringify(catalog, null, 2) + '\n', 'utf8');
+    const result = await useRecipeFile('moved-fast', 'M-Q4_K_M.gguf', fakeFetch);
+    expect(result.ok).toBe(true);
+    const live = JSON.parse(fs.readFileSync(path.join(root, 'config', 'live-catalog.json'), 'utf8'));
+    expect(live.recipes[0].files[0]).toMatchObject({ repo: 'ggml-org/M-GGUF', path: 'M-Q4_K_M.gguf', size: 120, sha256: NEW });
+  });
+
   it('never pins a community publisher\'s change or a file with no replacement', async () => {
     const community = await useRecipeFile('community', 'C.gguf', fakeFetch);
     expect(community).toMatchObject({ ok: false });

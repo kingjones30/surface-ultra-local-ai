@@ -1,7 +1,7 @@
 // node --test scripts/tests/check-catalog.test.mjs  (no network: Hugging Face is a fake here)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFixes, checkCatalog, needsPerson, renamedRepos, repoFiles } from '../check-catalog.mjs';
+import { applyFixes, checkCatalog, needsPerson, renamedRepos, repoFiles, thinkingIssues } from '../check-catalog.mjs';
 
 const sha = (c) => c.repeat(64);
 const fakeHub = (repos) => async (url) => {
@@ -59,6 +59,22 @@ test('an untrusted publisher\'s re-upload is reported, not followed', async () =
   assert.deepEqual(results.filter(needsPerson).map((r) => r.path), ['x.gguf']);
 });
 
+test('a file block in another key order is still pinned, keeping CRLF', async () => {
+  const text = `{\r\n  "updatedAt": "2026-12-01T00:00:00Z",\r\n  "trustedPublishers": [\r\n    "ggml-org"\r\n  ],\r\n  "recipes": [\r\n    {\r\n      "id": "a",\r\n      "files": [\r\n        {\r\n          "sha256": "${sha('a')}",\r\n          "size": 10,\r\n          "saveAs": "m.gguf",\r\n          "path": "m.gguf",\r\n          "repo": "ggml-org/M-GGUF-old",\r\n          "role": "model"\r\n        }\r\n      ]\r\n    }\r\n  ]\r\n}\r\n`;
+  const catalog = JSON.parse(text);
+  const results = await checkCatalog(catalog, { fetchImpl: fakeHub({
+    'ggml-org/M-GGUF-old': 401,
+    'ggml-org/M-GGUF': [['m.gguf', 11, sha('d')]],
+  }) });
+  assert.equal(results[0].state, 'moved');
+  const fixed = applyFixes(text, catalog, results, new Date('2026-12-12T01:02:03.456Z'));
+  assert.equal(fixed.changed, 1);
+  const doc = JSON.parse(fixed.text);
+  assert.deepEqual([doc.recipes[0].files[0].repo, doc.recipes[0].files[0].size], ['ggml-org/M-GGUF', 11]);
+  assert.equal(doc.updatedAt, '2026-12-12T01:02:03Z');
+  assert.ok(!/[^\r]\n/.test(fixed.text), 'CRLF line endings are kept');
+});
+
 test('Hugging Face trouble is not mistaken for a missing file', async () => {
   const catalog = JSON.parse(catalogText);
   const results = await checkCatalog(catalog, { fetchImpl: fakeHub({ 'ggml-org/M-GGUF-old': 503, 'someone/X-GGUF': 429 }) });
@@ -82,6 +98,30 @@ test('only a plain owner/name reaches Hugging Face, and only its own next-page l
   const ok = await repoFiles('ggml-org/M-GGUF-old', hub);
   assert.equal(ok.status, 200);
   assert.deepEqual(asked, ['https://huggingface.co/api/models/ggml-org/M-GGUF-old/tree/main?recursive=true']);
+});
+
+test('a thinking block names a real off method', () => {
+  const good = { recipes: [
+    { id: 'a', thinking: { toggle: true, efforts: ['low', 'high'], off: 'switch' } },
+    { id: 'b', thinking: { toggle: true, off: 'budget' } },
+    { id: 'c', thinking: { toggle: false } },
+    { id: 'd' },
+    { id: 'e', thinking: { toggle: true, off: 'switch', zeroLimit: false } },
+  ] };
+  assert.deepEqual(thinkingIssues(good), []);
+  const bad = { recipes: [
+    { id: 'a', thinking: { toggle: 'yes' } },
+    { id: 'b', thinking: { toggle: true, efforts: [] } },
+    { id: 'c', thinking: { toggle: true, efforts: ['low', 'low'] } },
+    { id: 'd', thinking: { toggle: true, off: 'sometimes' } },
+    { id: 'e', thinking: 'switchable' },
+    { id: 'f', thinking: { toggle: true, zeroLimit: 'no' } },
+  ] };
+  const issues = thinkingIssues(bad);
+  assert.equal(issues.length, 6);
+  assert.ok(issues.every((i) => /recipe [a-f]: thinking/.test(i.error)));
+  assert.ok(issues.some((i) => i.error.includes('thinking.off must be "switch" or "budget"')));
+  assert.ok(issues.some((i) => i.error.includes('thinking.zeroLimit must be a boolean')));
 });
 
 test('a file moved inside its repo is followed', async () => {

@@ -8,7 +8,7 @@ $root = $settings.RepoRoot
 
 Write-Host "Surface Ultra local AI - setup check"
 $arch = $env:PROCESSOR_ARCHITECTURE
-if ($arch -ne 'ARM64') {
+if (-not (Test-WindowsArm64)) {
     Write-Host "  Windows on Arm64: not detected (PROCESSOR_ARCHITECTURE=$arch). These recipes target Windows on Arm64." -ForegroundColor Yellow
 } else {
     Write-Host "  Windows on Arm64: ok"

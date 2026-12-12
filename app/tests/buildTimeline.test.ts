@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildEvent, GateReport } from '../electron/buildEvents';
-import { measureRows, presentPhase, reduceBuildEvents, stepTitle } from '../src/lib/buildTimeline';
+import { buildStages, gatesSummary, measureRows, presentPhase, reduceBuildEvents, stepTitle } from '../src/lib/buildTimeline';
 
 const at = (n: number) => `2026-01-02T00:00:0${n}.000Z`;
 
@@ -73,8 +73,7 @@ describe('build timeline', () => {
     ]);
   });
 
-  it('treats a dry-run done event as finished, and a stop as a stop', () => {
-    const done = { at: at(1), pass: false, summary: 'Dry run: nothing was changed', report: null };
+  it('treats a dry-run done event as finished, and a stop as a stop', () => {    const done = { at: at(1), pass: false, summary: 'Dry run: nothing was changed', report: null };
     expect(presentPhase({ running: false, started: true, dryRun: true, stopped: false, done })).toBe('dry-run');
     expect(presentPhase({ running: false, started: true, dryRun: false, stopped: false, done: { ...done, summary: 'Gates still fail' } })).toBe('failed');
     expect(presentPhase({ running: true, started: true, dryRun: false, stopped: true, done: { ...done, pass: true } })).toBe('stopping');
@@ -82,5 +81,36 @@ describe('build timeline', () => {
     expect(presentPhase({ running: false, started: true, dryRun: false, stopped: false, done: { ...done, pass: true, summary: 'Gates passed' } })).toBe('success');
     expect(presentPhase({ running: true, started: true, dryRun: false, stopped: false, done: null })).toBe('running');
     expect(presentPhase({ running: true, started: true, dryRun: false, stopped: false, done: { ...done, pass: true, summary: 'Gates passed' } })).toBe('running');
+  });
+
+  it('tracks download and agent progress without touching the entries', () => {
+    const state = reduceBuildEvents([
+      { type: 'step', at: at(1), step: 'download_recipe', status: 'start' },
+      { type: 'progress', at: at(2), progress: { scope: 'download', label: 'm.gguf', done: 100, total: 200, rate: 50, state: 'downloading' } },
+      { type: 'progress', at: at(3), progress: { scope: 'agent', done: 2, total: 5, rate: 60000, budgetMs: 5400000 } },
+    ]);
+    expect(state.entries).toHaveLength(1);
+    expect(state.download).toMatchObject({ scope: 'download', label: 'm.gguf', done: 100, total: 200, rate: 50 });
+    expect(state.agentProgress).toMatchObject({ scope: 'agent', done: 2, total: 5, rate: 60000, budgetMs: 5400000 });
+    const stages = buildStages(state);
+    expect(stages.total).toBe(6);
+    expect(stages.stages.find((stage) => stage.key === 'files')?.status).toBe('running');
+    expect(stages.stages.find((stage) => stage.key === 'check')?.status).toBe('todo');
+  });
+
+  it('counts overall stages and gates from real events only', () => {
+    const state = reduceBuildEvents([
+      { type: 'step', at: at(1), step: 'check_pc', status: 'ok' },
+      { type: 'step', at: at(2), step: 'files', status: 'ok', detail: 'present' },
+      { type: 'step', at: at(3), step: 'start_router', status: 'ok' },
+      { type: 'gates', at: at(4), report: report(false) },
+      { type: 'agent', at: at(5), attempt: 1, status: 'done', summary: 'Raised the batch.', toolCalls: 1 },
+      { type: 'gates', at: at(6), report: report(true) },
+      { type: 'done', at: at(7), pass: true, summary: 'Gates passed', report: report(true) },
+    ]);
+    const stages = buildStages(state);
+    expect(stages.done).toBe(6);
+    expect(stages.stages.map((stage) => stage.status)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
+    expect(gatesSummary(state)).toMatchObject({ pass: 1, total: 9, running: false });
   });
 });

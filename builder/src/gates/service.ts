@@ -19,6 +19,14 @@ export const CHAT_MAX_TOKENS = 512;
  * stopped at the limit after 219 characters of reasoning and returned no text; at 512 it answered in 91 tokens.
  */
 export const VISION_MAX_TOKENS = 512;
+/**
+ * The quality gate checks the answer, not how short it is, so a model that thinks first gets room to finish. Measured
+ * on the Surface Laptop Ultra with MiniCPM-V 4.7 thinking (2026-12-11): the trip-time question took 536 tokens (880
+ * characters of reasoning, then a worked answer) and was cut off at the old 400, so a right answer failed; the
+ * weather tool call took 145 tokens. A model that does not think still stops after a few tokens.
+ */
+export const FIXED_ANSWER_MAX_TOKENS = 2048;
+export const TOOL_CALL_MAX_TOKENS = 1024;
 const LONG_TIMEOUT_MS = 900_000;
 
 const KIND_KEY: Record<SpeedKind, 'proseTokS' | 'codeEditTokS' | 'longPromptTokS'> = {
@@ -352,7 +360,7 @@ export async function gateQuality(ctx: GateCtx): Promise<GateResult> {
       const res = await postChat(ctx, {
         model: ctx.recipe.id,
         messages: [{ role: 'user', content: item.prompt }],
-        max_tokens: 400,
+        max_tokens: FIXED_ANSWER_MAX_TOKENS,
         temperature: 0,
         stream: false,
       }, 180_000);
@@ -398,7 +406,8 @@ export async function gateQuality(ctx: GateCtx): Promise<GateResult> {
         if (res.status !== 200) {
           failures.push(`vision returned HTTP ${res.status}`);
           measured.vision = 'fail';
-        } else if (text.includes('HERON 6274')) {
+        } else if (/\bheron\s*6274\b/i.test(text)) {
+          // Case and spacing are not part of reading the image: "heron 6274" is a correct read.
           measured.vision = 'pass';
         } else {
           failures.push('vision text did not contain HERON 6274');
@@ -419,7 +428,7 @@ export async function gateQuality(ctx: GateCtx): Promise<GateResult> {
         messages: [{ role: 'user', content: 'What is the weather in Lisbon right now?' }],
         tools: [WEATHER_TOOL],
         temperature: 0,
-        max_tokens: 200,
+        max_tokens: TOOL_CALL_MAX_TOKENS,
         stream: false,
       }, 180_000);
       if (res.status !== 200) {

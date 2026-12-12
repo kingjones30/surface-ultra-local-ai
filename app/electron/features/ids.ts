@@ -31,6 +31,7 @@ export const UI_CHANNELS = [
   'local:abort', 'local:open',
   'log',
   'models:cancel', 'models:delete', 'models:download', 'models:pause', 'models:state',
+  'models:get-settings', 'models:set-setting', 'models:thinking-props', 'models:try-settings',
   'monitor:sample',
   'npu:openTensorRt', 'npu:pickZip', 'npu:setStartup', 'npu:startupStatus', 'npu:state',
   'router:status',

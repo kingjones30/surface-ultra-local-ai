@@ -7,7 +7,7 @@ embedding table**, a 1-layer MTP head, vision, and a native 1,048,576-token cont
 efficiency: shorter thinking at every effort level.
 
 **It needs llama.cpp b12974 or later** (Qwen 4 support, pull request #33626, merged 2026-12-03): the app's engine
-`engine-12974-2` runs it; older engines cannot load it.
+`engine-12974-2` or later runs it; older engines cannot load it.
 
 | Recipe | Drafting | Reasoning | Sampling (Qwen's) |
 |---|---|---|---|

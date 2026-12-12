@@ -3,8 +3,8 @@
 // { "<recipe>": { "<key>": value } }.
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendEntry, fileSnapshot, markResult } from '../journal.js';
-import { getRecipe, loadSettings, type Settings } from '../settings.js';
+import { appendEntry, fileSnapshot, markResult, writeFileAtomic } from '../journal.js';
+import { getRecipe, loadSettings, type CatalogRecipe, type Settings } from '../settings.js';
 import { PresetValidationError, validatePresetValue } from '../validate.js';
 
 function isPlain(value: unknown): value is Record<string, unknown> {
@@ -26,11 +26,7 @@ export function readOverrides(file: string): Record<string, unknown> {
 }
 
 function writeText(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, 'utf8');
-  fs.copyFileSync(tmp, file);
-  fs.rmSync(tmp, { force: true });
+  writeFileAtomic(file, text);
 }
 
 function formatValue(value: string | number): string {
@@ -104,6 +100,52 @@ function sameIniValue(ini: string, value: unknown): boolean {
   return text === String(value);
 }
 
+/**
+ * Entries the presets writer emits for one recipe: the catalog preset first, then
+ * overrides replacing the same key or appending new ones. When the effective reasoning
+ * is off, reasoning-effort is left out: the engine answers HTTP 500 to thinking off
+ * next to an effort. A recipe whose catalog thinking block says off "budget" cannot
+ * switch thinking off at all: reasoning stays on, thinking ends at once with a zero
+ * token limit, and the effort is dropped. A recipe whose thinking block says
+ * zeroLimit false never gets reasoning-budget 0: a zero limit breaks or does nothing
+ * there (an override of 0 becomes no limit). Mirrors Get-RecipePresetEntries in
+ * scripts/common.ps1.
+ */
+export function effectivePresetEntries(
+  catalogPreset: Record<string, unknown>,
+  overrides: Record<string, unknown>,
+  thinking?: { off?: unknown; zeroLimit?: unknown },
+): [string, unknown][] {
+  const entries: [string, unknown][] = [];
+  const written = new Set<string>();
+  for (const [name, value] of Object.entries(catalogPreset)) {
+    // A null override means "no override", as in Get-RecipePresetEntries: the catalog value stays.
+    const ov = overrides[name];
+    entries.push([name, ov === null || ov === undefined ? value : ov]);
+    written.add(name);
+  }
+  for (const [name, value] of Object.entries(overrides)) {
+    if (written.has(name) || value === null || value === undefined) continue;
+    entries.push([name, value]);
+  }
+  // A recipe whose thinking block says zeroLimit false never gets reasoning-budget 0:
+  // an override of 0 becomes no limit. Applied last, so no path below can re-add one.
+  const dropZero = (list: [string, unknown][]): [string, unknown][] =>
+    thinking?.zeroLimit === false
+      ? list.filter(([name, value]) => !(name === 'reasoning-budget' && value === 0))
+      : list;
+  const reasoning = entries.find(([name]) => name === 'reasoning')?.[1];
+  if (reasoning === 'off') {
+    if (thinking?.off === 'budget') {
+      const kept = entries.filter(([name]) => name !== 'reasoning-effort' && name !== 'reasoning' && name !== 'reasoning-budget');
+      kept.push(['reasoning', 'on'], ['reasoning-budget', 0]);
+      return dropZero(kept);
+    }
+    return dropZero(entries.filter(([name]) => name !== 'reasoning-effort'));
+  }
+  return dropZero(entries);
+}
+
 /** True when overrides.json is not already reflected in config/local-models.ini. */
 export function overridesDifferFromIni(settings: Settings = loadSettings()): boolean {
   if (!fs.existsSync(settings.overridesPath)) return false;
@@ -121,11 +163,60 @@ export function overridesDifferFromIni(settings: Settings = loadSettings()): boo
   for (const recipeId of recipeIds) {
     const values = overrides[recipeId];
     if (!isPlain(values)) return true;
+    let catalogPreset: Record<string, unknown>;
+    let thinking: { off?: unknown } | undefined;
+    try {
+      const recipe = getRecipe(recipeId, settings);
+      catalogPreset = recipe.preset as Record<string, unknown>;
+      thinking = recipe.thinking;
+    } catch {
+      return true;
+    }
+    const expected = new Map(effectivePresetEntries(catalogPreset, values, thinking));
     const section = sections[recipeId] ?? {};
-    for (const [key, value] of Object.entries(values)) {
+    for (const key of Object.keys(values)) {
+      // The writer leaves this out (an effort next to thinking off): not a difference.
+      if (!expected.has(key)) continue;
+      const value = expected.get(key);
       if (value === null || value === undefined) continue;
       if (!(key in section) || !sameIniValue(section[key], value)) return true;
     }
+    // The writer never emits an effort next to thinking off, so one in the file is stale.
+    if (!expected.has('reasoning-effort') && 'reasoning-effort' in section) return true;
   }
   return false;
+}
+
+/**
+ * One plain sentence for a gate detail when the recipe's saved settings differ from
+ * the catalog recommendation, so a failure reads as the user's tuning, not a broken
+ * model (e.g. "your settings differ: temp 1.4"). Null when nothing differs. User keys
+ * the agent may never set (reasoning, temp, ctx-size, ...) are read here but never
+ * added to ALLOWED_PRESET_KEYS.
+ */
+export function userSettingsNote(recipeId: string): string | null {
+  let recipe: CatalogRecipe;
+  try {
+    recipe = getRecipe(recipeId, loadSettings());
+  } catch {
+    return null;
+  }
+  let overrides: Record<string, unknown>;
+  try {
+    const all = readOverrides(loadSettings().overridesPath);
+    const entry = all[recipeId];
+    if (entry === undefined) return null;
+    if (!isPlain(entry)) return null;
+    overrides = entry;
+  } catch {
+    return null;
+  }
+  const changed = Object.entries(overrides).filter(
+    ([key, value]) => value !== null && value !== undefined && !Object.is(recipe.preset[key], value),
+  );
+  if (changed.length === 0) return null;
+  const [key, value] = changed[0];
+  const text = typeof value === 'string' ? value : String(value);
+  const extra = changed.length > 1 ? ` (and ${changed.length - 1} more)` : '';
+  return `your settings differ: ${key} ${text}${extra}`;
 }

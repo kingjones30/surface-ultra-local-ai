@@ -15,6 +15,32 @@ function ConvertTo-AbsolutePath([string]$Path, [string]$Base) {
     Join-Path $Base $expanded
 }
 
+# True when a decoded catalog has the shape the app and the scripts need: recipes with ids, each with files
+# that name a download size and a SHA-256. A live copy from disk that fails this is ignored in favour of the
+# bundled list, instead of failing later steps with a cryptic error.
+function Test-CatalogShape($Catalog) {
+    if ($null -eq $Catalog) { return $false }
+    $recipes = @($Catalog.recipes)
+    if ($recipes.Count -eq 0) { return $false }
+    foreach ($r in $recipes) {
+        if ([string]::IsNullOrWhiteSpace([string]$r.id)) { return $false }
+        $files = @($r.files)
+        if ($files.Count -eq 0) { return $false }
+        foreach ($f in $files) {
+            if ([string]::IsNullOrWhiteSpace([string]$f.saveAs)) { return $false }
+            if ([string]::IsNullOrWhiteSpace([string]$f.sha256)) { return $false }
+            $size = 0
+            if (-not [int64]::TryParse([string]$f.size, [ref]$size) -or $size -le 0) { return $false }
+        }
+    }
+    return $true
+}
+
+# True on Windows on Arm64, including from a 32-bit PowerShell running on an Arm64 PC (PROCESSOR_ARCHITEW6432).
+function Test-WindowsArm64 {
+    return ("$env:PROCESSOR_ARCHITECTURE $env:PROCESSOR_ARCHITEW6432" -match 'ARM64')
+}
+
 # The recipe list to use: config\live-catalog.json when the app has saved one (a newer catalog fetched from the
 # project's main branch, so a recipe whose files were moved is fixed without reinstalling), else recipes\catalog.json.
 # The app writes the live copy only after checking its shape and that it is newer than the bundled one.
@@ -23,7 +49,8 @@ function Get-CatalogPath([string]$Root) {
     if (Test-Path -LiteralPath $live) {
         try {
             $doc = Get-Content -LiteralPath $live -Raw | ConvertFrom-Json
-            if ($null -ne $doc -and @($doc.recipes).Count -gt 0) { return $live }
+            if (Test-CatalogShape $doc) { return $live }
+            Write-Warning "config\live-catalog.json is not a valid recipe list, so recipes\catalog.json is used."
         } catch { Write-Warning "config\live-catalog.json could not be read, so recipes\catalog.json is used. $($_.Exception.Message)" }
     }
     Join-Path $Root 'recipes\catalog.json'
@@ -62,6 +89,21 @@ function Get-SurfaceUltraSettings {
         if (-not [string]::IsNullOrWhiteSpace($envValue)) { $values[$k] = $envValue }
     }
 
+    $routerPort = 0
+    if (-not [int]::TryParse([string]$values.RouterPort, [ref]$routerPort) -or $routerPort -lt 1 -or $routerPort -gt 65535) {
+        Write-Warning "RouterPort '$($values.RouterPort)' is not a port from 1 to 65535, so 9930 is used."
+        $routerPort = 9930
+    }
+    $servicesPort = 0
+    if (-not [int]::TryParse([string]$values.ServicesPort, [ref]$servicesPort) -or $servicesPort -lt 1 -or $servicesPort -gt 65535) {
+        Write-Warning "ServicesPort '$($values.ServicesPort)' is not a port from 1 to 65535, so 9940 is used."
+        $servicesPort = 9940
+    }
+    $listenAddress = [string]$values.ListenAddress
+    if ([string]::IsNullOrWhiteSpace($listenAddress)) {
+        Write-Warning "ListenAddress is not set, so 127.0.0.1 is used."
+        $listenAddress = '127.0.0.1'
+    }
     $modelsDir = ConvertTo-AbsolutePath ([string]$values.ModelsDir) $root
     $server = ConvertTo-AbsolutePath ([string]$values.LlamaServer) $root
     $hfCache = $null
@@ -73,11 +115,11 @@ function Get-SurfaceUltraSettings {
         RepoRoot        = $root
         ModelsDir       = $modelsDir
         LlamaServer     = $server
-        RouterPort      = [int]$values.RouterPort
-        ListenAddress   = [string]$values.ListenAddress
+        RouterPort      = $routerPort
+        ListenAddress   = $listenAddress
         HfCacheDir      = $hfCache
         ServicesDir     = $servicesDir
-        ServicesPort    = [int]$values.ServicesPort
+        ServicesPort    = $servicesPort
         AutoFit         = ([string]$values.AutoFit -ne 'false')
         GpuMemoryGB     = [string]$values.GpuMemoryGB
         ServicesPidPath = (Join-Path $root 'config\services.pid')
@@ -163,7 +205,12 @@ function Test-RecipeFilesPresent($Settings, $Recipe) {
     foreach ($f in $files) {
         $path = Get-RecipeFilePath $Settings $f
         if (-not $path) { return $false }
-        if (-not (Test-Path -LiteralPath $path)) { return $false }
+        try {
+            $full = ConvertTo-ExtendedPath $path
+            if (-not (Test-Path -LiteralPath $full)) { return $false }
+            # A file with a known size must match it: a partial copy or a replaced file is not ready.
+            if ($f.size -and ([int64]$f.size) -gt 0 -and ([int64](Get-Item -LiteralPath $full).Length) -ne ([int64]$f.size)) { return $false }
+        } catch { return $false }
     }
     return $true
 }
@@ -351,7 +398,7 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
                 $ov = $recipeOv.PSObject.Properties[$prop.Name]
                 if ($ov -and $null -ne $ov.Value) { $value = $ov.Value }
             }
-            if (-not (Test-PresetScalar $value)) {
+            if (-not (Test-PresetScalar $value $prop.Name)) {
                 Write-Warning "Skipping preset key '$($prop.Name)' because the value is not a single safe setting."
                 continue
             }
@@ -366,12 +413,43 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
                 Write-Warning "Skipping preset key '$($prop.Name)'. It is not one of the allowed router preset keys."
                 continue
             }
-            if (-not (Test-PresetScalar $prop.Value)) {
+            if (-not (Test-PresetScalar $prop.Value $prop.Name)) {
                 Write-Warning "Skipping preset key '$($prop.Name)' because the value is not a single safe setting."
                 continue
             }
             $entries += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value }
         }
+    }
+    # The engine answers HTTP 500 to thinking off next to an effort ("Conflicting thinking
+    # settings"), so an effective reasoning of off never carries reasoning-effort along,
+    # whatever the catalog or the overrides say. A recipe whose catalog thinking block
+    # says off "budget" cannot switch thinking off at all: keep reasoning on, end
+    # thinking at once with a zero token limit, and drop the effort.
+    $effectiveReasoning = $null
+    foreach ($entry in $entries) {
+        if ($entry.Name -eq 'reasoning') { $effectiveReasoning = $entry.Value }
+    }
+    if ([string]$effectiveReasoning -eq 'off') {
+        $thinkingOff = $null
+        if ($null -ne $Recipe.thinking -and $null -ne $Recipe.thinking.off) { $thinkingOff = [string]$Recipe.thinking.off }
+        if ($thinkingOff -eq 'budget') {
+            $entries = @($entries | Where-Object { $_.Name -ne 'reasoning-effort' -and $_.Name -ne 'reasoning' -and $_.Name -ne 'reasoning-budget' })
+            $entries += [pscustomobject]@{ Name = 'reasoning'; Value = 'on' }
+            $entries += [pscustomobject]@{ Name = 'reasoning-budget'; Value = 0 }
+        } else {
+            $entries = @($entries | Where-Object { $_.Name -ne 'reasoning-effort' })
+        }
+    }
+    # A zero thinking limit breaks or does nothing on this recipe (its catalog thinking block says zeroLimit false):
+    # an override of 0 becomes no limit, and the run says so.
+    $zeroLimit = $true
+    if ($null -ne $Recipe.thinking -and $null -ne $Recipe.thinking.zeroLimit) { $zeroLimit = [bool]$Recipe.thinking.zeroLimit }
+    if (-not $zeroLimit) {
+        $kept = @($entries | Where-Object { -not ($_.Name -eq 'reasoning-budget' -and [string]$_.Value -eq '0') })
+        if ($kept.Count -ne $entries.Count) {
+            Write-Warning ("Skipping reasoning-budget 0 for {0}: this model ignores a zero thinking limit, so no limit was written." -f $Recipe.id)
+        }
+        $entries = $kept
     }
     return $entries
 }
@@ -582,18 +660,26 @@ function Test-PresetKey([string]$Name) {
         'ctx-size', 'ubatch-size', 'batch-size', 'spec-draft-n-max', 'spec-type',
         'cache-type-k', 'cache-type-v', 'flash-attn', 'fit',
         'spec-draft-ngl', 'temp', 'top-k', 'top-p', 'min-p', 'repeat-penalty', 'reasoning',
-        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'reasoning-effort', 'image-min-tokens'
+        'reasoning-effort', 'reasoning-budget', 'reasoning-budget-message',
+        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'image-min-tokens'
     )
     return $allowed -contains $Name
 }
 
-function Test-PresetScalar($Value) {
+function Test-PresetScalar($Value, $Key = $null) {
     # One number, one boolean, or one short token. A space or a shell character would let a
     # custom recipe smuggle extra router flags through an otherwise allowed key.
     if ($null -eq $Value) { return $false }
     $ok = $Value -is [string] -or $Value -is [bool] -or $Value -is [byte] -or $Value -is [int16] -or $Value -is [int] -or $Value -is [long] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [double]
     if (-not $ok) { return $false }
     $text = [string]$Value
+    # The limit message is a short human sentence, not a flag: letters, numbers, spaces and
+    # plain punctuation only, on one line. The router reads the whole line as the value.
+    if ($Value -is [string] -and $Key -eq 'reasoning-budget-message') {
+        if ($text.Length -lt 1 -or $text.Length -gt 120) { return $false }
+        if ($text -match '[\r\n\x00]') { return $false }
+        return $text -match '^[A-Za-z0-9 .,;:!?()_+-]+$'
+    }
     if ($text.Length -gt 80) { return $false }
     if ($text -match '[\r\n\x00]') { return $false }
     if ($Value -is [string] -and $text -notmatch '^[A-Za-z0-9][A-Za-z0-9._,+-]*$') { return $false }

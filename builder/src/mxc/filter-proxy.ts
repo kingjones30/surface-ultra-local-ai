@@ -134,6 +134,18 @@ interface ForwardTarget {
   path: string;
 }
 
+/** The two paths this proxy serves itself: /mcp goes to the broker, /router/... to the local model router. */
+function routeByPath(raw: string, brokerPort: number, routerPort: number | undefined): ForwardTarget | null {
+  const pathOnly = raw.split('?')[0] ?? raw;
+  const search = raw.includes('?') ? raw.slice(raw.indexOf('?')) : '';
+  if (pathOnly === '/mcp') return { port: brokerPort, path: `/mcp${search}` };
+  if (routerPort !== undefined && (pathOnly === '/router' || pathOnly.startsWith('/router/'))) {
+    const rest = pathOnly.slice('/router'.length) || '/';
+    return { port: routerPort, path: `${rest}${search}` };
+  }
+  return null;
+}
+
 function forwardTarget(req: http.IncomingMessage, brokerPort: number, routerPort: number | undefined, proxyPort: number): ForwardTarget | null {
   const raw = req.url ?? '';
   if (raw.startsWith('http://') || raw.startsWith('https://')) {
@@ -146,19 +158,17 @@ function forwardTarget(req: http.IncomingMessage, brokerPort: number, routerPort
     if (url.protocol !== 'http:' || url.username || url.password) return null;
     if (!isLoopbackHost(url.hostname)) return null;
     const port = Number(url.port);
-    if (!Number.isInteger(port) || port === proxyPort) return null;
+    if (!Number.isInteger(port)) return null;
+    // The MCP and router URLs the container gets are this proxy's own address. A client that sends every request
+    // through HTTP_PROXY asks for them in absolute form, `POST http://127.0.0.1:<this port>/mcp`: measured with
+    // Copilot CLI 1.0.125 on 2026-12-11, which got 403 here and started with no builder tools. That is the same
+    // request as `POST /mcp`, so it is routed by path to the same two targets and nowhere else.
+    if (port === proxyPort) return routeByPath(`${url.pathname}${url.search}`, brokerPort, routerPort);
     if (port !== brokerPort && port !== routerPort) return null;
     return { port, path: `${url.pathname}${url.search}` };
   }
   if (!raw.startsWith('/')) return null;
-  const pathOnly = raw.split('?')[0] ?? raw;
-  const search = raw.includes('?') ? raw.slice(raw.indexOf('?')) : '';
-  if (pathOnly === '/mcp') return { port: brokerPort, path: `/mcp${search}` };
-  if (routerPort !== undefined && (pathOnly === '/router' || pathOnly.startsWith('/router/'))) {
-    const rest = pathOnly.slice('/router'.length) || '/';
-    return { port: routerPort, path: `${rest}${search}` };
-  }
-  return null;
+  return routeByPath(raw, brokerPort, routerPort);
 }
 
 function forwardHeaders(headers: http.IncomingHttpHeaders, port: number): http.OutgoingHttpHeaders {

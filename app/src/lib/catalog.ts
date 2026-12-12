@@ -12,6 +12,77 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+const EFFORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
+
+function checkThinking(value: unknown, at: string, errors: string[]): void {
+  // Optional per-recipe capability: toggle true = thinking can be switched on/off,
+  // toggle false = the model always thinks, absent = the model never thinks.
+  // efforts lists the levels its template accepts (e.g. low, medium, high).
+  // off says how the card turns thinking off: "switch" writes reasoning off,
+  // "budget" keeps reasoning on, writes reasoning-budget 0 and drops the effort.
+  // zeroLimit false = a zero thinking limit breaks or does nothing on this recipe,
+  // so the card never offers it (absent means true).
+  if (value === undefined) return;
+  if (!isRecord(value)) { errors.push(`${at}.thinking must be an object`); return; }
+  if (typeof value.toggle !== 'boolean') errors.push(`${at}.thinking.toggle must be a boolean`);
+  if (value.efforts !== undefined) {
+    if (!Array.isArray(value.efforts) || value.efforts.length === 0 || value.efforts.length > 8) {
+      errors.push(`${at}.thinking.efforts must be a non-empty array of up to 8 levels`);
+    } else {
+      const seen = new Set<string>();
+      value.efforts.forEach((effort) => {
+        if (!isNonEmptyString(effort) || !EFFORT_RE.test(effort)) errors.push(`${at}.thinking.efforts must be short level names`);
+        else if (seen.has(effort)) errors.push(`${at}.thinking.efforts must not repeat ${effort}`);
+        else seen.add(effort);
+      });
+    }
+  }
+  if (value.off !== undefined && value.off !== 'switch' && value.off !== 'budget') {
+    errors.push(`${at}.thinking.off must be "switch" or "budget"`);
+  }
+  if (value.zeroLimit !== undefined && typeof value.zeroLimit !== 'boolean') {
+    errors.push(`${at}.thinking.zeroLimit must be a boolean`);
+  }
+}
+
+const BUILDER_SCORE_RE = /^(\d+) of (\d+)$/;
+
+/** "11 of 12": a measured count out of a real total, never more passes than scenarios. */
+function isBuilderScore(score: string): boolean {
+  const match = BUILDER_SCORE_RE.exec(score.trim());
+  return match !== null && Number(match[2]) > 0 && Number(match[1]) <= Number(match[2]);
+}
+
+function checkBuilderScore(value: unknown, at: string, mode: string): string[] {
+  const errors: string[] = [];
+  if (!isRecord(value)) { errors.push(`${at}.builder.${mode} must be an object`); return errors; }
+  if (typeof value.score !== 'string' || !isBuilderScore(value.score)) {
+    errors.push(`${at}.builder.${mode}.score must look like "11 of 12"`);
+  }
+  if (value.measuredAt !== undefined && (typeof value.measuredAt !== 'string' || Number.isNaN(Date.parse(value.measuredAt)))) {
+    errors.push(`${at}.builder.${mode}.measuredAt must be a date string`);
+  }
+  if (value.engine !== undefined && !isNonEmptyString(value.engine)) {
+    errors.push(`${at}.builder.${mode}.engine must be a non-empty string`);
+  }
+  return errors;
+}
+
+function checkBuilder(value: unknown, at: string): string[] {
+  if (!isRecord(value)) return [`${at}.builder must be an object`];
+  const errors: string[] = [];
+  if (value.guided !== undefined) errors.push(...checkBuilderScore(value.guided, at, 'guided'));
+  if (value.agent !== undefined) errors.push(...checkBuilderScore(value.agent, at, 'agent'));
+  if (value.minCtx !== undefined) {
+    if (typeof value.minCtx !== 'number' || !Number.isInteger(value.minCtx) || value.minCtx < 8192 || value.minCtx > 262144) {
+      errors.push(`${at}.builder.minCtx must be an integer context from 8192 to 262144`);
+    }
+  }
+  if (value.guided === undefined && value.agent === undefined && value.minCtx === undefined) {
+    errors.push(`${at}.builder must name guided, agent or minCtx`);
+  }
+  return errors;
+}
 
 export function validateCatalogShape(value: unknown): CatalogValidation {
   const errors: string[] = [];
@@ -29,6 +100,7 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
     else if (seenIds.has(recipe.id as string)) errors.push(`${at}.id duplicates an earlier recipe id`);
     else seenIds.add(recipe.id as string);
     if (!isNonEmptyString(recipe.title)) errors.push(`${at}.title must be a non-empty string`);
+    checkThinking(recipe.thinking, at, errors);
     if (!isNonEmptyString(recipe.summary)) errors.push(`${at}.summary must be a non-empty string`);
     if (typeof recipe.memoryGB !== 'number' || !(recipe.memoryGB > 0)) errors.push(`${at}.memoryGB must be a positive number`);
     if (recipe.editionOf !== undefined && !isNonEmptyString(recipe.editionOf)) errors.push(`${at}.editionOf must be the id of the full recipe`);
@@ -39,6 +111,7 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
         if (!/^[1-9]\d{0,6}$/.test(ctx) || typeof gb !== 'number' || !Number.isFinite(gb) || !(gb > 0)) errors.push(`${at}.fitGB[${ctx}] must map a context to a positive number of GB`);
       }
     }
+    if (recipe.builder !== undefined) errors.push(...checkBuilder(recipe.builder, at));
     if (!Array.isArray(recipe.files) || recipe.files.length === 0) { errors.push(`${at}.files must be a non-empty array`); return; }
     recipe.files.forEach((file, fileIndex) => {
       const fat = `${at}.files[${fileIndex}]`;
@@ -69,6 +142,13 @@ export function catalogVersionMarker(catalog: unknown): string | null {
   return null;
 }
 
+/** Same value with every object's keys sorted, so a reordered-but-identical catalog is not "newer". Arrays keep their order: the recipe list order is content. */
+export function canonicalizeCatalog(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeCatalog);
+  if (isRecord(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalizeCatalog(value[key])]));
+  return value;
+}
+
 /**
  * A live catalog is newer when it carries a later version marker, or — with no
  * markers on either side — when its content differs from the bundled copy.
@@ -86,7 +166,7 @@ export function isCatalogNewer(remote: unknown, bundled: unknown): boolean {
     if (!Number.isNaN(remoteDate) && !Number.isNaN(bundledDate)) return remoteDate > bundledDate;
     return remoteMarker > bundledMarker;
   }
-  return JSON.stringify(remote) !== JSON.stringify(bundled);
+  return JSON.stringify(canonicalizeCatalog(remote)) !== JSON.stringify(canonicalizeCatalog(bundled));
 }
 
 /** `owner/repo` from a GitHub repo URL, or null when it cannot be parsed. */

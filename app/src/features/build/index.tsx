@@ -5,7 +5,7 @@ import type { FeatureModule } from '../types';
 
 export function BuildFeature() {
   const shell = useShell();
-  return <BuildWithCopilot recipes={shell.recipes} />;
+  return <BuildWithCopilot recipes={shell.recipes} downloaded={shell.downloaded} />;
 }
 
 export const feature: FeatureModule = {

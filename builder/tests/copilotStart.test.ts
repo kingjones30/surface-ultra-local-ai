@@ -1,6 +1,13 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { COPILOT_NOT_FOUND_SUMMARY, COPILOT_NOT_SIGNED_IN_SUMMARY, copilotStartFailureSummary } from '../src/copilot/driver.js';
+import {
+  COPILOT_NOT_FOUND_SUMMARY,
+  COPILOT_NOT_SIGNED_IN_SUMMARY,
+  COPILOT_TOOLS_UNREACHABLE_SUMMARY,
+  copilotStartFailureSummary,
+  withToolsReachedCheck,
+  type CopilotRunResult,
+} from '../src/copilot/driver.js';
 import type { LoopDeps } from '../src/loop/deps.js';
 import { runBuild } from '../src/loop/run.js';
 import { containedCopilotError, findCopilotCli, isCopilotShimDir } from '../src/mxc/runtime.js';
@@ -59,6 +66,29 @@ describe('copilotStartFailureSummary', () => {
     expect(copilotStartFailureSummary('Raised the batch to 401 tokens; speed is 41 t/s')).toBeNull();
     expect(copilotStartFailureSummary('Gates still fail')).toBeNull();
     expect(copilotStartFailureSummary(undefined)).toBeNull();
+  });
+});
+
+describe('withToolsReachedCheck', () => {
+  const ran: CopilotRunResult = { commandLine: 'mxc', args: [], exitCode: 0, timedOut: false, toolCalls: 0, summary: 'Done.' };
+
+  it('marks an attempt whose broker saw no MCP request', () => {
+    expect(withToolsReachedCheck(ran, 0).error).toBe(COPILOT_TOOLS_UNREACHABLE_SUMMARY);
+    expect(copilotStartFailureSummary(withToolsReachedCheck(ran, 0).error)).toBe(COPILOT_TOOLS_UNREACHABLE_SUMMARY);
+  });
+
+  it('leaves alone an attempt that reached the tools, ran out of time, or never started', () => {
+    expect(withToolsReachedCheck(ran, 3)).toEqual(ran);
+    expect(withToolsReachedCheck({ ...ran, toolCalls: 2 }, 0)).toEqual({ ...ran, toolCalls: 2 });
+    expect(withToolsReachedCheck({ ...ran, timedOut: true, exitCode: null }, 0).error).toBeUndefined();
+    const notFound = { ...ran, exitCode: null, error: 'copilot was not found on PATH', summary: 'copilot was not found on PATH' };
+    expect(withToolsReachedCheck(notFound, 0)).toEqual(notFound);
+  });
+
+  it('keeps a sign-in failure as the reason when Copilot also never reached the tools', () => {
+    const signedOut = { ...ran, exitCode: 1, error: 'Error: No authentication information found.', summary: 'Error: No authentication information found.' };
+    const checked = withToolsReachedCheck(signedOut, 0);
+    expect(copilotStartFailureSummary(`${checked.error} ${checked.summary}`)).toBe(COPILOT_NOT_SIGNED_IN_SUMMARY);
   });
 });
 
@@ -142,6 +172,19 @@ describe('repair stops when Copilot cannot start', () => {
     const done = await runBuild({ recipe: 'gemma-4-26b-a4b-fast', model: 'auto', maxAttempts: 5, timeBudgetMin: 90, registerCopilot: false, dryRun: false, localAgent: false }, d.value, { emit: () => undefined, log: () => undefined });
     expect(d.order).toEqual(['measure', 'agent']);
     expect(done.summary).toBe(COPILOT_NOT_FOUND_SUMMARY);
+  });
+
+  it('stops after one attempt when Copilot never reached the builder tools', async () => {
+    // What Copilot CLI 1.0.125 said on the Surface (2026-12-11) when the sandbox proxy refused its MCP request.
+    const said = 'I couldn’t set up the recipe because the super-ultra-builder MCP tools aren’t available in this session.';
+    const result = withToolsReachedCheck({ commandLine: 'mxc', args: [], exitCode: 0, timedOut: false, toolCalls: 0, summary: said }, 0);
+    const d = deps({ exitCode: 0, summary: result.summary, error: result.error });
+    const events: BuildEvent[] = [];
+    const done = await runBuild({ recipe: 'gemma-4-26b-a4b-fast', model: 'auto', maxAttempts: 5, timeBudgetMin: 90, registerCopilot: false, dryRun: false, localAgent: false }, d.value, { emit: (e) => events.push(e), log: () => undefined });
+    expect(d.order).toEqual(['measure', 'agent']);
+    expect(done.pass).toBe(false);
+    expect(done.summary).toBe(COPILOT_TOOLS_UNREACHABLE_SUMMARY);
+    expect(events.find((e) => e.type === 'agent' && e.status !== 'start')).toMatchObject({ status: 'error' });
   });
 
   it('keeps going when a finished attempt merely mentions 401 or sign-in', async () => {

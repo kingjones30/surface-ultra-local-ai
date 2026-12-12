@@ -44,6 +44,21 @@ type Listed = (typeof TOOL_NAMES)[number];
 const _toolsCoverToolName: Listed extends ToolName ? (ToolName extends Listed ? true : never) : never = true;
 void _toolsCoverToolName;
 
+/**
+ * Tools that only read (the eval's "look"): measuring, listing and reading change
+ * nothing, so the model may call these freely before acting. Every other listed
+ * tool changes the PC and counts as the fix. The agent eval derives its
+ * look/act split from this set; update it when a tool's effects change.
+ */
+export const READ_ONLY_TOOLS: ReadonlySet<ToolName> = new Set([
+  'check_pc',
+  'list_recipes',
+  'get_preset',
+  'read_log',
+  'run_gates',
+  'check_recipe_files',
+]);
+
 export const DESCRIPTIONS: Record<ToolName, string> = {
   check_pc: 'Check this PC: architecture, memory, free disk on the models drive, and the NVIDIA GPU. Use before a download.',
   list_recipes: 'List every catalog recipe and whether its files are already on disk.',
@@ -80,7 +95,21 @@ export const toolInputSchemas = {
     recipe: recipeId,
     key: z.enum(PRESET_KEYS),
     value: z.union([z.string(), z.number(), z.boolean()]),
-  }).strict(),
+  }).strict().superRefine((args, ctx) => {
+    // The same range and enum rules validatePresetValue enforces, so a value outside
+    // them is refused at the schema (and the agent eval counts it as bad arguments).
+    const rule = ALLOWED_PRESET_KEYS[args.key];
+    if (rule.kind === 'int') {
+      if (typeof args.value !== 'number' || !Number.isInteger(args.value) || args.value < rule.min || args.value > rule.max) {
+        ctx.addIssue({ code: 'custom', path: ['value'], message: `${args.key} must be an integer from ${rule.min} to ${rule.max}.` });
+      }
+    } else {
+      const allowed = rule.values as readonly (string | number)[];
+      if (!(typeof args.value === 'string' || typeof args.value === 'number') || !allowed.some((item) => item === args.value)) {
+        ctx.addIssue({ code: 'custom', path: ['value'], message: `${args.key} must be one of: ${allowed.join(', ')}.` });
+      }
+    }
+  }),
   run_gates: z.object({
     recipe: recipeId,
     gates: z.array(gateId).max(32).optional(),
@@ -99,6 +128,13 @@ export const toolInputSchemas = {
     saveAs: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/),
   }).strict(),
 } satisfies Record<ToolName, z.ZodTypeAny>;
+
+/** The exact tool list this MCP server advertises, for the local agent loop. */
+export interface AdvertisedTool { name: ToolName; description: string; schema: z.ZodTypeAny }
+
+export function listAdvertisedTools(): AdvertisedTool[] {
+  return TOOL_NAMES.map((name) => ({ name, description: DESCRIPTIONS[name], schema: toolInputSchemas[name] }));
+}
 
 function toolResult(value: unknown) {
   return { content: [{ type: 'text' as const, text: redactToolOutput(JSON.stringify(value, null, 2)) }] };
@@ -147,6 +183,8 @@ export interface HttpBroker {
   port: number;
   url: string;
   token: string;
+  /** MCP requests that carried this run's token and reached /mcp. 0 after an attempt: Copilot never reached the tools. */
+  mcpRequests: () => number;
   close: () => Promise<void>;
 }
 
@@ -212,6 +250,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 export async function startHttpBroker(token: string = createBrokerToken()): Promise<HttpBroker> {
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; mcp: McpServer }>();
   let port = 0;
+  let mcpRequests = 0;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -243,6 +282,7 @@ export async function startHttpBroker(token: string = createBrokerToken()): Prom
         sendJson(res, 404, { error: 'not found' });
         return;
       }
+      mcpRequests += 1;
       const method = req.method ?? 'GET';
       if (method !== 'POST' && method !== 'GET' && method !== 'DELETE') {
         sendJson(res, 405, { error: 'method not allowed' });
@@ -303,6 +343,7 @@ export async function startHttpBroker(token: string = createBrokerToken()): Prom
     port,
     url: `http://127.0.0.1:${port}/mcp`,
     token,
+    mcpRequests: () => mcpRequests,
     close: async () => {
       for (const session of sessions.values()) {
         await session.transport.close().catch(() => undefined);

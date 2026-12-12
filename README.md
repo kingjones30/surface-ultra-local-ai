@@ -123,8 +123,8 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | MiniCPM-V 4.7 fast | Vision, strong code-edit drafting, instruct mode | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
 | MiniCPM-V 4.7 thinking | Same file as fast, reasoning on | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
 | Gemma 4 26B-A4B fast | Best all-round quality of the Gemmas, vision | prose 87.3, code edit 285.8 tok/s (n-gram + MTP 2) | 24.4 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
-| Gemma 4 12B fast | Dense mid-size, vision (build the file yourself for now) | prose 59.1, code edit 298.5 tok/s (n-gram + MTP 3) | 16.9 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
-| Gemma 4 E4B fast | Small and fastest, vision (build the file yourself for now) | prose 107.3, code edit 475.8 tok/s (n-gram + MTP 3) | 8.6 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 12B fast | Dense mid-size, vision, calibrated NVFP4 | prose 57.7, code edit 277.3 tok/s (n-gram + MTP 3) | 13.1 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 E4B fast | Small and fastest, vision, NVFP4 | prose 91.8, code edit 494.0 tok/s (n-gram + MTP 3) | 7.3 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
 | Gemma 4 31B fast | Strongest Gemma 4 (dense), vision | prose 31.7, code edit 136.8 tok/s (n-gram + MTP 3) | 38.1 GB at 256K | Yes | [Gemma 4 31B](docs/recipes/gemma-4-31b.md) |
 | Qwen3.6-35B-A3B fast | General coding and chat, NVIDIA NVFP4 experts, vision | prose 87.9, code edit 146.3 tok/s (DFlash, 4 drafted tokens) | 31.3 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
 | Qwen3.6-35B-A3B thinking | Same model file, reasoning on | prose 88.4, code edit 106.2 tok/s (MTP 2 + n-gram) | 30.1 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
@@ -137,7 +137,7 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | Ornith 1.5 9B fast | Small dense coder at Q8_0, thinking off, vision | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | Ornith 1.5 9B thinking | Same files, reasoning on | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | GLM-4.7-Flash fast | Agentic coder at Q8_0, text only | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
-| GLM-4.7-Flash thinking | Same file, reasoning on | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
+| GLM-4.7-Flash thinking | Same file, reasoning on | prose 45.1, code edit 44.4 tok/s (thinking text is not drafted) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
 | Nemotron 3.5 Bolt 74B fast | NVIDIA's agentic 74B MoE (9B active) in 24 GB, native 2-bit, vision | prose 47.9, code edit 92.5 tok/s (LiLiCorr drafter, 7 tokens) | 31.2 GB at 256K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
 | Nemotron 3.5 Bolt E4B fast | NVIDIA's small agent model (Gemma 4 E4B base), vision | prose 67.3, code edit 190.3 tok/s (DFlash 7 + n-gram) | 9.1 GB at 64K | Yes | [Nemotron 3.5 Bolt](docs/recipes/nemotron-3.5-bolt.md) |
 | KAT-Coder-V2.5-Dev fast | Kwaipilot's agentic coder (Qwen3.6-based MoE) | prose 78.4, code edit 135.8 tok/s (Qwen3.6 DFlash, 4 tokens) | 30.3 GB at 256K | No | [KAT-Coder-V2.5](docs/recipes/kat-coder-v2.5.md) |

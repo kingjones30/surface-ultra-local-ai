@@ -41,7 +41,9 @@ Context each recipe gets, by PC size ("no" = left out: too big even at 32K). GPU
 | lfm3-1.7b-fast | 2.6 GB | 6.3 GB at 256K | 256K | 256K | 256K | 256K |
 | lfm3-vl-2b-fast | 3.4 GB | 4.9 GB at 125K | 125K | 125K | 125K | 125K |
 | gemma-4-e2b-fast | 7.8 GB | 9.2 GB at 128K | 128K | 128K | 128K | 128K |
+| gemma-4-e4b-fast | 8.6 GB | 11.0 GB at 128K | 128K | 128K | 128K | 128K |
 | nemotron-3.5-bolt-e4b-fast | 12.5 GB | 13.2 GB at 64K | 64K | 64K | 64K | 64K |
+| gemma-4-12b-fast | 12.8 GB | 15.2 GB at 128K | 32K | 128K | 128K | 128K |
 | lfm2.5-24b-a2b-thinking | 15.0 GB | 17.5 GB at 128K | no | 128K | 128K | 128K |
 | kat-coder-v2.5-dev-32gb | 16.9 GB | 23.2 GB at 256K | no | 128K | 256K | 256K |
 | ornith-1.5-9b-fast / -thinking | 17.0 GB | 26.8 GB at 256K | no | 64K | 256K | 256K |
@@ -97,6 +99,43 @@ editions. Details are in each recipe page ([Qwen3.6](recipes/qwen3.6-35b-a3b.md#
 `-Measure` loads every downloaded recipe that fits, reads its real GPU memory, checks an answer (47 x 83) and runs the
 two-turn prompt-cache test. It writes `logs\fit-report-<date>.md` (no user or computer names in it), which is how the
 32 GB and 128 GB rows above get confirmed.
+
+## Build with a local model
+
+Build with Copilot can also run with a model on this PC instead of Copilot: pick **A model on this PC (no account
+needed)** on the Build page. The builder model must already be downloaded and already pass its own checks. Two
+protocols: **agent** (the builder model gets the same tools Copilot gets and does the whole job) and **guided** (the
+model answers one small question at a time, for smaller models). **Auto** picks the protocol with the better measured
+score in the builder recipe's catalog record (agent on a tie).
+
+A 32 GB PC cannot hold the builder and the target together, so the build unloads one before loading the other and the
+progress bars say "Switching models". When both fit together, both stay loaded with no swaps.
+
+Model budgets: a 32 GB laptop gives a model about **21 GB**, a 64 GB PC about **48 GB**, a 128 GB PC about **116 GB**
+(all three measured). A 48 GB PC gives about **33 GB, estimated with the formula until measured on a real 48 GB PC** —
+no 48 GB laptop has been measured yet, so treat that row as planning, not fact.
+
+Builder candidates (`builder-eval` scores, 23 scenarios each, engine b12974-3 on the Jones 2 64 GB PC, 2026-12-12;
+always-pick-1 baseline 9 of 23). Where both protocols were measured, the cell shows the one Auto runs first and the
+other in brackets. The agent turns reused about 4,000-4,300 prompt tokens from the cache on turn 2 for every model:
+
+| Builder candidate | 32 GB PC | 48 GB PC | 64 GB PC | 128 GB PC |
+|---|---|---|---|---|
+| qwen3.6-35b-a3b-32gb | 19 of 23 agent (guided 19) | 19 of 23 agent (guided 19) | 19 of 23 agent (guided 19) | 19 of 23 agent (guided 19) |
+| kat-coder-v2.5-dev-32gb | 19 of 23 agent (guided 19) | 19 of 23 agent (guided 19) | 19 of 23 agent (guided 19) | 19 of 23 agent (guided 19) |
+| ornith-1.5-35b-32gb | 20 of 23 agent (guided 19) | 20 of 23 agent (guided 19) | 20 of 23 agent (guided 19) | 20 of 23 agent (guided 19) |
+| gemma-4-26b-a4b-fast | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+| lfm2.5-24b-a2b-thinking | 10 of 23 guided | 10 of 23 guided | 10 of 23 guided | 10 of 23 guided |
+| nemotron-3.5-bolt-e4b-fast | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided | 14 of 23 guided |
+| ornith-1.5-9b-fast | 19 of 23 guided (agent 18) | 19 of 23 guided (agent 18) | 19 of 23 guided (agent 18) | 19 of 23 guided (agent 18) |
+| qwen4-35b-a3b-fast | — | 19 of 23 guided (agent 17) | 19 of 23 guided (agent 17) | 19 of 23 guided (agent 17) |
+| qwen3.8-27b-fast | — | 16 of 23 guided | 16 of 23 guided | 16 of 23 guided |
+| nemotron-3.5-lightning-fast | — | 19 of 23 guided (agent 16) | 19 of 23 guided (agent 16) | 19 of 23 guided (agent 16) |
+| gemma-4-31b-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
+| kat-coder-v2.5-dev-fast | — | 21 of 23 guided (agent 19) | 21 of 23 guided (agent 19) | 21 of 23 guided (agent 19) |
+| nemotron-3.5-bolt-74b-fast | — | 17 of 23 guided | 17 of 23 guided | 17 of 23 guided |
+| inkling-2-mini-fast | — | 16 of 23 guided | 16 of 23 guided | 16 of 23 guided |
+| minicpm-v-4.7-fast | — | 18 of 23 guided | 18 of 23 guided | 18 of 23 guided |
 
 ## How the numbers were measured
 

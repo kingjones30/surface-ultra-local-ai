@@ -61,6 +61,24 @@ describe('resumable download', () => {
     expect(fs.existsSync(path.join(dir, 'f.bin.part'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'f.bin'))).toBe(false);
   });
+  it('re-checks a complete file on disk, and downloads it again when the bytes differ', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'su-dl-'));
+    const file = { role: 'model', repo: 'x/y', path: 'f.bin', saveAs: 'f.bin', size: DATA.length, sha256: SHA };
+    fs.writeFileSync(path.join(dir, 'f.bin'), Buffer.alloc(DATA.length, 0x58));
+    const states: string[] = [];
+    const dl = new Downloader((p) => states.push(p.state));
+    await dl.downloadFile('test', file, dir, base);
+    expect(fs.readFileSync(path.join(dir, 'f.bin')).equals(DATA)).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'f.bin.part'))).toBe(false);
+    expect(states).toContain('done');
+  });
+  it('refuses a catalog entry with no size instead of treating nothing as done', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'su-dl-'));
+    const file = { role: 'model', repo: 'x/y', path: 'f.bin', saveAs: 'f.bin', size: 0, sha256: SHA };
+    const dl = new Downloader(() => undefined);
+    await expect(dl.downloadFile('test', file, dir, base)).rejects.toThrow(/no size/);
+    expect(fs.existsSync(path.join(dir, 'f.bin'))).toBe(false);
+  });
 });
 
 describe('download faults', () => {

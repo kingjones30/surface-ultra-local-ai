@@ -42,6 +42,11 @@ Test conditions as in the Ornith recipe: llama-server timings over `/v1/chat/com
 | Q8_0, q8_0 cache, plain | 48.3 | 43.9 | 36.6 | 38,600 |
 | **Q8_0, q8_0 cache + n-gram (chosen)** | **48.0** | **83.0** | **35.2** | 38,610 |
 
+With reasoning on (`glm-4.7-flash-thinking`), the recipe check on AC measured prose 45.1, code edit 44.4 and long prompt
+36.1 tok/s (Jones 2, 2026-12-12, engine b12974). Code edits lose the n-gram gain because the model writes new thinking
+text before the code, and drafting only speeds up text it can copy. The thinking recipe's speed target is therefore its
+prose figure, not the 83.0 code-edit figure of `-fast`.
+
 Whole-GPU memory includes the Windows desktop's share. Through the router, the shipped preset's model process uses 38.3 GB of GPU memory plus 0.9 GB of shared (system) memory. Prompt reading: about 1,600-2,200 tok/s on these prompts.
 
 ## Quality

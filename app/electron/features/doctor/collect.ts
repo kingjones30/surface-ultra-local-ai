@@ -4,6 +4,7 @@ import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import type { Host } from '../../host';
+import { COPILOT_OPEN_REFUSAL, withCopilotClosed } from '../../copilotApp';
 import { validRecipeId } from '../../buildLaunch';
 import { childEnv } from '../../childProcess';
 import { parseNvidiaSmiCsv } from '../monitor/parse';
@@ -329,16 +330,31 @@ export async function applyFix(ctx: Host, action: FixId, recipeIds: string[]): P
   }
   const ids = [...new Set(recipeIds)].filter((recipe) => validRecipeId(recipe, ctx.recipeIds()));
   if (!ids.length) return { ok: false, detail: 'Pick a model from the catalog.' };
+  if (action === 'add-copilot') {
+    // The provider script refuses while the app runs (it would overwrite the change): close it first, as the
+    // Copilot connect flow does, and open it again afterwards.
+    let failures: string[];
+    try {
+      ({ result: failures } = await withCopilotClosed(ctx, async () => {
+        const failed: string[] = [];
+        for (const recipe of ids) {
+          const code = await ctx.scriptRun('Add-Copilot-Provider.ps1', ['-Recipe', recipe]);
+          if (code !== 0) failed.push(`${recipe} was not added (script code ${code}). The log has the details.`);
+        }
+        return failed;
+      }));
+    } catch {
+      return { ok: false, detail: COPILOT_OPEN_REFUSAL };
+    }
+    return failures.length ? { ok: false, detail: failures.join(' ') } : { ok: true, detail: 'Added to Copilot.' };
+  }
   const problems: string[] = [];
   for (const recipe of ids) {
     if (action === 'redownload') {
       const result = await ctx.modelsDownload(recipe);
       if (!result?.ok) problems.push(typeof result?.error === 'string' ? result.error : `${recipe} did not download.`);
-    } else if (action === 'add-copilot') {
-      const code = await ctx.scriptRun('Add-Copilot-Provider.ps1', ['-Recipe', recipe]);
-      if (code !== 0) problems.push(`${recipe} was not added (script code ${code}). Close Copilot if it is open, then try again. The log has the details.`);
     }
   }
-  if (action !== 'redownload' && action !== 'add-copilot') return { ok: false, detail: 'That fix is not available.' };
-  return problems.length ? { ok: false, detail: problems.join(' ') } : { ok: true, detail: action === 'redownload' ? 'The download finished.' : 'Added to Copilot.' };
+  if (action !== 'redownload') return { ok: false, detail: 'That fix is not available.' };
+  return problems.length ? { ok: false, detail: problems.join(' ') } : { ok: true, detail: 'The download finished.' };
 }

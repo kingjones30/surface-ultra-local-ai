@@ -235,6 +235,8 @@ describe('HTTP broker', () => {
       body,
     });
     expect(wrong.status).toBe(401);
+    // Refused requests are not counted: the count says whether Copilot reached the tools.
+    expect(broker.mcpRequests()).toBe(0);
 
     const ok = await fetch(broker.url, {
       method: 'POST',
@@ -242,6 +244,7 @@ describe('HTTP broker', () => {
       body,
     });
     expect(ok.status).toBe(200);
+    expect(broker.mcpRequests()).toBe(1);
     const okText = await ok.text();
     expect(okText).toContain('super-ultra-builder');
     expect(okText).not.toContain(token);

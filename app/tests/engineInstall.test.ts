@@ -29,6 +29,12 @@ beforeAll(async () => {
     if (url === '/engine.zip') { res.writeHead(200, { 'Content-Length': goodZip.length }); res.end(goodZip); return; }
     if (url === '/slow.zip' || url === '/slow-shared.zip') { setTimeout(() => { res.writeHead(200, { 'Content-Length': goodZip.length }); res.end(goodZip); }, 150); return; }
     if (url === '/moved.zip') { res.writeHead(302, { Location: '/engine.zip' }); res.end(); return; }
+    if (url === '/range-gone.zip') {
+      // The file behind the link changed: resume is refused, the whole file must be fetched again.
+      if (req.headers.range) { res.writeHead(416); res.end(); return; }
+      res.writeHead(200, { 'Content-Length': goodZip.length }); res.end(goodZip); return;
+    }
+    if (url === '/stall.zip') { return; } // never answers; the stall timer must drop it
     if (url === '/no-exe.zip') { res.writeHead(200, { 'Content-Length': noExeZip.length }); res.end(noExeZip); return; }
     res.writeHead(404); res.end();
   });
@@ -117,6 +123,22 @@ describe('installing the AI engine before anything starts llama-server', () => {
     const result = await ensureEngine(dir, { url: `${base}/no-exe.zip`, sha256: sha(noExeZip) }, () => undefined);
     expect(result).toEqual({ ok: false, error: 'The engine download did not contain llama-server.exe.' });
   });
+
+  it('restarts the download when the server will not resume the partial file', async () => {
+    const dir = freshDir('range-gone');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'engine.zip.part'), Buffer.from('stale-part'));
+    const result = await installEngine(dir, { url: `${base}/range-gone.zip`, sha256: sha(goodZip) }, () => undefined);
+    expect(result).toEqual({ ok: true, installed: true });
+    expect(fs.readFileSync(path.join(dir, 'llama-server.exe'))).toEqual(exeBytes);
+  });
+
+  it('stops a stalled connection with a resume message instead of hanging', async () => {
+    const dir = freshDir('stall');
+    const result = await installEngine(dir, { url: `${base}/stall.zip`, sha256: sha(goodZip) }, () => undefined, undefined, { stallMs: 300 });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/stalled for 0 s with no data.*resumes/);
+  }, 30_000);
 
   it('reports an HTTP error in plain words', async () => {
     const dir = freshDir('missing');

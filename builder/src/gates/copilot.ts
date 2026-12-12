@@ -49,7 +49,10 @@ export function gateCopilot(ctx: GateCtx): GateResult {
     }
     return gateResult('copilot', 'fail', { present: false }, threshold, `Copilot failed: no provider has model id ${ctx.recipe.id}.`, started);
   } catch (e) {
-    return gateResult('copilot', 'fail', { present: true }, threshold, `Copilot failed: could not read the Copilot database (${errorText(e)}).`, started);
+    const text = errorText(e);
+    // A writer (the Copilot app syncing) holds the lock: the next run usually reads fine.
+    const retry = /busy|locked/i.test(text) ? ' The Copilot app may be writing to it; try run_gates again.' : '';
+    return gateResult('copilot', 'fail', { present: true }, threshold, `Copilot failed: could not read the Copilot database (${text}).${retry}`, started);
   } finally {
     db?.close();
   }
