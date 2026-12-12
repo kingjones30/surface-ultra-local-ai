@@ -36,13 +36,19 @@ function checkThinking(value: unknown, at: string, errors: string[]): void {
   }
 }
 
-const BUILDER_SCORE_RE = /^\d+ of \d+$/;
+const BUILDER_SCORE_RE = /^(\d+) of (\d+)$/;
+
+/** "11 of 12": a measured count out of a real total, never more passes than scenarios. */
+function isBuilderScore(score: string): boolean {
+  const match = BUILDER_SCORE_RE.exec(score.trim());
+  return match !== null && Number(match[2]) > 0 && Number(match[1]) <= Number(match[2]);
+}
 
 function checkBuilderScore(value: unknown, at: string, mode: string): string[] {
   const errors: string[] = [];
   if (!isRecord(value)) { errors.push(`${at}.builder.${mode} must be an object`); return errors; }
   const record = value as Record<string, unknown>;
-  if (typeof record.score !== 'string' || !BUILDER_SCORE_RE.test(record.score.trim())) {
+  if (typeof record.score !== 'string' || !isBuilderScore(record.score)) {
     errors.push(`${at}.builder.${mode}.score must look like "11 of 12"`);
   }
   if (record.measuredAt !== undefined && (typeof record.measuredAt !== 'string' || Number.isNaN(Date.parse(record.measuredAt)))) {
