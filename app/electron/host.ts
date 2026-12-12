@@ -672,14 +672,17 @@ async function engineEnsure(): Promise<EngineResult> {
   if (folderProblem) return { ok: false, error: folderProblem };
   return ensureEngine(s.engineDir, { url: brand.engineUrl, sha256: brand.engineSha256 }, log, engineProgress);
 }
+function fileSizeOrNull(p: string): number | null {
+  // One stat: a .part removed between an exists check and a stat (a cancelled download) used to throw here.
+  try { return fs.statSync(p).size; } catch { return null; }
+}
 function modelsState() {
   const s = loadSettings(); const cat = catalog();
   const files: Record<string, { present: boolean; partBytes: number; size: number }> = {};
   for (const r of cat.recipes) for (const f of r.files) {
     if (!safeSaveAs(f.saveAs)) continue;
     const dst = path.join(s.modelsDir, f.saveAs);
-    // One stat per file: a .part removed between an exists check and a stat (a cancelled download) used to throw here.
-    const sizeOf = (p: string): number | null => { try { return fs.statSync(p).size; } catch { return null; } };
+    const sizeOf = fileSizeOrNull;
     files[f.saveAs] = { present: sizeOf(dst) === f.size, partBytes: sizeOf(dst + '.part') ?? 0, size: f.size };
   }
   let freeBytes: number | null;
@@ -691,8 +694,8 @@ async function modelsDownload(recipeId: string) {
   const s = loadSettings(); const recipe = catalog().recipes.find((r: any) => r.id === recipeId);
   if (!recipe) return { ok: false, error: 'unknown recipe' };
   if ((recipe.files as CatalogFile[]).some((f) => !safeSaveAs(f.saveAs))) return { ok: false, error: 'That file name is not allowed.' };
-  const needed = recipe.files.filter((f: CatalogFile) => { const d = path.join(s.modelsDir, f.saveAs); return !(fs.existsSync(d) && fs.statSync(d).size === f.size); });
-  const bytes = needed.reduce((a: number, f: CatalogFile) => a + Math.max(0, f.size - (fs.existsSync(path.join(s.modelsDir, f.saveAs + '.part')) ? fs.statSync(path.join(s.modelsDir, f.saveAs + '.part')).size : 0)), 0);
+  const needed = recipe.files.filter((f: CatalogFile) => fileSizeOrNull(path.join(s.modelsDir, f.saveAs)) !== f.size);
+  const bytes = needed.reduce((a: number, f: CatalogFile) => a + Math.max(0, f.size - (fileSizeOrNull(path.join(s.modelsDir, f.saveAs + '.part')) ?? 0)), 0);
   try { const st = await fs.promises.statfs(path.parse(s.modelsDir).root); if (st.bavail * st.bsize < bytes) return { ok: false, error: 'Not enough free space for this download. Free some space, then try again.' }; } catch { /* unknown free space: continue */ }
   activeRecipes.add(recipeId);
   try { for (const f of recipe.files as CatalogFile[]) await downloader.downloadFile(recipeId, f, s.modelsDir); return { ok: true }; }
