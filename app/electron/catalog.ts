@@ -13,6 +13,28 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+const EFFORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
+
+function checkThinking(value: unknown, at: string, errors: string[]): void {
+  // Optional per-recipe capability: toggle true = thinking can be switched on/off,
+  // toggle false = the model always thinks, absent = the model never thinks.
+  // efforts lists the levels its template accepts (e.g. low, medium, high).
+  if (value === undefined) return;
+  if (!isRecord(value)) { errors.push(`${at}.thinking must be an object`); return; }
+  if (typeof value.toggle !== 'boolean') errors.push(`${at}.thinking.toggle must be a boolean`);
+  if (value.efforts !== undefined) {
+    if (!Array.isArray(value.efforts) || value.efforts.length === 0 || value.efforts.length > 8) {
+      errors.push(`${at}.thinking.efforts must be a non-empty array of up to 8 levels`);
+    } else {
+      const seen = new Set<string>();
+      value.efforts.forEach((effort) => {
+        if (!isNonEmptyString(effort) || !EFFORT_RE.test(effort)) errors.push(`${at}.thinking.efforts must be short level names`);
+        else if (seen.has(effort)) errors.push(`${at}.thinking.efforts must not repeat ${effort}`);
+        else seen.add(effort);
+      });
+    }
+  }
+}
 
 const BUILDER_SCORE_RE = /^\d+ of \d+$/;
 
@@ -65,6 +87,7 @@ export function validateCatalogShape(value: unknown): CatalogValidation {
     else if (seenIds.has(recipe.id as string)) errors.push(`${at}.id duplicates an earlier recipe id`);
     else seenIds.add(recipe.id as string);
     if (!isNonEmptyString(recipe.title)) errors.push(`${at}.title must be a non-empty string`);
+    checkThinking(recipe.thinking, at, errors);
     if (!isNonEmptyString(recipe.summary)) errors.push(`${at}.summary must be a non-empty string`);
     if (typeof recipe.memoryGB !== 'number' || !(recipe.memoryGB > 0)) errors.push(`${at}.memoryGB must be a positive number`);
     if (recipe.editionOf !== undefined && !isNonEmptyString(recipe.editionOf)) errors.push(`${at}.editionOf must be the id of the full recipe`);
@@ -108,6 +131,13 @@ export function catalogVersionMarker(catalog: unknown): string | null {
   return null;
 }
 
+/** Same value with every object's keys sorted, so a reordered-but-identical catalog is not "newer". Arrays keep their order: the recipe list order is content. */
+export function canonicalizeCatalog(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeCatalog);
+  if (isRecord(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalizeCatalog(value[key])]));
+  return value;
+}
+
 export function isCatalogNewer(remote: unknown, bundled: unknown): boolean {
   if (!validateCatalogShape(remote).ok) return false;
   const remoteMarker = catalogVersionMarker(remote);
@@ -120,7 +150,7 @@ export function isCatalogNewer(remote: unknown, bundled: unknown): boolean {
     if (!Number.isNaN(remoteDate) && !Number.isNaN(bundledDate)) return remoteDate > bundledDate;
     return remoteMarker > bundledMarker;
   }
-  return JSON.stringify(remote) !== JSON.stringify(bundled);
+  return JSON.stringify(canonicalizeCatalog(remote)) !== JSON.stringify(canonicalizeCatalog(bundled));
 }
 
 export function parseGitHubRepo(repoUrl: string): { owner: string; repo: string } | null {

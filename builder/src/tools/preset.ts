@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { appendEntry, fileSnapshot, markResult, writeFileAtomic } from '../journal.js';
-import { getRecipe, loadSettings, type Settings } from '../settings.js';
+import { getRecipe, loadSettings, type CatalogRecipe, type Settings } from '../settings.js';
 import { PresetValidationError, validatePresetValue } from '../validate.js';
 
 function isPlain(value: unknown): value is Record<string, unknown> {
@@ -124,4 +124,38 @@ export function overridesDifferFromIni(settings: Settings = loadSettings()): boo
     }
   }
   return false;
+}
+
+/**
+ * One plain sentence for a gate detail when the recipe's saved settings differ from
+ * the catalog recommendation, so a failure reads as the user's tuning, not a broken
+ * model (e.g. "your settings differ: temp 1.4"). Null when nothing differs. User keys
+ * the agent may never set (reasoning, temp, ctx-size, ...) are read here but never
+ * added to ALLOWED_PRESET_KEYS.
+ */
+export function userSettingsNote(recipeId: string): string | null {
+  let recipe: CatalogRecipe;
+  try {
+    recipe = getRecipe(recipeId, loadSettings());
+  } catch {
+    return null;
+  }
+  let overrides: Record<string, unknown>;
+  try {
+    const all = readOverrides(loadSettings().overridesPath);
+    const entry = all[recipeId];
+    if (entry === undefined) return null;
+    if (!isPlain(entry)) return null;
+    overrides = entry;
+  } catch {
+    return null;
+  }
+  const changed = Object.entries(overrides).filter(
+    ([key, value]) => value !== null && value !== undefined && !Object.is(recipe.preset[key], value),
+  );
+  if (changed.length === 0) return null;
+  const [key, value] = changed[0];
+  const text = typeof value === 'string' ? value : String(value);
+  const extra = changed.length > 1 ? ` (and ${changed.length - 1} more)` : '';
+  return `your settings differ: ${key} ${text}${extra}`;
 }

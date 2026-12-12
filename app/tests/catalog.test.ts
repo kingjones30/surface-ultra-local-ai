@@ -72,6 +72,27 @@ describe('catalog validator', () => {
     expect(isCatalogNewer(older, remote)).toBe(false);
     expect(isCatalogNewer({ recipes: [] }, bundled)).toBe(false);
   });
+  it('accepts an optional thinking block and rejects a bad one', () => {
+    const ok = JSON.parse(JSON.stringify(bundled));
+    ok.recipes[0].thinking = { toggle: true, efforts: ['low', 'medium', 'high'] };
+    ok.recipes[1].thinking = { toggle: false };
+    expect(validateCatalogShape(ok)).toEqual({ ok: true, errors: [] });
+    for (const thinking of [{ toggle: 'yes' }, { efforts: ['low'] }, { toggle: true, efforts: [] }, { toggle: true, efforts: ['low', 'low'] }, 'switchable']) {
+      const bad = JSON.parse(JSON.stringify(bundled));
+      bad.recipes[0].thinking = thinking;
+      const result = validateCatalogShape(bad);
+      expect(result.ok, JSON.stringify(thinking)).toBe(false);
+      expect(result.errors.some((e) => e.includes('thinking'))).toBe(true);
+    }
+  });
+  it('ignores key order when comparing without version markers', () => {
+    const plain = JSON.parse(JSON.stringify(bundled));
+    delete plain.updatedAt;
+    const reordered = JSON.parse(JSON.stringify(plain));
+    reordered.recipes[0] = Object.fromEntries(Object.keys(reordered.recipes[0]).reverse().map((k) => [k, reordered.recipes[0][k]]));
+    expect(isCatalogNewer(reordered, plain)).toBe(false);
+    expect(isCatalogNewer(plain, reordered)).toBe(false);
+  });
   it('parses GitHub repo URLs and builds the raw catalog URL', () => {
     expect(parseGitHubRepo('https://github.com/KingJones/surface-ultra-local-ai')).toEqual({ owner: 'KingJones', repo: 'surface-ultra-local-ai' });
     expect(parseGitHubRepo('https://github.com/')).toBeNull();

@@ -89,6 +89,21 @@ function Get-SurfaceUltraSettings {
         if (-not [string]::IsNullOrWhiteSpace($envValue)) { $values[$k] = $envValue }
     }
 
+    $routerPort = 0
+    if (-not [int]::TryParse([string]$values.RouterPort, [ref]$routerPort) -or $routerPort -lt 1 -or $routerPort -gt 65535) {
+        Write-Warning "RouterPort '$($values.RouterPort)' is not a port from 1 to 65535, so 9930 is used."
+        $routerPort = 9930
+    }
+    $servicesPort = 0
+    if (-not [int]::TryParse([string]$values.ServicesPort, [ref]$servicesPort) -or $servicesPort -lt 1 -or $servicesPort -gt 65535) {
+        Write-Warning "ServicesPort '$($values.ServicesPort)' is not a port from 1 to 65535, so 9940 is used."
+        $servicesPort = 9940
+    }
+    $listenAddress = [string]$values.ListenAddress
+    if ([string]::IsNullOrWhiteSpace($listenAddress)) {
+        Write-Warning "ListenAddress is not set, so 127.0.0.1 is used."
+        $listenAddress = '127.0.0.1'
+    }
     $modelsDir = ConvertTo-AbsolutePath ([string]$values.ModelsDir) $root
     $server = ConvertTo-AbsolutePath ([string]$values.LlamaServer) $root
     $hfCache = $null
@@ -100,11 +115,11 @@ function Get-SurfaceUltraSettings {
         RepoRoot        = $root
         ModelsDir       = $modelsDir
         LlamaServer     = $server
-        RouterPort      = [int]$values.RouterPort
-        ListenAddress   = [string]$values.ListenAddress
+        RouterPort      = $routerPort
+        ListenAddress   = $listenAddress
         HfCacheDir      = $hfCache
         ServicesDir     = $servicesDir
-        ServicesPort    = [int]$values.ServicesPort
+        ServicesPort    = $servicesPort
         AutoFit         = ([string]$values.AutoFit -ne 'false')
         GpuMemoryGB     = [string]$values.GpuMemoryGB
         ServicesPidPath = (Join-Path $root 'config\services.pid')
@@ -383,7 +398,7 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
                 $ov = $recipeOv.PSObject.Properties[$prop.Name]
                 if ($ov -and $null -ne $ov.Value) { $value = $ov.Value }
             }
-            if (-not (Test-PresetScalar $value)) {
+            if (-not (Test-PresetScalar $value $prop.Name)) {
                 Write-Warning "Skipping preset key '$($prop.Name)' because the value is not a single safe setting."
                 continue
             }
@@ -398,7 +413,7 @@ function Get-RecipePresetEntries($Recipe, $Overrides) {
                 Write-Warning "Skipping preset key '$($prop.Name)'. It is not one of the allowed router preset keys."
                 continue
             }
-            if (-not (Test-PresetScalar $prop.Value)) {
+            if (-not (Test-PresetScalar $prop.Value $prop.Name)) {
                 Write-Warning "Skipping preset key '$($prop.Name)' because the value is not a single safe setting."
                 continue
             }
@@ -614,18 +629,26 @@ function Test-PresetKey([string]$Name) {
         'ctx-size', 'ubatch-size', 'batch-size', 'spec-draft-n-max', 'spec-type',
         'cache-type-k', 'cache-type-v', 'flash-attn', 'fit',
         'spec-draft-ngl', 'temp', 'top-k', 'top-p', 'min-p', 'repeat-penalty', 'reasoning',
-        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'reasoning-effort', 'image-min-tokens'
+        'reasoning-effort', 'reasoning-budget', 'reasoning-budget-message',
+        'n-gpu-layers', 'jinja', 'parallel', 'load-mode', 'no-host', 'image-min-tokens'
     )
     return $allowed -contains $Name
 }
 
-function Test-PresetScalar($Value) {
+function Test-PresetScalar($Value, $Key = $null) {
     # One number, one boolean, or one short token. A space or a shell character would let a
     # custom recipe smuggle extra router flags through an otherwise allowed key.
     if ($null -eq $Value) { return $false }
     $ok = $Value -is [string] -or $Value -is [bool] -or $Value -is [byte] -or $Value -is [int16] -or $Value -is [int] -or $Value -is [long] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [double]
     if (-not $ok) { return $false }
     $text = [string]$Value
+    # The limit message is a short human sentence, not a flag: letters, numbers, spaces and
+    # plain punctuation only, on one line. The router reads the whole line as the value.
+    if ($Value -is [string] -and $Key -eq 'reasoning-budget-message') {
+        if ($text.Length -lt 1 -or $text.Length -gt 120) { return $false }
+        if ($text -match '[\r\n\x00]') { return $false }
+        return $text -match '^[A-Za-z0-9 .,;:!?()_+-]+$'
+    }
     if ($text.Length -gt 80) { return $false }
     if ($text -match '[\r\n\x00]') { return $false }
     if ($Value -is [string] -and $text -notmatch '^[A-Za-z0-9][A-Za-z0-9._,+-]*$') { return $false }

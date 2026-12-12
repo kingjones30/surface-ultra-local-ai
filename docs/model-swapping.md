@@ -57,6 +57,18 @@ Then pick either model in Copilot; switching between them in the picker swaps th
 
 **Why one model at a time:** the GPU on the 64 GB test PC can use about 55 GB (40 GiB dedicated plus 11.4 GiB shared; other PC sizes: [which-model-fits.md](which-model-fits.md)), and each recipe needs 4.3–41 GB with its full context (the Memory column in the [README](../README.md#what-runs-on-it)). Two of the larger models cannot fit together, and a model that does not fit would fail to load or crowd the other out.
 
+## Model settings
+
+Every downloaded model's card has a Settings section: thinking on/off (only where the
+template can switch it), effort, thinking limit, temperature, top-p, top-k, min-p, repeat
+penalty, and context size (only sizes that fit this PC). Each field starts at our
+recommendation (the catalog preset, or the engine default) and can be reset. A change is
+saved to `config/overrides.json`, the presets file is rewritten the normal way, and the
+router reloads; a loaded model reloads with the new setting. If a build gate fails while
+your settings differ from the recommendation, the gate says so (for example "your
+settings differ: temp 1.4"). Registered Copilot providers keep the router's defaults; if
+you change the context size, register the model again so Copilot's prompt cap follows it.
+
 ## Measured swap times
 
 Each swap below was timed on this PC with the router's own load endpoint: `POST /models/load` and then polling `GET /models` until the model read `loaded`. Each time includes unloading the model in the "Swapped from" column. "First reply" is a short request sent right after the swap.

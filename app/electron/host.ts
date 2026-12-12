@@ -23,6 +23,7 @@ import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } 
 import { externalOpenAllowed } from './linkPolicy';
 import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
 import { COPILOT_CLOSE_SCRIPT, copilotLeft } from './copilotApp';
+import { fetchThinkingProps, parseEngineBuild, readEngineVersion, readRecipeOverrides, reloadModel, routerModels, saveModelSetting } from './features/models/settings';
 import { runCaptured } from './features/monitor/proc';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
@@ -802,6 +803,51 @@ async function routerStatus() {
   try { const h = await httpGet(`${base}/health`); const m = await httpGet(`${base}/models`); const loaded = (m.data ?? []).filter((x: any) => x.status?.value === 'loaded').map((x: any) => x.id); return { running: h.status === 'ok', loaded, models: (m.data ?? []).map((x: any) => x.id) }; }
   catch { return { running: false, loaded: [], models: [] }; }
 }
+function routerBaseOf(): string {
+  return `http://127.0.0.1:${loadSettings().routerPort}`;
+}
+/** This recipe's saved card settings plus the installed engine's build. */
+async function modelSettingsGet(recipeId: unknown) {
+  if (typeof recipeId !== 'string' || !recipeId) return { ok: false as const, error: 'That recipe is not valid.' };
+  try {
+    const overrides = readRecipeOverrides(repoRoot(), recipeId);
+    const version = await readEngineVersion(loadSettings().engineDir);
+    return { ok: true as const, overrides, engineVersion: version, engineBuild: parseEngineBuild(version) };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+/** Saves one card change (value null resets the key, key null resets all), rewrites the presets and reloads. */
+async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown, value: unknown) {
+  if (typeof recipeId !== 'string' || !recipeId) return { ok: false as const, detail: 'That recipe is not valid.', applied: 'none' as const, engineBuild: null };
+  if (key !== null && typeof key !== 'string') return { ok: false as const, detail: 'That setting is not valid.', applied: 'none' as const, engineBuild: null };
+  const catalogPreset = preset && typeof preset === 'object' && !Array.isArray(preset) ? preset as Record<string, unknown> : {};
+  const base = routerBaseOf();
+  const root = repoRoot();
+  const settings = loadSettings();
+  return saveModelSetting(
+    {
+      repoRoot: root,
+      rewritePresets: async () => {
+        const code = await runScript('Start-Local-Models.ps1');
+        return code === 0 ? { ok: true, detail: '' } : { ok: false, detail: `Start-Local-Models.ps1 exited with code ${code}` };
+      },
+      routerModels: () => routerModels(base),
+      reloadModel: (id) => reloadModel(base, id),
+      readEngineVersion: () => readEngineVersion(settings.engineDir),
+    },
+    recipeId,
+    catalogPreset,
+    key,
+    value === undefined ? null : value,
+  );
+}
+/** What the router reports about one model's template (its chat_template_caps). */
+async function modelThinkingProps(recipeId: unknown) {
+  if (typeof recipeId !== 'string' || !recipeId) return { ok: false as const, error: 'That recipe is not valid.' };
+  const props = await fetchThinkingProps(routerBaseOf(), recipeId);
+  return { ok: true as const, props };
+}
 function startupStatus() { return fs.existsSync(path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Surface Ultra Local Models Router.lnk')); }
 async function copilotStatus() {
   const out = await exec('powershell.exe', ['-NoProfile', '-Command', "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*\\GitHub Copilot\\*' } | Select-Object -First 1 -ExpandProperty Id"], 15000);
@@ -893,6 +939,9 @@ export interface Host {
   modelsPause: typeof modelsPause;
   modelsCancel: typeof modelsCancel;
   modelsDelete: typeof modelsDelete;
+  modelSettingsGet: typeof modelSettingsGet;
+  modelSettingsSet: typeof modelSettingsSet;
+  modelThinkingProps: typeof modelThinkingProps;
   scriptRun: typeof scriptRun;
   npuState: typeof npuFileState;
   npuPickZip: typeof npuPickZip;
@@ -924,6 +973,7 @@ export function createHost(): Host {
     wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineEnsure,
     engineSmartAppControl, engineOpenSmartAppControl, engineUseRecommended,
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
+    modelSettingsGet, modelSettingsSet, modelThinkingProps,
     npuState: npuFileState, npuPickZip, npuOpenTensorRt, servicesHealth, servicesSpeech, servicesTranscribe, servicesRerank,
     npuStartupStatus, npuSetStartup, routerStatus, startupStatus, copilotStatus, copilotClose, copilotOpen,
     dialogModelsDir, windowAction, servicePaths, stopTracked, installUpdateOnQuit, builderReady,
