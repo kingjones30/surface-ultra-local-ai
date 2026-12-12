@@ -117,7 +117,7 @@ export function loadSettings(): Settings {
 /** 'part' is a further file of a split model (name-00002-of-0000N.gguf): downloaded and checked, never passed to the
  * router, because llama.cpp opens the other parts itself from next to the first one. */
 export interface CatalogFile { role: 'model' | 'mmproj' | 'draft' | 'part'; repo: string; path: string; saveAs: string; size: number; sha256: string }
-/** Measured builder quality, filled by Jay from live `builder-eval` runs only. Never guessed. */
+/** Measured builder quality, filled from live `builder-eval` runs only. Never guessed. */
 export interface BuilderScore { score: string; measuredAt?: string; engine?: string }
 export interface BuilderRecord { guided?: BuilderScore; agent?: BuilderScore; minCtx?: number }
 export interface CatalogRecipe {

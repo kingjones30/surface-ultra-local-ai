@@ -155,7 +155,7 @@ export function capabilityFromProps(propsJson: unknown): ThinkingCapability | nu
 }
 
 /**
- * Which recipe wins: the catalog when Jay measured it, else what the router reports
+ * Which recipe wins: the catalog when it was measured, else what the router reports
  * about the template. A model the router never heard of, or that says nothing about
  * thinking, is treated as never thinking (the field stays hidden).
  */

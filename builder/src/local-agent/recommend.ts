@@ -1,7 +1,7 @@
 // "Recommended for this PC": among recipes that fit this PC's model budget at the
 // builder's minCtx, agent-verified first, then guided-verified, by score.
 //
-// A recipe is verified only when Jay fills its catalog `builder` record from measured
+// A recipe is verified only when its catalog `builder` record is filled from measured
 // `builder-eval` runs. Unmeasured recipes are never recommended; the UI says so.
 import { recipeFit, type GpuBudget } from './fit.js';
 import { builderContext } from './modelSwap.js';

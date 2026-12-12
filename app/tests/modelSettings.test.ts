@@ -35,7 +35,7 @@ describe('model settings validation', () => {
 });
 
 describe('thinking capabilities', () => {
-  it('reads the catalog field when Jay measured it', () => {
+  it('reads the catalog field when it was measured', () => {
     expect(capabilityFromCatalog({ toggle: true, efforts: ['low', 'medium'] })).toEqual({ mode: 'switchable', efforts: ['low', 'medium'], source: 'catalog' });
     expect(capabilityFromCatalog({ toggle: false })).toEqual({ mode: 'always', efforts: [], source: 'catalog' });
     expect(capabilityFromCatalog(undefined)).toBeNull();

@@ -3,7 +3,7 @@ export interface Settings { modelsDir: string; routerPort: number; engineDir: st
 export interface UpdateState { currentVersion: string; channel: 'stable' | 'nightly'; lastCheckedAt: string | null; status: string; availableVersion: string | null; percent?: number | null; signed: boolean | null; publisherName: string; error: string | null }
 export interface CatalogMeta { source: 'live' | 'bundled'; updatedAt: string | null }
 export interface RecipeFile { role: string; repo: string; path: string; saveAs: string; size: number; sha256: string }
-/** Measured on real hardware by Jay: which recipes answer builder questions well. Empty until then. */
+/** Measured on real hardware: which recipes answer builder questions well. Empty until then. */
 export interface BuilderScore { score: string; measuredAt?: string; engine?: string }
 export interface BuilderMark { guided?: BuilderScore; agent?: BuilderScore; minCtx?: number; verified?: string; score?: string }
 export interface Recipe { id: string; title: string; family?: string; summary: string; highlight?: string; memoryGB: number; fitGB?: Record<string, number | undefined>; editionOf?: string; thinking?: { toggle: boolean; efforts?: string[] }; preset?: Record<string, unknown>; files: RecipeFile[]; copilot: { name: string; vision: boolean; maxPromptTokens: number }; builder?: BuilderMark }
