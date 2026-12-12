@@ -1,7 +1,9 @@
 # Builds the llama.cpp CUDA binaries used by the recipes: fetches exactly the
 # pinned release (b12974, commit 72a780e, 2026-12-04: Qwen 4 support, DSpark
 # drafting merged), applies patches\llama.cpp\nvfp4-unit-scales-b12974.patch
-# (NVFP4 files made before scale tensors were stored load as before), builds
+# (NVFP4 files made before scale tensors were stored load as before) and
+# patches\llama.cpp\thinking-fixes-b12974.patch (short answers left inside an
+# unclosed thinking block come back as the reply), builds
 # for the RTX Spark GPU (sm_121a) with CUDA, and copies the binaries into
 # bin\llama.cpp\.
 # Needs Visual Studio Build Tools (Arm64), a CUDA toolkit with nvcc, CMake,
@@ -30,7 +32,8 @@ $buildNumber = '12974'
 # Raised when the released engine is rebuilt from the same llama.cpp commit (build flags or patches changed): the
 # engine workflow then publishes engine-<build>-<revision>, because a published engine release is never replaced.
 # Revision 2: engine-12974 needed OpenSSL DLLs it did not carry.
-$engineRevision = '2'
+# Revision 3: thinking fixes (a short answer that never closed its thinking block came back empty).
+$engineRevision = '3'
 
 $missing = @()
 
@@ -113,13 +116,20 @@ try {
     if (-not (Test-Path -LiteralPath $unitPatch)) { throw "Patch not found: $unitPatch" }
     & $git.Source apply --ignore-whitespace --whitespace=nowarn $unitPatch
     if ($LASTEXITCODE -ne 0) { throw "Could not apply the NVFP4 unit-scale patch to llama.cpp commit $fullCommit." }
-    $commitLabel = "$pinnedCommit-units"
+    # Always: thinking fixes. A model whose template opens a thinking block (MiniCPM-V 4.7 thinking) and that answers
+    # without closing it now gets that answer back as the reply, streamed or not, instead of an empty reply. A reply cut
+    # by the token limit keeps its thinking as thinking.
+    $thinkPatch = Join-Path $root 'patches\llama.cpp\thinking-fixes-b12974.patch'
+    if (-not (Test-Path -LiteralPath $thinkPatch)) { throw "Patch not found: $thinkPatch" }
+    & $git.Source apply --ignore-whitespace --whitespace=nowarn $thinkPatch
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply the thinking fixes patch to llama.cpp commit $fullCommit." }
+    $commitLabel = "$pinnedCommit-units-think"
     if ($WithDory) {
         $patch = Join-Path $root 'patches\llama.cpp\dory-pr30306-on-b12974.patch'
         if (-not (Test-Path -LiteralPath $patch)) { throw "Patch not found: $patch" }
         & $git.Source apply --ignore-whitespace --whitespace=nowarn $patch
         if ($LASTEXITCODE -ne 0) { throw "Could not apply the Dory patch to llama.cpp commit $fullCommit." }
-        $commitLabel = "$pinnedCommit-units-dory"
+        $commitLabel = "$pinnedCommit-units-think-dory"
         Write-Host "Applied the Dory patch (llama.cpp pull request #30306)."
     }
 
