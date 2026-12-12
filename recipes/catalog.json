@@ -429,6 +429,120 @@
       }
     },
     {
+      "id": "gemma-4-12b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
+      "title": "Gemma 4 12B fast",
+      "family": "gemma-4",
+      "summary": "Gemma 4 12B (dense, vision) with LibertAIDAI's calibrated NVFP4 feed-forward and Q8_0 attention, Google's MTP draft head (3 tokens) plus n-gram drafting, thinking off, 128K context.",
+      "highlight": "code edit 277.3 tok/s",
+      "memoryGB": 13.1,
+      "fitGB": {
+        "32768": 12.8,
+        "131072": 15.2
+      },
+      "files": [
+        {
+          "role": "model",
+          "repo": "LibertAIDAI/Gemma-4-12B-IT-NVFP4-GGUF",
+          "path": "Gemma-4-12B-IT-NVFP4-Q8_0.gguf",
+          "saveAs": "Gemma-4-12B-IT-NVFP4-Q8_0.gguf",
+          "size": 8422937728,
+          "sha256": "1d53f9988e31c0e3a9bef2e5b39920822aa346bde0f3a01e6cb209b620d47346"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/gemma-4-12b-it-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-gemma-4-12b-it-F16.gguf",
+          "size": 175115840,
+          "sha256": "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e"
+        },
+        {
+          "role": "draft",
+          "repo": "unsloth/gemma-4-12b-it-GGUF",
+          "path": "MTP/mtp-gemma-4-12b-it-Q8_0.gguf",
+          "saveAs": "mtp-gemma-4-12b-it-Q8_0.gguf",
+          "size": 465109248,
+          "sha256": "145db9094bc0f85f1701e255a2ed216dcc9800fc8bc8631ad00905b456bd451b"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-mtp",
+        "spec-draft-n-max": 3,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 131072,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 64,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Gemma 4 12B fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "gemma-4-e4b-fast",
+      "thinking": { "toggle": true, "off": "switch" },
+      "title": "Gemma 4 E4B fast",
+      "family": "gemma-4",
+      "summary": "Gemma 4 E4B (small, vision) with FreedomAISVR's NVFP4 weights, Google's MTP draft head (3 tokens) plus n-gram drafting, thinking off, 128K context.",
+      "highlight": "code edit 494.0 tok/s",
+      "memoryGB": 7.3,
+      "fitGB": {
+        "32768": 8.6,
+        "131072": 11.0
+      },
+      "files": [
+        {
+          "role": "model",
+          "repo": "FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF",
+          "path": "gemma-4-E4B-it-NVFP4.gguf",
+          "saveAs": "gemma-4-E4B-it-NVFP4.gguf",
+          "size": 5185931296,
+          "sha256": "5d1a3ed69c420a39efe8426c945baa574c5100910bfefba314db740a10c93dbb"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/gemma-4-E4B-it-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-gemma-4-E4B-it-F16.gguf",
+          "size": 990372672,
+          "sha256": "ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51"
+        },
+        {
+          "role": "draft",
+          "repo": "unsloth/gemma-4-E4B-it-GGUF",
+          "path": "MTP/mtp-gemma-4-E4B-it-Q8_0.gguf",
+          "saveAs": "mtp-gemma-4-E4B-it-Q8_0.gguf",
+          "size": 98653248,
+          "sha256": "b6a723115efa510d3b3215db1e26790dae84cd08c2134a764f3d194f1f0c3376"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-mtp",
+        "spec-draft-n-max": 3,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 131072,
+        "ubatch-size": 1024,
+        "reasoning": "off",
+        "temp": 1.0,
+        "top-k": 64,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Gemma 4 E4B fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
       "id": "ornith-1.5-35b-fast",
       "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 35B fast",

@@ -41,7 +41,9 @@ Context each recipe gets, by PC size ("no" = left out: too big even at 32K). GPU
 | lfm3-1.7b-fast | 2.6 GB | 6.3 GB at 256K | 256K | 256K | 256K | 256K |
 | lfm3-vl-2b-fast | 3.4 GB | 4.9 GB at 125K | 125K | 125K | 125K | 125K |
 | gemma-4-e2b-fast | 7.8 GB | 9.2 GB at 128K | 128K | 128K | 128K | 128K |
+| gemma-4-e4b-fast | 8.6 GB | 11.0 GB at 128K | 128K | 128K | 128K | 128K |
 | nemotron-3.5-bolt-e4b-fast | 12.5 GB | 13.2 GB at 64K | 64K | 64K | 64K | 64K |
+| gemma-4-12b-fast | 12.8 GB | 15.2 GB at 128K | 32K | 128K | 128K | 128K |
 | lfm2.5-24b-a2b-thinking | 15.0 GB | 17.5 GB at 128K | no | 128K | 128K | 128K |
 | kat-coder-v2.5-dev-32gb | 16.9 GB | 23.2 GB at 256K | no | 128K | 256K | 256K |
 | ornith-1.5-9b-fast / -thinking | 17.0 GB | 26.8 GB at 256K | no | 64K | 256K | 256K |

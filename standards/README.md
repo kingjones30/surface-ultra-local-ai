@@ -45,6 +45,8 @@ Each number is copied from the shipped row. A kind is omitted when that row has 
 | nemotron-3.5-bolt-74b-fast | 47.9 | 92.5 | 27.0 | `docs/recipes/nemotron-3.5-bolt.md` speed table, row "74B, LiLiCorr 7 (shipped)". |
 | nemotron-3.5-bolt-e4b-fast | 67.3 | 190.3 | 59.8 | `docs/recipes/nemotron-3.5-bolt.md` speed table, row "E4B, n-gram + DFlash 7 (shipped)". |
 | kat-coder-v2.5-dev-fast | 78.4 | 135.8 | 61.5 | `docs/recipes/kat-coder-v2.5.md` speed table, row "Qwen3.6 DFlash 4 (shipped)". |
+| gemma-4-12b-fast | 57.7 | 277.3 | 44.4 | `docs/recipes/gemma-4.md` speed table, 12B shipped n-gram + MTP 3 column. README.md lists prose 57.7 and code edit 277.3. |
+| gemma-4-e4b-fast | 91.8 | 494.0 | 74.2 | `docs/recipes/gemma-4.md` speed table, E4B shipped n-gram + MTP 3 column. README.md lists prose 91.8 and code edit 494.0. |
 | gemma-4-e2b-fast | 99.0 | 478.0 | 85.9 | `docs/recipes/gemma-4.md` Gemma 4 E2B speed table, row "n-gram + MTP 2 (shipped)". |
 | lfm2.5-24b-a2b-thinking | 109.7 | 104.4 | 98.4 | `docs/recipes/lfm.md` speed table, row "LFM2.5-24B-A2B, plain, reasoning on (shipped)". |
 | lfm3-1.7b-fast | 117.3 | 206.2 | 113.4 | `docs/recipes/lfm.md` speed table, row "LFM3-1.7B, n-gram (shipped)". |

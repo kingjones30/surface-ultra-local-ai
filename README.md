@@ -123,8 +123,8 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | MiniCPM-V 4.7 fast | Vision, strong code-edit drafting, instruct mode | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
 | MiniCPM-V 4.7 thinking | Same file as fast, reasoning on | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
 | Gemma 4 26B-A4B fast | Best all-round quality of the Gemmas, vision | prose 87.3, code edit 285.8 tok/s (n-gram + MTP 2) | 24.4 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
-| Gemma 4 12B fast | Dense mid-size, vision (build the file yourself for now) | prose 59.1, code edit 298.5 tok/s (n-gram + MTP 3) | 16.9 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
-| Gemma 4 E4B fast | Small and fastest, vision (build the file yourself for now) | prose 107.3, code edit 475.8 tok/s (n-gram + MTP 3) | 8.6 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 12B fast | Dense mid-size, vision, calibrated NVFP4 | prose 57.7, code edit 277.3 tok/s (n-gram + MTP 3) | 13.1 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
+| Gemma 4 E4B fast | Small and fastest, vision, NVFP4 | prose 91.8, code edit 494.0 tok/s (n-gram + MTP 3) | 7.3 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
 | Gemma 4 31B fast | Strongest Gemma 4 (dense), vision | prose 31.7, code edit 136.8 tok/s (n-gram + MTP 3) | 38.1 GB at 256K | Yes | [Gemma 4 31B](docs/recipes/gemma-4-31b.md) |
 | Qwen3.6-35B-A3B fast | General coding and chat, NVIDIA NVFP4 experts, vision | prose 87.9, code edit 146.3 tok/s (DFlash, 4 drafted tokens) | 31.3 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |
 | Qwen3.6-35B-A3B thinking | Same model file, reasoning on | prose 88.4, code edit 106.2 tok/s (MTP 2 + n-gram) | 30.1 GB at 256K | Yes | [Qwen3.6-35B-A3B](docs/recipes/qwen3.6-35b-a3b.md) |

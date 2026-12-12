@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/gemma-4.md speed table, 12B row \"n-gram + MTP 3 (shipped)\": prose 57.7, code edit 277.3, long prompt 44.4.",
+  "expectedTokS": {
+    "prose": 57.7,
+    "codeEdit": 277.3,
+    "longPrompt": 44.4
+  }
+}
