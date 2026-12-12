@@ -86,6 +86,39 @@ describe('parseArgs', () => {
     const budget = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--model', 'any-model', '--time-budget', '90m']);
     expect(budget.ok).toBe(false);
   });
+
+  it('takes a builder model instead of a Copilot model', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast']);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.request.kind !== 'run') throw new Error('expected a run request');
+    expect(parsed.request.options.builderModel).toBe('lfm3-1.7b-fast');
+  });
+
+  it('rejects a builder model that is the recipe being built', () => {
+    const parsed = parseArgs(['run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'gemma-4-26b-a4b-fast']);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.message).toContain('cannot fix itself');
+  });
+
+  it('rejects --builder-model combined with --local-agent', () => {
+    const parsed = parseArgs([
+      'run', '--recipe', 'gemma-4-26b-a4b-fast', '--builder-model', 'lfm3-1.7b-fast', '--local-agent', '--model', 'gemma-4-26b-a4b-fast',
+    ]);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.message).toContain('cannot be combined');
+  });
+
+  it('parses builder-eval with the recipe defaulting to the model', () => {
+    const parsed = parseArgs(['builder-eval', '--model', 'lfm3-1.7b-fast']);
+    expect(parsed).toEqual({ ok: true, request: { kind: 'builder-eval', model: 'lfm3-1.7b-fast', recipe: 'lfm3-1.7b-fast' } });
+    const withRecipe = parseArgs(['builder-eval', '--model', 'lfm3-1.7b-fast', '--recipe', 'gemma-4-26b-a4b-fast']);
+    expect(withRecipe).toEqual({
+      ok: true, request: { kind: 'builder-eval', model: 'lfm3-1.7b-fast', recipe: 'gemma-4-26b-a4b-fast' },
+    });
+    expect(parseArgs(['builder-eval']).ok).toBe(false);
+  });
 });
 
 describe('main', () => {

@@ -1,0 +1,277 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runBuilderEval } from '../src/local-agent/eval.js';
+import { reportFileName, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
+import { runBuild, type RunOptions } from '../src/loop/run.js';
+import { loadSettings } from '../src/settings.js';
+import type { BuildEvent, GateReport, PcInfo } from '../src/types.js';
+
+const pc: PcInfo = {
+  arm64: true,
+  gpu: null,
+  driver: null,
+  gpuMemoryMiB: null,
+  memoryGB: null,
+  freeDiskGB: null,
+  modelBudgetGB: null,
+  enginePath: 'C:\\engine\\llama-server.exe',
+  engineFound: true,
+  engineVersion: '1.1.0-dev (build 12974, commit 72a780e)',
+  engineProblem: null,
+};
+
+function gate(pass: boolean, id: string, detail: string, recipe = 'gemma-4-26b-a4b-fast'): GateReport {
+  const at = '2026-01-01T00:00:00.000Z';
+  return {
+    recipe,
+    startedAt: at,
+    finishedAt: at,
+    pass,
+    gates: [{ id: id as GateReport['gates'][number]['id'], status: pass ? 'pass' : 'fail', measured: {}, threshold: {}, detail, durationMs: 0 }],
+  };
+}
+
+const OK = async (detail: string): Promise<ToolResult> => ({ ok: true, detail });
+
+interface LocalHarness {
+  deps: LoopDeps;
+  events: BuildEvent[];
+  logs: string[];
+  calls: string[];
+  presets: { recipe: string; key: string; value: unknown }[];
+  clock: { now: number };
+}
+
+function localHarness(queue: GateReport[], opts: { filesPresent?: boolean; presetCalls?: boolean } = {}): LocalHarness {
+  const events: BuildEvent[] = [];
+  const logs: string[] = [];
+  const calls: string[] = [];
+  const presets: { recipe: string; key: string; value: unknown }[] = [];
+  const clock = { now: 1_000 };
+  const deps: LoopDeps = {
+    settings: loadSettings(),
+    now: () => clock.now,
+    checkPc: async () => pc,
+    filesPresent: async () => opts.filesPresent !== false,
+    downloadRecipe: async (recipe) => {
+      calls.push(`download:${recipe}`);
+      return OK('downloaded');
+    },
+    startRouter: async () => {
+      calls.push('start_router');
+      return OK('router up');
+    },
+    loadModel: async (recipe) => {
+      calls.push(`load:${recipe}`);
+      return { ok: true, detail: `${recipe} loaded` };
+    },
+    getPreset: () => ({ catalog: { 'ctx-size': 262144, 'spec-draft-n-max': 2, 'ubatch-size': 1024 }, overrides: {} }),
+    setPresetValue: async (recipe, key, value) => {
+      calls.push(`preset:${String(key)}=${String(value)}`);
+      presets.push({ recipe, key: String(key), value });
+      return OK('saved');
+    },
+    checkRecipeFiles: async (recipe) => {
+      calls.push(`check:${recipe}`);
+      return { files: [], summary: 'checked' };
+    },
+    useRecipeFile: async (recipe, saveAs) => {
+      calls.push(`pin:${saveAs}`);
+      return OK('pinned');
+    },
+    registerCopilot: async () => OK('registered'),
+    runGates: async (recipe, runOpts) => {
+      calls.push(`gates:${recipe}:${runOpts?.gates?.join(',') ?? 'all'}`);
+      const next = queue.shift();
+      if (!next) throw new Error('test ran out of gate reports');
+      return next;
+    },
+    rollback: () => 0,
+    runAgent: async () => {
+      calls.push('copilot-agent');
+      throw new Error('the local path must not call Copilot');
+    },
+    writeReport: (_report, atIso) => `reports/${reportFileName('gemma-4-26b-a4b-fast', atIso)}`,
+  };
+  return { deps, events, logs, calls, presets, clock };
+}
+
+function options(): RunOptions {
+  return {
+    recipe: 'gemma-4-26b-a4b-fast',
+    model: 'lfm3-1.7b-fast',
+    builderModel: 'lfm3-1.7b-fast',
+    maxAttempts: 3,
+    timeBudgetMin: 90,
+    registerCopilot: false,
+    dryRun: false,
+    localAgent: false,
+  };
+}
+
+describe('runBuild with a builder model', () => {
+  it('applies the known single fix without asking any model', async () => {
+    const h = localHarness(
+      [gate(false, 'files', 'download_recipe failed: Get-Model.ps1 failed. m.gguf: no data arrived in 10 tries in a row.'), gate(true, 'chat', 'passed')],
+      { filesPresent: false },
+    );
+    const done = await runBuild(options(), h.deps, {
+      emit: (event) => h.events.push(event),
+      log: (line) => h.logs.push(line),
+    });
+    expect(done.pass).toBe(true);
+    // The initial download plus the auto-fix resume; Copilot and the builder model stay out of it.
+    expect(h.calls.filter((c) => c.startsWith('download:'))).toHaveLength(2);
+    expect(h.calls).not.toContain('copilot-agent');
+    expect(h.calls.some((c) => c.startsWith('load:'))).toBe(false);
+    // Real byte counts flow as progress events, even when nothing is on disk yet.
+    const progress = h.events.filter((event) => event.type === 'progress' && event.scope === 'download');
+    expect(progress.length).toBeGreaterThan(0);
+    expect(progress[0]).toMatchObject({ scope: 'download', done: 0 });
+    expect(typeof progress[0]?.total).toBe('number');
+  });
+
+  it('stops with the program summary when no fix is safe', async () => {
+    const h = localHarness([gate(false, 'quality', 'Quality failed: get_weather was not called for Lisbon.')]);
+    const done = await runBuild(options(), h.deps, {
+      emit: (event) => h.events.push(event),
+      log: (line) => h.logs.push(line),
+    });
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain('What failed');
+    expect(done.summary).toContain('What was tried');
+    expect(h.calls.some((c) => c.startsWith('load:'))).toBe(false);
+    expect(h.calls).not.toContain('copilot-agent');
+  });
+});
+
+describe('runBuild local menu round trip (unsandboxed, fake router)', () => {
+  let server: http.Server | null = null;
+  const bodies: unknown[] = [];
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+      server = null;
+    }
+    delete process.env.SURFACE_ULTRA_ROUTERPORT;
+  });
+
+  async function fakeRouter(answer: string): Promise<number> {
+    server = http.createServer((req, res) => {
+      let data = '';
+      req.on('data', (chunk) => { data += chunk; });
+      req.on('end', () => {
+        try { bodies.push(JSON.parse(data)); } catch { /* not JSON */ }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { content: answer }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 77 } },
+          timings: { cache_n: 77 },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', () => resolve()));
+    return (server.address() as AddressInfo).port;
+  }
+
+  it('asks one menu question and runs the picked fix', async () => {
+    const port = await fakeRouter('{"choice": 1, "why": "halve the context"}');
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(port);
+    const h = localHarness([
+      gate(false, 'load', 'Load failed: gemma-4-26b-a4b-fast state is failed (out of memory, cudaMalloc failed).'),
+      gate(true, 'chat', 'Chat passed: the completion returned non-empty text.', 'lfm3-1.7b-fast'),
+      gate(true, 'chat', 'passed'),
+    ]);
+    h.deps.settings = loadSettings();
+    const done = await runBuild({ ...options(), allowUnsandboxed: true }, h.deps, {
+      emit: (event) => h.events.push(event),
+      log: (line) => h.logs.push(line),
+    });
+    expect(done.pass).toBe(true);
+    // The builder model loaded, answered, and the loop ran its fix.
+    expect(h.calls).toContain('load:lfm3-1.7b-fast');
+    expect(h.presets).toEqual([{ recipe: 'gemma-4-26b-a4b-fast', key: 'ctx-size', value: 131072 }]);
+    expect(h.calls).toContain('start_router');
+    // The menu request was constrained: grammar, temperature 0, short answer.
+    expect(bodies.length).toBeGreaterThan(0);
+    const last = bodies[bodies.length - 1] as Record<string, unknown>;
+    expect(last.temperature).toBe(0);
+    expect(last.max_tokens).toBe(200);
+    expect(last.response_format).toEqual({
+      type: 'json_schema',
+      json_schema: {
+        name: 'build_choice',
+        strict: true,
+        schema: {
+          type: 'object',
+          properties: { choice: { type: 'integer', minimum: 1, maximum: 4 }, why: { type: 'string', minLength: 1, maxLength: 200 } },
+          required: ['choice', 'why'],
+          additionalProperties: false,
+        },
+      },
+    });
+    // Prompt-cache reuse was logged from the answer.
+    expect(h.logs.some((line) => line.includes('builder model cache: reused 77'))).toBe(true);
+    // Attempt progress carries k of max and time used/budget.
+    const agent = h.events.filter((event) => event.type === 'progress' && event.scope === 'agent');
+    expect(agent[0]).toMatchObject({ scope: 'agent', done: 1, total: 3 });
+    expect(typeof agent[0]?.budgetMs).toBe('number');
+  }, 30_000);
+
+  it('ends the build when the model picks stop', async () => {
+    const port = await fakeRouter('{"choice": 2, "why": "nothing fits"}');
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(port);
+    const h = localHarness([
+      gate(false, 'files', 'download_recipe failed: Get-Model.ps1 failed. m.gguf: Hugging Face answered HTTP 401. The publisher moved or removed this file.'),
+      gate(true, 'chat', 'Chat passed.', 'lfm3-1.7b-fast'),
+    ]);
+    h.deps.settings = loadSettings();
+    const done = await runBuild({ ...options(), maxAttempts: 1, allowUnsandboxed: true }, h.deps, {
+      emit: (event) => h.events.push(event),
+      log: (line) => h.logs.push(line),
+    });
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain('chose to stop');
+    expect(h.presets).toHaveLength(0);
+  }, 30_000);
+});
+
+describe('builder-eval', () => {
+  it('scores the table and a model that always picks the first action', async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = (async (_url: unknown, init: unknown) => {
+      bodies.push(JSON.parse(String((init as { body: string }).body)));
+      return {
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '{"choice": 1, "why": "matches the failure"}' } }],
+          usage: { prompt_tokens_details: { cached_tokens: 10 } },
+        }),
+      };
+    }) as unknown as typeof fetch;
+    const summary = await runBuilderEval('lfm3-1.7b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
+    expect(summary.tableScore).toBe('4 of 4 scenarios');
+    expect(summary.modelScore).toBe('4 of 4 scenarios');
+    expect(summary.turns.map((turn) => turn.modelFix)).toEqual([
+      'files-pin-and-redownload',
+      'files-resume-download',
+      'router-reload',
+      'quality-image-1024',
+    ]);
+    for (const body of bodies) {
+      expect((body as { temperature: number }).temperature).toBe(0);
+      expect((body as { response_format: unknown }).response_format).toBeDefined();
+    }
+  });
+
+  it('marks a wrong pick as a miss', async () => {
+    const fetchImpl = (async () => ({
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: '{"choice": 2, "why": "wrong"}' } }] }),
+    })) as unknown as typeof fetch;
+    const summary = await runBuilderEval('lfm3-1.7b-fast', 'gemma-4-26b-a4b-fast', { fetchImpl, routerBase: 'http://127.0.0.1:1' });
+    expect(summary.modelScore).toBe('0 of 4 scenarios');
+  });
+});
