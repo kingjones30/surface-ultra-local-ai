@@ -1,0 +1,18 @@
+export const settingsCopy = {
+  title: 'Settings',
+  desc: 'Tuned for this model. A change rewrites the router presets and reloads the model.',
+  loading: 'Loading settings…',
+  loadError: 'Could not load the saved settings.',
+  saveFailed: 'The setting was not saved. See Logs.',
+  reset: 'Reset',
+  resetAll: 'Reset all',
+  save: 'Save',
+  choose: 'Choose…',
+  alwaysOn: 'Always on',
+  fromCatalog: 'from the catalog',
+  fromTemplate: "read from the model's template",
+  engineBuild: (build: number) => `Engine build ${build}`,
+  unlimited: 'Unlimited',
+  endAtOnce: 'End thinking at once',
+  custom: 'Custom…',
+};
