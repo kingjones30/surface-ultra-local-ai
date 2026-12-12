@@ -248,6 +248,7 @@ describe('recipes, logs, and load', () => {
     expect(loadSettings().catalogPath).toBe(bundled);
     fs.copyFileSync(bundled, live);
     expect(loadSettings().catalogPath).toBe(live);
+    expect(() => getRecipe('no-such-recipe' as never, loadSettings())).toThrow(/in config\/live-catalog\.json/);
   });
 
   it('does not journal a download, and an unknown recipe never starts the script', async () => {

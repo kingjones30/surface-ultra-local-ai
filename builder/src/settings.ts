@@ -120,7 +120,8 @@ export function loadCatalog(s: Settings = loadSettings()): Catalog {
 
 export function getRecipe(id: RecipeId, s: Settings = loadSettings()): CatalogRecipe {
   const r = loadCatalog(s).recipes.find((x) => x.id === id);
-  if (!r) throw new Error(`No recipe named '${id}' in recipes/catalog.json`);
+  // Name the list that was actually searched: with a live pin active it is config/live-catalog.json, not the bundled one.
+  if (!r) throw new Error(`No recipe named '${id}' in ${s.catalogPath.endsWith('live-catalog.json') ? 'config/live-catalog.json' : 'recipes/catalog.json'}`);
   return r;
 }
 
