@@ -157,8 +157,10 @@ export async function runAgentScenario(
   // steps, so its action is to change nothing at all.
   const matched = matchFixes(scenario.report, scenario.tried);
   const expected = matched.fixes.find((f) => f.id === scenario.expectFix) ?? matched.fixes[0];
-  const expectedTool = expected?.steps[0]?.tool ?? 'stop';
-  const expectedKey = expectedTool === 'set_preset_value' ? String(expected?.steps[0]?.args.key ?? '') : null;
+  // A stop fix has no first step: index past the end can be undefined at run time.
+  const firstStep = expected?.steps[0] as { tool: ToolName; args: Record<string, unknown> } | undefined;
+  const expectedTool: ToolName | 'stop' = firstStep?.tool ?? 'stop';
+  const expectedKey = expectedTool === 'set_preset_value' ? String(firstStep?.args.key ?? '') : null;
   const calls: RecordedToolCall[] = [];
   const invalid: string[] = [];
   const banned = UNRELATED[scenario.id] ?? [];
