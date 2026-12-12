@@ -80,7 +80,21 @@ export const toolInputSchemas = {
     recipe: recipeId,
     key: z.enum(PRESET_KEYS),
     value: z.union([z.string(), z.number(), z.boolean()]),
-  }).strict(),
+  }).strict().superRefine((args, ctx) => {
+    // The same range and enum rules validatePresetValue enforces, so a value outside
+    // them is refused at the schema (and the agent eval counts it as bad arguments).
+    const rule = ALLOWED_PRESET_KEYS[args.key];
+    if (rule.kind === 'int') {
+      if (typeof args.value !== 'number' || !Number.isInteger(args.value) || args.value < rule.min || args.value > rule.max) {
+        ctx.addIssue({ code: 'custom', path: ['value'], message: `${args.key} must be an integer from ${rule.min} to ${rule.max}.` });
+      }
+    } else {
+      const allowed = rule.values as readonly (string | number)[];
+      if (!(typeof args.value === 'string' || typeof args.value === 'number') || !allowed.some((item) => item === args.value)) {
+        ctx.addIssue({ code: 'custom', path: ['value'], message: `${args.key} must be one of: ${allowed.join(', ')}.` });
+      }
+    }
+  }),
   run_gates: z.object({
     recipe: recipeId,
     gates: z.array(gateId).max(32).optional(),
