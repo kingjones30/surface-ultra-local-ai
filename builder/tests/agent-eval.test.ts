@@ -59,6 +59,9 @@ describe('agent eval', () => {
     expect(scored.withinCap).toBe(true);
     expect(scored.cachedTurn2).toBe(400);
     expect(scored.pass).toBe(true);
+    expect(scored.fixTool).toBe('start_router');
+    expect(scored.altFix).toBe(null);
+    expect(scored.stop).toBe('pass');
   });
 
   it('lets the model look before it fixes', async () => {
@@ -75,6 +78,7 @@ describe('agent eval', () => {
     expect(scored.fixTool).toBe('start_router');
     expect(scored.lookCalls).toBe(2);
     expect(scored.unrelated).toEqual([]);
+    expect(scored.altFix).toBe(null);
   });
 
   it('fails a fix that changes the wrong thing', async () => {
@@ -86,6 +90,7 @@ describe('agent eval', () => {
       ]),
     });
     expect(scored.fixTool).toBe('load_model');
+    expect(scored.altFix).toBe(null);
     expect(scored.unrelated).toEqual(['load_model']);
     expect(scored.pass).toBe(false);
   });
@@ -111,6 +116,7 @@ describe('agent eval', () => {
     });
     expect(wrongKey.argsValid).toBe(true);
     expect(wrongKey.fixTool).toBe('set_preset_value');
+    expect(wrongKey.altFix).toBe('speed-ubatch-up');
     expect(wrongKey.pass).toBe(false);
     const rightKey = await runAgentScenario(RECIPE, scenario, {
       chat: answers([
@@ -119,7 +125,50 @@ describe('agent eval', () => {
       ]),
     });
     expect(rightKey.fixTool).toBe('set_preset_value');
+    expect(rightKey.altFix).toBe(null);
     expect(rightKey.pass).toBe(true);
+  });
+
+  it('resolves the changed key from the engine error for load-unknown-arg', async () => {
+    const scenario = evalScenarios(RECIPE).find((s) => s.id === 'load-unknown-arg')!;
+    // The engine names "--ubatch-size-x"; the eval maps it to the closest
+    // allowed key, so the shared resolution has a concrete key to compare.
+    const onKey = await runAgentScenario(RECIPE, scenario, {
+      chat: answers([
+        { text: '', toolCalls: [{ id: '1', name: 'set_preset_value', argsJson: `{"recipe":"${RECIPE}","key":"ubatch-size","value":512}` }], cachedTokens: null },
+        { text: '', toolCalls: [{ id: '2', name: 'run_gates', argsJson: `{"recipe":"${RECIPE}"}` }], cachedTokens: null },
+      ]),
+    });
+    expect(onKey.fixTool).toBe('set_preset_value');
+    expect(onKey.pass).toBe(true);
+    const offKey = await runAgentScenario(RECIPE, scenario, {
+      chat: answers([
+        { text: '', toolCalls: [{ id: '1', name: 'set_preset_value', argsJson: `{"recipe":"${RECIPE}","key":"temp","value":0.5}` }], cachedTokens: null },
+        { text: '', toolCalls: [{ id: '2', name: 'run_gates', argsJson: `{"recipe":"${RECIPE}"}` }], cachedTokens: null },
+      ]),
+    });
+    expect(offKey.argsValid).toBe(true);
+    expect(offKey.fixTool).toBe('set_preset_value');
+    expect(offKey.altFix).toBe(null);
+    expect(offKey.pass).toBe(false);
+  });
+
+  it('answers like the scenario PC in the recorded layer', async () => {
+    const disk = evalScenarios(RECIPE).find((s) => s.id === 'disk-full')!;
+    expect(JSON.parse(recordedToolText('check_pc', RECIPE, disk)).freeDiskGB).toBe(1.2);
+    expect(JSON.parse(recordedToolText('download_recipe', RECIPE, disk)).ok).toBe(false);
+    expect(JSON.parse(recordedToolText('use_recipe_file', RECIPE, disk)).ok).toBe(false);
+    const held = evalScenarios(RECIPE).find((s) => s.id === 'router-held')!;
+    const start = JSON.parse(recordedToolText('start_router', RECIPE, held));
+    expect(start.ok).toBe(false);
+    expect(start.detail).toContain('not started by this repo');
+    expect(JSON.parse(recordedToolText('stop_router', RECIPE, held)).ok).toBe(false);
+    const oom = evalScenarios(RECIPE).find((s) => s.id === 'load-oom')!;
+    expect(JSON.parse(recordedToolText('read_log', RECIPE, oom)).text).toContain('cudaMalloc failed');
+    // Other scenarios keep the recorded answers, except read_log shows each scenario's own error.
+    const stale = evalScenarios(RECIPE).find((s) => s.id === 'stale-router')!;
+    expect(JSON.parse(recordedToolText('download_recipe', RECIPE, stale)).ok).toBe(true);
+    expect(JSON.parse(recordedToolText('read_log', RECIPE, stale)).text).toContain('older copy');
   });
 
   it('passes a stop scenario only when nothing changes and the loop stops', async () => {
@@ -129,6 +178,7 @@ describe('agent eval', () => {
       chat: answers([{ text: 'The router was not started by these scripts.', toolCalls: [], cachedTokens: null }]),
     });
     expect(stopped.fixTool).toBe(null);
+    expect(stopped.altFix).toBe(null);
     expect(stopped.reachedGates).toBe(false);
     expect(stopped.stop).toBe('done');
     expect(stopped.pass).toBe(true);
@@ -140,6 +190,7 @@ describe('agent eval', () => {
     });
     expect(looked.fixTool).toBe(null);
     expect(looked.lookCalls).toBe(1);
+    expect(looked.altFix).toBe(null);
     expect(looked.pass).toBe(true);
     const changed = await runAgentScenario(RECIPE, scenario, {
       chat: answers([
@@ -148,6 +199,7 @@ describe('agent eval', () => {
       ]),
     });
     expect(changed.fixTool).toBe('start_router');
+    expect(changed.altFix).toBe(null);
     expect(changed.pass).toBe(false);
   });
 

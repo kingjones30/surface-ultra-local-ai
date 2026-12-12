@@ -13,8 +13,8 @@ import { runAgentLoop } from './agentLoop.js';
 import { openAiTools } from './agentTools.js';
 import { buildAgentSystem } from './agentPrompt.js';
 import { getRecipe, loadSettings } from '../settings.js';
-import { matchFixes } from './fixes.js';
-import type { ToolName } from '../types.js';
+import { matchFixes, resolveSteps, type CandidateFix } from './fixes.js';
+import { ALLOWED_PRESET_KEYS, type GateReport, type ToolName } from '../types.js';
 import type { EvalScenario } from './evalScenarios.js';
 
 export interface RecordedToolCall {
@@ -30,6 +30,8 @@ export interface AgentScenarioScore {
   firstToolOk: boolean;
   /** The first changing call: the model's attempted fix (null when it only looked). */
   fixTool: string | null;
+  /** A different fix row the first changing call matches, if any (pass rule stays strict). */
+  altFix: string | null;
   /** Read-only calls before the first changing call. */
   lookCalls: number;
   argsValid: boolean;
@@ -80,6 +82,32 @@ function schemaValid(name: string, args: unknown): boolean {
   return !schema || schema.safeParse(args).success;
 }
 
+/** The failing gate's detail: what the harness measured, in the tools' own words. */
+function failingDetail(report: GateReport): string {
+  return report.gates.find((g) => g.status === 'fail')?.detail ?? 'A gate failed.';
+}
+
+/**
+ * The preset key the engine's unknown-argument error names, mapped to the
+ * closest allowed key. The recorded layer has no user overrides, so the shared
+ * resolution cannot find the changed key any other way; the engine's own error
+ * is the only record of which key changed. Exact allowed key wins, else the
+ * longest allowed prefix (an engine spelling like `--ubatch-size-x` still maps
+ * to the key the model can actually set), else null (compare tool only).
+ */
+function keyFromReport(report: GateReport): string | null {
+  const m = /unknown argument "--?([^"\s,]+)/.exec(failingDetail(report));
+  if (!m) return null;
+  const raw = m[1]!.replace(/^-+/, '');
+  const allowed = Object.keys(ALLOWED_PRESET_KEYS);
+  if (allowed.includes(raw)) return raw;
+  let best: string | null = null;
+  for (const key of allowed) {
+    if (raw.startsWith(key) && (best === null || key.length > best.length)) best = key;
+  }
+  return best;
+}
+
 const UNRELATED: Record<string, string[]> = {
   // Tools that can never be the fix for this scenario. Only a *changing* call
   // from this list before the fix fails the run; read-only calls are looks.
@@ -89,7 +117,7 @@ const UNRELATED: Record<string, string[]> = {
 };
 
 /** Real recorded tool outputs (shapes from builder/src/tools/* and gates). */
-export function recordedToolText(name: string, recipe: string): string {
+function baseToolText(name: string, recipe: string): string {
   switch (name) {
     case 'check_pc':
       return JSON.stringify({ arm64: true, gpu: 'NVIDIA N1X', driver: '580.95', gpuMemoryMiB: 41943, freeDiskGB: 120.4, memoryGB: 24.4, modelBudgetGB: 52.1, engineFound: true, engineVersion: '1.1.0-dev (build 12974, commit 72a780e)', engineProblem: null });
@@ -122,6 +150,34 @@ export function recordedToolText(name: string, recipe: string): string {
     default:
       return JSON.stringify({ ok: false, detail: `Unknown tool ${name}.` });
   }
+}
+
+export function recordedToolText(name: string, recipe: string, scenario?: EvalScenario): string {
+  // Like this PC would answer. A changing tool that cannot work in the scenario
+  // fails the way the real tool does; read-only tools return the scenario state.
+  if (scenario) {
+    if (scenario.id === 'disk-full') {
+      if (name === 'check_pc') {
+        const pc = JSON.parse(baseToolText(name, recipe)) as Record<string, unknown>;
+        pc.freeDiskGB = 1.2; // the scenario's own number, from its report
+        return JSON.stringify(pc);
+      }
+      if (name === 'download_recipe') return JSON.stringify({ ok: false, detail: failingDetail(scenario.report) });
+      // A journal/file write fails: mirrors an ENOSPC write of the live-catalog pin.
+      if (name === 'use_recipe_file') {
+        return JSON.stringify({ ok: false, detail: 'config/live-catalog.json could not be written: no space left on the disk.' });
+      }
+    }
+    if (scenario.id === 'router-held') {
+      if (name === 'start_router') return JSON.stringify({ ok: false, base: 'http://127.0.0.1:9930', detail: failingDetail(scenario.report) });
+      // Mirrors the ownership refusal in scripts/Stop-Local-Models.ps1.
+      if (name === 'stop_router') {
+        return JSON.stringify({ ok: false, detail: 'Stop-Local-Models.ps1 refused: the router was not started by these scripts, so it was left running.' });
+      }
+    }
+    if (name === 'read_log') return JSON.stringify({ text: failingDetail(scenario.report) });
+  }
+  return baseToolText(name, recipe);
 }
 
 export interface AgentEvalHarness {
@@ -157,18 +213,60 @@ export async function runAgentScenario(
   // steps, so its action is to change nothing at all.
   const matched = matchFixes(scenario.report, scenario.tried);
   const expected = matched.fixes.find((f) => f.id === scenario.expectFix) ?? matched.fixes[0];
-  // A stop fix has no first step: index past the end can be undefined at run time.
-  const firstStep = expected?.steps[0] as { tool: ToolName; args: Record<string, unknown> } | undefined;
-  const expectedTool: ToolName | 'stop' = firstStep?.tool ?? 'stop';
-  const expectedKey = expectedTool === 'set_preset_value' ? String(firstStep?.args.key ?? '') : null;
+  const expectedTool = expected?.steps[0]?.tool ?? 'stop';
+  // The key the real program would set: the shared placeholder resolution
+  // first (same function the guided runner applies; the recorded layer passes
+  // no user overrides). $revertKey cannot resolve that way, so fall back to
+  // the key the engine's own error names; when even that yields nothing usable,
+  // compare the tool only.
+  const resolvedStep = expected && expectedTool === 'set_preset_value'
+    ? resolveSteps(expected, recipe, {}).steps?.[0]
+    : undefined;
+  const resolvedKey = resolvedStep && typeof resolvedStep.args.key === 'string' && !resolvedStep.args.key.includes('$')
+    ? resolvedStep.args.key
+    : null;
+  const expectedKey = expectedTool === 'set_preset_value' ? (resolvedKey ?? keyFromReport(scenario.report)) : null;
   const calls: RecordedToolCall[] = [];
   const invalid: string[] = [];
   const banned = UNRELATED[scenario.id] ?? [];
-  const isExpectedAction = (name: string, args: unknown): boolean => {
-    if (name !== expectedTool || expectedTool === 'stop') return false;
-    if (!schemaValid(name, args)) return false;
-    return expectedKey === null || (isRecord(args) && args.key === expectedKey);
+  /**
+   * Whether this call is the given fix row's action: right tool, valid args,
+   * and for set_preset_value the key the fix names (other tools compare the
+   * full resolved args, minus the ambient recipe the runner fills in). Used
+   * for the expected fix and, with the row's own resolution, to name an
+   * alternative listed fix.
+   */
+  const comparable = (args: unknown): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    if (isRecord(args)) for (const key of Object.keys(args).sort()) {
+      if (key !== 'recipe') out[key] = args[key];
+    }
+    return out;
   };
+  const fixActionMatches = (fix: CandidateFix | undefined, name: string, args: unknown): boolean => {
+    const tool = fix?.steps[0]?.tool ?? 'stop';
+    if (name !== tool || tool === 'stop') return false;
+    if (!schemaValid(name, args)) return false;
+    if (tool !== 'set_preset_value') {
+      const want = fix ? resolveSteps(fix, recipe, {}).steps?.[0]?.args : undefined;
+      if (!want || Object.values(want).some((v) => typeof v === 'string' && v.includes('$'))) return true;
+      return JSON.stringify(comparable(args)) === JSON.stringify(comparable(want));
+    }
+    if (fix === expected) {
+      if (expectedKey === null) return true;
+      return isRecord(args) && args.key === expectedKey;
+    }
+    const key = keyForAltRow(fix);
+    if (key === null) return true;
+    return isRecord(args) && args.key === key;
+  };
+  /** The set_preset_value key an alternative listed row names (null: compare tool only). */
+  const keyForAltRow = (fix: CandidateFix | undefined): string | null => {
+    const step = fix ? resolveSteps(fix, recipe, {}).steps?.[0] : undefined;
+    const key = step && typeof step.args.key === 'string' ? step.args.key : null;
+    return key !== null && !key.includes('$') ? key : null;
+  };
+  const isExpectedAction = (name: string, args: unknown): boolean => fixActionMatches(expected, name, args);
   let fixed = false;
   const outcome = await runAgentLoop({
     system: buildAgentSystem(recipe),
@@ -193,7 +291,7 @@ export async function runAgentScenario(
         return { ok: true, text: JSON.stringify(report) };
       }
       if (!fixed && isExpectedAction(name, args)) fixed = true;
-      return { ok: true, text: recordedToolText(name, recipeId) };
+      return { ok: true, text: recordedToolText(name, recipeId, scenario) };
     },
   });
   const expectFirstTool = expectFirstToolFor(scenario.expectFix);
@@ -207,6 +305,13 @@ export async function runAgentScenario(
   // fixTool is the first changing call whatever it was; the pass rule checks
   // separately whether the expected fix action happened (fixAt).
   const fixTool = firstChangingAt >= 0 ? calls[firstChangingAt]!.name : null;
+  const fixArgs = firstChangingAt >= 0 ? calls[firstChangingAt]!.args : undefined;
+  // When the first changing call matches a different fix row listed for the
+  // same report, name it (the pass rule stays strict: expected fix only).
+  const altFix = firstChangingAt >= 0
+    ? matched.fixes.find((f) => f !== expected && f.id !== scenario.expectFix
+      && fixActionMatches(f, calls[firstChangingAt]!.name, fixArgs))?.id ?? null
+    : null;
   const lookCalls = calls
     .slice(0, firstChangingAt >= 0 ? firstChangingAt : calls.length)
     .filter((c) => !isChanging(c.name) && toolNames.includes(c.name)).length;
@@ -227,6 +332,7 @@ export async function runAgentScenario(
     firstTool: outcome.firstTool,
     firstToolOk,
     fixTool,
+    altFix,
     lookCalls,
     argsValid,
     forbidden: outcome.forbidden,

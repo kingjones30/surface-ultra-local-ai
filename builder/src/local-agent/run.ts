@@ -5,12 +5,11 @@
 // MXC container, router reached only through the filter proxy) and runs the picked
 // fix step by step through the same tool functions Copilot uses (journal, rollback,
 // allowlists unchanged). run_gates afterwards is the loop's job, not this file's.
-import { getRecipe, loadSettings, type CatalogRecipe } from '../settings.js';
+import { getRecipe, loadSettings } from '../settings.js';
 import type { GateReport } from '../types.js';
-import { ALLOWED_PRESET_KEYS } from '../types.js';
 import { runContainedAsk, runHostAsk, type AskResult } from './ask.js';
 import { guidedRequest } from './guidedThinking.js';
-import { FIX_PLACEHOLDERS, matchFixes, type CandidateFix, type FixStep, type TriedFix } from './fixes.js';
+import { matchFixes, resolveSteps, type CandidateFix, type FixStep, type TriedFix } from './fixes.js';
 import { buildMenuPrompt, choiceSchema, isStopChoice, parseChoice } from './prompt.js';
 import { startHttpBroker } from '../server.js';
 
@@ -99,67 +98,8 @@ export async function verifyBuilderModel(
   return { ok: true, summary: `Builder model ${builderModel} passed its own checks.`, swaps: 1 };
 }
 
-function currentValue(recipe: CatalogRecipe, overrides: Record<string, unknown>, key: string): unknown {
-  if (overrides[key] !== undefined) return overrides[key];
-  return recipe.preset[key];
-}
-
-function numInRange(key: 'ctx-size' | 'spec-draft-n-max' | 'image-min-tokens', value: number): boolean {
-  const spec = ALLOWED_PRESET_KEYS[key];
-  return spec.kind === 'int' && Number.isInteger(value) && value >= spec.min && value <= spec.max;
-}
-
-/**
- * Fill the table's placeholders from live state. Returns null when the fix cannot
- * run as written (already at the limit, nothing to revert, no trusted replacement).
- */
-function resolveSteps(
-  fix: CandidateFix,
-  recipe: CatalogRecipe,
-  overrides: Record<string, unknown>,
-): { steps: FixStep[]; skipped: string } | { steps: null; skipped: string } {
-  const steps: FixStep[] = [];
-  for (const step of fix.steps) {
-    const args: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(step.args)) {
-      if (value === '$pinnedSaveAs') {
-        // Filled in from check_recipe_files when the fix runs (needs the network).
-        args[key] = value;
-      } else if (value === '$halfCtx') {
-        const cur = Number(currentValue(recipe, overrides, 'ctx-size'));
-        if (!Number.isFinite(cur) || cur <= 32768) return { steps: null, skipped: `${fix.id}: ctx-size is already at 32768.` };
-        const half = Math.max(32768, Math.floor(cur / 2));
-        if (!numInRange('ctx-size', half)) return { steps: null, skipped: `${fix.id}: ctx-size ${half} is out of range.` };
-        args[key] = half;
-      } else if (key === 'key' && value === '$revertKey' && step.tool === 'set_preset_value') {
-        const changed = Object.keys(overrides).find((k) => overrides[k] !== recipe.preset[k] && recipe.preset[k] !== undefined);
-        if (!changed) return { steps: null, skipped: `${fix.id}: no changed key to set back.` };
-        args[key] = changed;
-      } else if (key === 'value' && value === '$catalogValue' && step.tool === 'set_preset_value') {
-        const changed = Object.keys(overrides).find((k) => overrides[k] !== recipe.preset[k] && recipe.preset[k] !== undefined);
-        if (!changed) return { steps: null, skipped: `${fix.id}: no changed key to set back.` };
-        args[key] = recipe.preset[changed];
-      } else if (value === '$draftUp' || value === '$draftDown') {
-        const catalog = Number(recipe.preset['spec-draft-n-max']);
-        const next = value === '$draftUp' ? catalog + 1 : catalog - 1;
-        if (!numInRange('spec-draft-n-max', next)) return { steps: null, skipped: `${fix.id}: spec-draft-n-max ${next} is out of range.` };
-        args[key] = next;
-      } else if (value === '$ubatchUp') {
-        const cur = Number(currentValue(recipe, overrides, 'ubatch-size'));
-        const next = [256, 512, 1024, 2048].find((n) => n > cur);
-        if (next === undefined) return { steps: null, skipped: `${fix.id}: ubatch-size is already at 2048.` };
-        args[key] = next;
-      } else if (typeof value === 'string' && value.startsWith('$')) {
-        const known = (FIX_PLACEHOLDERS as readonly string[]).includes(value);
-        return { steps: null, skipped: `${fix.id}: unknown placeholder ${known ? value : '(not a table placeholder)'}.` };
-      } else {
-        args[key] = value;
-      }
-    }
-    steps.push({ tool: step.tool, args });
-  }
-  return { steps, skipped: '' };
-}
+// resolveSteps lives in fixes.ts: one placeholder resolution shared by the
+// guided runner (live overrides) and the agent eval.
 
 async function runSteps(
   deps: LocalAgentDeps,

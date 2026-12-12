@@ -10,7 +10,8 @@
 // repairs. A test (fixes-prompt-step.test.ts) keeps them in step: every tool named here
 // must be callable, every preset key/value must be allowed, and each failure seen on
 // 2026-12-11 must match exactly one row here.
-import type { GateId, GateReport, ToolName } from '../types.js';
+import { ALLOWED_PRESET_KEYS, type GateId, type GateReport, type ToolName } from '../types.js';
+import type { CatalogRecipe } from '../settings.js';
 
 /** One exact tool call. `recipe` is ambient (the recipe being built) and filled in by the runner. */
 export interface FixStep {
@@ -406,3 +407,67 @@ export function matchFixes(report: GateReport, tried: TriedFix[]): MatchedFixes 
  * $draftUp/$draftDown (catalog spec-draft-n-max ±1), $ubatchUp (next ubatch-size up).
  */
 export const FIX_PLACEHOLDERS = ['$pinnedSaveAs', '$halfCtx', '$revertKey', '$catalogValue', '$draftUp', '$draftDown', '$ubatchUp'] as const;
+
+function currentValue(recipe: CatalogRecipe, overrides: Record<string, unknown>, key: string): unknown {
+  if (overrides[key] !== undefined) return overrides[key];
+  return recipe.preset[key];
+}
+
+function numInRange(key: 'ctx-size' | 'spec-draft-n-max' | 'image-min-tokens', value: number): boolean {
+  const spec = ALLOWED_PRESET_KEYS[key];
+  return spec.kind === 'int' && Number.isInteger(value) && value >= spec.min && value <= spec.max;
+}
+
+/**
+ * Fill the table's placeholders from live state. Returns null when the fix cannot
+ * run as written (already at the limit, nothing to revert, no trusted replacement).
+ * Shared by the guided runner (live overrides) and the agent eval (no overrides);
+ * there is exactly one resolution.
+ */
+export function resolveSteps(
+  fix: CandidateFix,
+  recipe: CatalogRecipe,
+  overrides: Record<string, unknown>,
+): { steps: FixStep[]; skipped: string } | { steps: null; skipped: string } {
+  const steps: FixStep[] = [];
+  for (const step of fix.steps) {
+    const args: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(step.args)) {
+      if (value === '$pinnedSaveAs') {
+        // Filled in from check_recipe_files when the fix runs (needs the network).
+        args[key] = value;
+      } else if (value === '$halfCtx') {
+        const cur = Number(currentValue(recipe, overrides, 'ctx-size'));
+        if (!Number.isFinite(cur) || cur <= 32768) return { steps: null, skipped: `${fix.id}: ctx-size is already at 32768.` };
+        const half = Math.max(32768, Math.floor(cur / 2));
+        if (!numInRange('ctx-size', half)) return { steps: null, skipped: `${fix.id}: ctx-size ${half} is out of range.` };
+        args[key] = half;
+      } else if (key === 'key' && value === '$revertKey' && step.tool === 'set_preset_value') {
+        const changed = Object.keys(overrides).find((k) => overrides[k] !== recipe.preset[k] && recipe.preset[k] !== undefined);
+        if (!changed) return { steps: null, skipped: `${fix.id}: no changed key to set back.` };
+        args[key] = changed;
+      } else if (key === 'value' && value === '$catalogValue' && step.tool === 'set_preset_value') {
+        const changed = Object.keys(overrides).find((k) => overrides[k] !== recipe.preset[k] && recipe.preset[k] !== undefined);
+        if (!changed) return { steps: null, skipped: `${fix.id}: no changed key to set back.` };
+        args[key] = recipe.preset[changed];
+      } else if (value === '$draftUp' || value === '$draftDown') {
+        const catalog = Number(recipe.preset['spec-draft-n-max']);
+        const next = value === '$draftUp' ? catalog + 1 : catalog - 1;
+        if (!numInRange('spec-draft-n-max', next)) return { steps: null, skipped: `${fix.id}: spec-draft-n-max ${next} is out of range.` };
+        args[key] = next;
+      } else if (value === '$ubatchUp') {
+        const cur = Number(currentValue(recipe, overrides, 'ubatch-size'));
+        const next = [256, 512, 1024, 2048].find((n) => n > cur);
+        if (next === undefined) return { steps: null, skipped: `${fix.id}: ubatch-size is already at 2048.` };
+        args[key] = next;
+      } else if (typeof value === 'string' && value.startsWith('$')) {
+        const known = (FIX_PLACEHOLDERS as readonly string[]).includes(value);
+        return { steps: null, skipped: `${fix.id}: unknown placeholder ${known ? value : '(not a table placeholder)'}.` };
+      } else {
+        args[key] = value;
+      }
+    }
+    steps.push({ tool: step.tool, args });
+  }
+  return { steps, skipped: '' };
+}
