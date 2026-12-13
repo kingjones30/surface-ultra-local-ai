@@ -46,6 +46,8 @@ export interface GateCtx {
   standard: Standard;
   /** Speed below the bar fails instead of warning (the user asked Copilot to tune speed). */
   strictSpeed?: boolean;
+  /** Load gate only: whole seconds spent loading so far, while it still polls. */
+  onLoadProgress?: (elapsedSec: number) => void;
 }
 
 function baseOf(ctx: GateCtx): string {
@@ -128,9 +130,15 @@ export async function gateLoad(ctx: GateCtx): Promise<GateResult> {
       // The starter ignores a failed load POST and keeps polling /models.
     }
     // Reads after the POST decide the outcome. A state seen before the POST is not final.
+    let lastElapsedSec = 0;
     while (Date.now() < deadline) {
       last = await readModel(ctx);
       if (last.state === 'loaded' || last.state === 'failed') break;
+      const elapsedSec = Math.floor((Date.now() - started) / 1000);
+      if (elapsedSec > lastElapsedSec) {
+        lastElapsedSec = elapsedSec;
+        ctx.onLoadProgress?.(elapsedSec);
+      }
       const left = deadline - Date.now();
       if (left <= 0) break;
       await sleep(Math.min(POLL_MS, left));

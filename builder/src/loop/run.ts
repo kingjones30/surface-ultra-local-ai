@@ -11,9 +11,10 @@ import { matchFixes } from '../local-agent/fixes.js';
 import { runAgentAttempt, type AgentRunRequest } from '../local-agent/agentRun.js';
 import { runLocalAttempt, verifyBuilderModel, type LocalAgentDeps } from '../local-agent/run.js';
 import { type TriedFix } from '../local-agent/fixes.js';
+import { builderContext, needAt } from '../local-agent/modelSwap.js';
 import { loadStandard } from '../gates/standard.js';
 import { getRecipe, loadSettings } from '../settings.js';
-import type { BuildEvent, BuildOptions, GateId, GateReport, RecipeId } from '../types.js';
+import type { BuildEvent, BuildOptions, GateId, GateProgressCallback, GateReport, RecipeId } from '../types.js';
 import { agentDirName, createLoopDeps, type LoopDeps, type ToolResult } from './deps.js';
 
 export interface RunOptions extends BuildOptions {
@@ -72,6 +73,19 @@ export function resolveBuilderMode(builderModel: string, settings: ReturnType<ty
     return bestBuilderMode(entry.builder)?.mode ?? 'guided';
   } catch {
     return 'guided';
+  }
+}
+
+/** A clear refusal when the builder model cannot fit this PC, or null when it fits (or its size is not measured). */
+export function builderFitProblem(builderModel: string, budgetGB: number | null, settings: ReturnType<typeof loadSettings>): string | null {
+  if (budgetGB === null || !(budgetGB > 0)) return null;
+  try {
+    const entry = getRecipe(builderModel, settings);
+    const need = needAt(entry, builderContext(entry));
+    if (need === null || need <= budgetGB) return null;
+    return `The builder model ${builderModel} needs about ${need} GB at its builder context, but this PC gives one model about ${budgetGB} GB, so it does not fit this PC. Pick a smaller builder model. Nothing was changed.`;
+  } catch {
+    return null;
   }
 }
 
@@ -335,6 +349,22 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       emitStep(io, resolved, 'files', 'ok', 'present');
     }
 
+    if (options.builderModel && options.builderModel !== options.recipe) {
+      const builder = options.builderModel;
+      const fitProblem = builderFitProblem(builder, budgetGB, resolved.settings);
+      if (fitProblem) return fail(fitProblem);
+      const builderPresent = await resolved.filesPresent(builder);
+      if (!builderPresent) {
+        io.log(`builder files: missing, download_recipe ${builder}`);
+        const downloadedBuilder = await step(io, resolved, 'download_recipe', () => downloadWithProgress(io, resolved, builder));
+        if (!downloadedBuilder.ok) {
+          return fail(`The builder model ${builder} could not be downloaded: ${downloadedBuilder.detail}. Nothing was changed.`);
+        }
+      } else {
+        io.log(`builder files: present (${builder})`);
+      }
+    }
+
     if (!setupFailure) {
       io.log('start_router');
       const router = await step(io, resolved, 'start_router', () => resolved.startRouter());
@@ -441,8 +471,21 @@ async function step(io: LoopIO, deps: LoopDeps, name: string, fn: () => Promise<
 async function measure(io: LoopIO, deps: LoopDeps, recipe: RecipeId, gates: GateId[] | undefined, strictSpeed: boolean): Promise<GateReport> {
   const label = gates ? `run_gates ${gates.join(',')}` : 'run_gates';
   emitStep(io, deps, label, 'start');
-  const opts: { gates?: GateId[]; strictSpeed?: boolean } = gates ? { gates } : {};
+  const opts: { gates?: GateId[]; strictSpeed?: boolean; onGate?: GateProgressCallback } = gates ? { gates } : {};
   if (strictSpeed) opts.strictSpeed = true;
+  opts.onGate = (progress) => {
+    io.emit({
+      type: 'gate',
+      at: iso(deps.now()),
+      id: progress.id,
+      status: progress.status,
+      index: progress.index,
+      total: progress.total,
+      ...(progress.durationMs !== undefined ? { durationMs: progress.durationMs } : {}),
+      ...(progress.detail !== undefined ? { detail: progress.detail } : {}),
+      ...(progress.elapsedSec !== undefined ? { elapsedSec: progress.elapsedSec } : {}),
+    });
+  };
   const report = await deps.runGates(recipe, opts);
   io.emit({ type: 'gates', at: iso(deps.now()), report });
   const outcome = !report.pass ? 'fail' : report.gates.some((gate) => gate.status === 'warn') ? 'pass, speed below target' : 'pass';

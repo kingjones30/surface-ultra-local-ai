@@ -47,6 +47,21 @@ export interface GateReport {
   pass: boolean;
 }
 
+/** Live progress for one gate in a run: `start` when it begins, then its measured status when it ends. */
+export interface GateProgress {
+  id: GateId;
+  status: 'start' | GateStatus;
+  /** 0-based position in the gate list for this run. */
+  index: number;
+  total: number;
+  durationMs?: number;
+  detail?: string;
+  /** Whole seconds the load gate has spent loading, while it still runs. */
+  elapsedSec?: number;
+}
+
+export type GateProgressCallback = (progress: GateProgress) => void;
+
 /** standards/default.json merged with standards/recipes/<id>.json (per-recipe values win). */
 export interface Standard {
   promptCacheReuseMin: number;        // e.g. 0.9
@@ -161,6 +176,7 @@ export interface BuildOptions {
 
 export type BuildEvent =
   | { type: 'step'; at: string; step: string; status: 'start' | 'ok' | 'fail'; detail?: string }
+  | { type: 'gate'; at: string; id: GateId; status: 'start' | GateStatus; index: number; total: number; durationMs?: number; detail?: string; elapsedSec?: number }
   | { type: 'gates'; at: string; report: GateReport }
   | { type: 'agent'; at: string; attempt: number; status: 'start' | 'done' | 'error'; summary?: string; toolCalls?: number }
   | {

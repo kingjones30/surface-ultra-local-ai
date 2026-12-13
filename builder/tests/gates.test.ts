@@ -1064,6 +1064,71 @@ describe('runGates', () => {
     });
   });
 
+  it('calls the progress callback in order with index, total, duration and detail', async () => {
+    const state = { loaded: false };
+    await session({ handler: happyHandler(state), vision: true, recipeOver: { expectedTokS: { prose: 100, codeEdit: 200, longPrompt: 50 } } }, async () => {
+      const seen: { id: string; status: string; index: number; total: number; durationMs?: number; detail?: string }[] = [];
+      const report = await runGates('fixture', { onGate: (p) => seen.push({ ...p }) });
+      expect(report.pass).toBe(true);
+      const starts = seen.filter((p) => p.status === 'start' && p.detail === undefined);
+      expect(starts.map((p) => p.id)).toEqual(GATE_ORDER);
+      expect(starts.map((p) => p.index)).toEqual(GATE_ORDER.map((_, i) => i));
+      expect(starts.every((p) => p.total === GATE_ORDER.length)).toBe(true);
+      const ends = seen.filter((p) => p.status !== 'start');
+      expect(ends.map((p) => p.id)).toEqual(GATE_ORDER);
+      expect(ends.map((p) => p.index)).toEqual(GATE_ORDER.map((_, i) => i));
+      for (const end of ends) {
+        expect(end.status).toBe('pass');
+        expect(typeof end.durationMs).toBe('number');
+        expect(end.detail?.length).toBeGreaterThan(0);
+      }
+      // Each start comes before its end.
+      for (const id of GATE_ORDER) {
+        const startAt = seen.findIndex((p) => p.id === id && p.status === 'start' && p.detail === undefined);
+        const endAt = seen.findIndex((p) => p.id === id && p.status !== 'start');
+        expect(startAt).toBeLessThan(endAt);
+      }
+    });
+  });
+
+  it('reports skipped gates and load elapsed seconds through the callback', async () => {
+    await session({
+      handler: (req, _body, res) => {
+        if (req.url === '/health') return send(res, 200, { status: 'down' });
+        send(res, 500, { error: 'should not be called' });
+      },
+    }, async () => {
+      const seen: { id: string; status: string; index: number; total: number }[] = [];
+      await runGates('fixture', { gates: ['files', 'router', 'load'], onGate: (p) => seen.push({ ...p }) });
+      expect(seen.filter((p) => p.status === 'skip').map((p) => p.id)).toEqual(['load']);
+      expect(seen.find((p) => p.id === 'load')).toMatchObject({ index: 2, total: 3 });
+    });
+
+    let polls = 0;
+    const started = Date.now();
+    await session({
+      handler: (req, _body, res) => {
+        if (req.url === '/health') return send(res, 200, { status: 'ok' });
+        if (req.url === '/models/load') return send(res, 200, { ok: true });
+        if (req.url === '/models') {
+          polls += 1;
+          const loaded = Date.now() - started > 1200;
+          return send(res, 200, { data: [{ id: 'fixture', status: { value: loaded ? 'loaded' : 'loading' } }] });
+        }
+        send(res, 404, { error: req.url });
+      },
+    }, async () => {
+      const seen: { id: string; status: string; detail?: string; elapsedSec?: number }[] = [];
+      const report = await runGates('fixture', { gates: ['router', 'load'], onGate: (p) => seen.push({ ...p }) });
+      expect(report.pass).toBe(true);
+      expect(polls).toBeGreaterThan(1);
+      const loading = seen.filter((p) => p.id === 'load' && p.status === 'start' && p.elapsedSec !== undefined);
+      expect(loading.length).toBeGreaterThan(0);
+      expect(loading[0].detail).toMatch(/^Loading \d+ s$/);
+      expect(loading[0].elapsedSec).toBeGreaterThanOrEqual(1);
+    });
+  });
+
   it('rejects an unknown gate and an unknown recipe', async () => {
     await session({ handler: happyHandler({ loaded: false }) }, async () => {
       await expect(runGates('fixture', { gates: ['nope' as GateId] })).rejects.toThrow(/Unknown gate/);

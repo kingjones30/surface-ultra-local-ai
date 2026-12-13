@@ -8,7 +8,7 @@ import { readPlatformSupport, runContainedCopilot } from '../mxc/runtime.js';
 import { checkRecipeFiles, useRecipeFile } from '../tools/recipe-files.js';
 import { startHttpBroker } from '../server.js';
 import { getRecipe, loadSettings, recipeFilePath, type Settings } from '../settings.js';
-import type { GateId, GateReport, PcInfo, RecipeId } from '../types.js';
+import type { GateId, GateProgressCallback, GateReport, PcInfo, RecipeId } from '../types.js';
 
 export interface ToolResult {
   ok: boolean;
@@ -40,7 +40,7 @@ export interface LoopDeps {
   setPresetValue: (recipe: RecipeId, key: string, value: unknown) => Promise<ToolResult>;
   checkRecipeFiles: (recipe: RecipeId) => Promise<{ files: { saveAs: string; canPin: boolean; state: string }[]; summary: string }>;
   useRecipeFile: (recipe: RecipeId, saveAs: string) => Promise<ToolResult>;
-  runGates: (recipe: RecipeId, opts?: { gates?: GateId[]; strictSpeed?: boolean }) => Promise<GateReport>;
+  runGates: (recipe: RecipeId, opts?: { gates?: GateId[]; strictSpeed?: boolean; onGate?: GateProgressCallback }) => Promise<GateReport>;
   rollback: (toEntry?: number) => number;
   /** Called once when a real build starts: rollback stays above the journal entries of earlier builds. */
   beginRun?: () => void;
