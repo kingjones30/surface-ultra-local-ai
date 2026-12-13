@@ -10,11 +10,21 @@ import { allowedRedirect, downloadUrlAllowed } from './netAllow';
 import { extractZipFile } from './zipSafe';
 
 export const ENGINE_EXE = 'llama-server.exe';
+/** Written next to the engine when this app installs it: which release it is, so a newer one can be offered. */
+export const ENGINE_SOURCE_FILE = 'engine-source.json';
+/** The update downloads and unpacks here, inside the engine folder, while the running engine keeps serving. */
+export const ENGINE_STAGING_DIR = '.engine-update';
+/** An engine file the update replaced. Removed after the update, or on the next one when it was still in use. */
+const OLD_SUFFIX = '.old-update';
+const SHA256_RE = /^[0-9a-f]{64}$/i;
 
 export interface EngineSource { url: string; sha256: string }
 export interface EngineResult { ok: boolean; error?: string; installed?: boolean }
-/** What the engine install is doing, for a progress bar. percent is of the download; null when the size is unknown. */
-export interface EngineProgress { phase: 'download' | 'check' | 'unpack' | 'done' | 'failed'; percent: number | null; totalMB: number | null }
+/**
+ * What the engine install is doing, for a progress bar. percent is of the download; null when the size is unknown.
+ * switch: an update stops the engine, swaps in the new files and starts it again.
+ */
+export interface EngineProgress { phase: 'download' | 'check' | 'unpack' | 'switch' | 'done' | 'failed'; percent: number | null; totalMB: number | null }
 type Progress = (p: EngineProgress) => void;
 const noProgress: Progress = () => undefined;
 
@@ -128,9 +138,217 @@ async function install(dir: string, source: EngineSource, log: (line: string) =>
     return failed(`The AI engine could not be installed: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!enginePresent(dir)) return failed(`The engine download did not contain ${ENGINE_EXE}.`);
+  writeEngineSource(dir, source);
   log('The AI engine is installed.');
   progress({ phase: 'done', percent: 100, totalMB: null });
   return { ok: true, installed: true };
+}
+
+/** "engine-12974-4" from a GitHub release download address. Null for any other address. */
+export function engineTag(url: string | null | undefined): string | null {
+  const m = /\/releases\/download\/(engine-\d+(?:-\d+)?)\//.exec(url ?? '');
+  return m ? m[1] : null;
+}
+
+function writeEngineSource(dir: string, source: EngineSource): void {
+  const record = { url: source.url, sha256: source.sha256.toLowerCase(), tag: engineTag(source.url), installedAt: new Date().toISOString() };
+  try { fs.writeFileSync(path.join(dir, ENGINE_SOURCE_FILE), `${JSON.stringify(record, null, 2)}\n`); } catch { /* the zip check below still identifies it */ }
+}
+
+/**
+ * Which engine release is in the folder. `marker`: this app wrote engine-source.json when it installed it. `zip`: an
+ * install from before that file existed, identified by the engine.zip it left. `unknown`: an engine the user built or
+ * brought, which an update never replaces.
+ */
+export interface InstalledEngine { sha256: string | null; tag: string | null; how: 'marker' | 'zip' | 'unknown' }
+export interface EngineUpdateState { installed: InstalledEngine; available: { tag: string | null; sha256: string } | null }
+
+const zipHashes = new Map<string, string>();
+
+async function zipSha(zip: string): Promise<string | null> {
+  let key: string;
+  try {
+    const st = fs.statSync(zip);
+    if (!st.isFile()) return null;
+    key = `${path.resolve(zip).toLowerCase()}|${st.size}|${st.mtimeMs}`;
+  } catch { return null; }
+  const known = zipHashes.get(key);
+  if (known) return known;
+  try {
+    const sha = (await sha256File(zip)).toLowerCase();
+    zipHashes.set(key, sha);
+    return sha;
+  } catch { return null; }
+}
+
+export async function readInstalledEngine(dir: string): Promise<InstalledEngine> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, ENGINE_SOURCE_FILE), 'utf8')) as { sha256?: unknown; tag?: unknown; url?: unknown };
+    if (typeof raw.sha256 === 'string' && SHA256_RE.test(raw.sha256)) {
+      const tag = typeof raw.tag === 'string' && raw.tag ? raw.tag : engineTag(typeof raw.url === 'string' ? raw.url : null);
+      return { sha256: raw.sha256.toLowerCase(), tag, how: 'marker' };
+    }
+  } catch { /* no marker: try the zip */ }
+  const sha = await zipSha(path.join(dir, 'engine.zip'));
+  return sha ? { sha256: sha, tag: null, how: 'zip' } : { sha256: null, tag: null, how: 'unknown' };
+}
+
+/** The installed engine, and the release this app ships with when it differs from an engine this app installed. */
+export async function engineUpdateState(dir: string, source: EngineSource | null): Promise<EngineUpdateState> {
+  const installed = await readInstalledEngine(dir);
+  const offered = source?.url && SHA256_RE.test(source.sha256 || '') ? source : null;
+  const tag = offered ? engineTag(offered.url) : null;
+  if (offered && installed.how === 'zip' && installed.sha256 === offered.sha256.toLowerCase()) installed.tag = tag;
+  const available = offered && installed.how !== 'unknown' && installed.sha256 !== offered.sha256.toLowerCase()
+    ? { tag, sha256: offered.sha256.toLowerCase() }
+    : null;
+  return { installed, available };
+}
+
+export interface EngineUpdateDeps {
+  log: (line: string) => void;
+  progress?: Progress;
+  /**
+   * Stops the router so its files can be replaced. ok false: it still runs (Super Ultra did not start it), and
+   * nothing is replaced. wasRunning: start it again afterwards.
+   */
+  stopRouter: () => Promise<{ ok: boolean; wasRunning: boolean; detail?: string }>;
+  /** Starts the router again. False when it did not start. */
+  startRouter: () => Promise<boolean>;
+  /** `llama-server --version` from a folder. Null when it does not start. */
+  version: (dir: string) => Promise<string | null>;
+  stallMs?: number;
+}
+/**
+ * current: the engine already was the one this app ships with. restartFailed: the update worked, but the engine that
+ * was running did not start again.
+ */
+export interface EngineUpdateResult { ok: boolean; error?: string; version?: string | null; tag?: string | null; routerRestarted?: boolean; restartFailed?: boolean; current?: boolean }
+
+function filesUnder(root: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+    const child = rel ? path.join(rel, entry.name) : entry.name;
+    if (entry.isDirectory()) out.push(...filesUnder(root, child));
+    else if (entry.isFile()) out.push(child);
+  }
+  return out;
+}
+
+/** Removes engine files an earlier update replaced. One still in use (an engine started before it) stays for next time. */
+function sweepOld(dir: string): void {
+  let files: string[];
+  try { files = filesUnder(dir).filter((rel) => !rel.startsWith(`${ENGINE_STAGING_DIR}${path.sep}`)); } catch { return; }
+  for (const rel of files) {
+    if (!rel.endsWith(OLD_SUFFIX)) continue;
+    try { fs.rmSync(path.join(dir, rel), { force: true }); } catch { /* still in use */ }
+  }
+}
+
+interface Move { target: string; staged: string; backup: string | null }
+
+/** Puts the staged files in place, keeping each replaced file as <name>.old-update so the swap can be undone. */
+function swapIn(dir: string, staging: string, files: string[]): Move[] {
+  const moves: Move[] = [];
+  try {
+    for (const rel of files) {
+      const target = path.join(dir, rel);
+      const staged = path.join(staging, rel);
+      let backup: string | null = null;
+      if (fs.existsSync(target)) {
+        backup = `${target}${OLD_SUFFIX}`;
+        fs.rmSync(backup, { force: true });
+        fs.renameSync(target, backup);
+      }
+      moves.push({ target, staged, backup });
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.renameSync(staged, target);
+    }
+  } catch (e) {
+    swapBack(moves);
+    throw e;
+  }
+  return moves;
+}
+
+function swapBack(moves: Move[]): void {
+  for (const move of [...moves].reverse()) {
+    try { if (fs.existsSync(move.target)) fs.renameSync(move.target, move.staged); } catch { /* leave it; the backup goes back next */ }
+    try { if (move.backup) { fs.rmSync(move.target, { force: true }); fs.renameSync(move.backup, move.target); } } catch { /* reported by the version check */ }
+  }
+}
+
+async function update(dir: string, source: EngineSource, deps: EngineUpdateDeps, progress: Progress): Promise<EngineUpdateResult> {
+  const { log } = deps;
+  const failed = (error: string): EngineUpdateResult => { progress({ phase: 'failed', percent: null, totalMB: null }); return { ok: false, error }; };
+  if (!downloadUrlAllowed(source.url)) return failed('That engine address is not allowed.');
+  if (!SHA256_RE.test(source.sha256 || '')) return failed('The engine download has no SHA-256, so it was not used.');
+  if (!enginePresent(dir)) return failed('There is no engine to update in this folder. Download the AI engine instead.');
+  const state = await engineUpdateState(dir, source);
+  if (state.installed.how === 'unknown') return failed(`The engine in ${dir} was not installed by Super Ultra, so it is not replaced. Use the recommended folder to get updates.`);
+  sweepOld(dir);
+  if (!state.available) return { ok: true, current: true, tag: state.installed.tag };
+  const tag = state.available.tag;
+  const staging = path.join(dir, ENGINE_STAGING_DIR);
+  try { fs.rmSync(staging, { recursive: true, force: true }); } catch { /* replaced below */ }
+
+  // Download, check and unpack beside the running engine, so it keeps serving until the new one is ready.
+  log(`Updating the AI engine${tag ? ` to ${tag}` : ''}. The engine keeps running while the new one downloads.`);
+  const staged = await install(staging, source, log, (p) => { if (p.phase !== 'done') progress(p); }, deps.stallMs ?? 60_000);
+  if (!staged.ok) { fs.rmSync(staging, { recursive: true, force: true }); return { ok: false, error: staged.error }; }
+  const stagedVersion = await deps.version(staging);
+  if (!stagedVersion) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    return failed('The new engine did not start on this PC, so the engine was not changed. See Logs.');
+  }
+
+  progress({ phase: 'switch', percent: 100, totalMB: null });
+  const router = await deps.stopRouter();
+  if (!router.ok) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    return failed(router.detail ?? 'The engine is running and Super Ultra did not start it, so it was not stopped. Stop it, then update.');
+  }
+  const restart = async (): Promise<boolean> => (router.wasRunning ? deps.startRouter() : false);
+
+  let moves: Move[];
+  try {
+    moves = swapIn(dir, staging, filesUnder(staging));
+  } catch (e) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    const restarted = await restart();
+    return { ...failed(`The engine files could not be replaced, so the engine was not changed: ${e instanceof Error ? e.message : String(e)}`), routerRestarted: restarted };
+  }
+  const version = await deps.version(dir);
+  if (!version) {
+    swapBack(moves);
+    fs.rmSync(staging, { recursive: true, force: true });
+    const restarted = await restart();
+    return { ...failed('The new engine did not start after the swap, so the previous engine was put back. See Logs.'), routerRestarted: restarted };
+  }
+  fs.rmSync(staging, { recursive: true, force: true });
+  sweepOld(dir);
+  const restarted = await restart();
+  if (router.wasRunning && !restarted) log('The engine was updated, but it did not start again. Start it from the Dashboard; Logs says why.');
+  log(`The AI engine is updated${tag ? ` to ${tag}` : ''}: ${version}.`);
+  progress({ phase: 'done', percent: 100, totalMB: null });
+  return { ok: true, version, tag, routerRestarted: restarted, ...(router.wasRunning && !restarted ? { restartFailed: true } : {}) };
+}
+
+const updating = new Map<string, Promise<EngineUpdateResult>>();
+
+/**
+ * Replaces an engine this app installed with the release it ships with. Downloads and checks it beside the running
+ * engine first, stops the router only for the swap, keeps the replaced files until the new engine starts, and puts
+ * them back when it does not. Files in the folder that are not part of the engine are left alone.
+ */
+export function updateEngine(dir: string, source: EngineSource, deps: EngineUpdateDeps): Promise<EngineUpdateResult> {
+  const key = path.resolve(dir).toLowerCase();
+  const running = updating.get(key);
+  if (running) return running;
+  if (inFlight.has(key)) return Promise.resolve({ ok: false, error: 'The engine is being installed. Try again when that finishes.' });
+  const job = update(dir, source, deps, deps.progress ?? noProgress).finally(() => { updating.delete(key); });
+  updating.set(key, job);
+  return job;
 }
 
 const inFlight = new Map<string, Promise<EngineResult>>();

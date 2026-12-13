@@ -69,6 +69,17 @@ The installed app uses `electron-updater` with the GitHub provider. The owner an
 - Before either install, the update passes the same checks as when it downloaded: never an older version, and, once signing is on, signed by King Jones. electron-updater's own install-on-quit stays off, because it would also install a download the app refused.
 - Once signing is on, only updates signed by publisher **King Jones** are accepted: the Windows signature check enforces the publisher recorded at build time. While builds are unsigned there is no publisher to check against, so the app says plainly in Settings that updates are unsigned.
 
+### Engine updates
+
+An app update does not replace the AI engine by itself. Each app build carries the newest engine release's `url` and `sha256` in `brand.json`. When the engine on the PC is one the app installed, and it is a different release, **Engine** and **Dashboard** offer **Update the engine**.
+
+- **How the app knows the installed release.** The app writes `engine-source.json` next to the engine when it installs one. Engines installed before that file existed are identified by the SHA-256 of the `engine.zip` they left behind. An engine you built or brought yourself has neither, so it is never replaced.
+- **The engine keeps running while the new one downloads.** The new release downloads, is checked (SHA-256) and unpacks into `.engine-update` inside the engine folder. The app then runs its `llama-server --version` there.
+- **The stop.** Only after that check does the app stop the router, and only one these scripts started (`Stop-Local-Models.ps1` and its saved PID). It swaps the files and starts the router again. If a router on the port was started some other way, the update stops without changing anything.
+- **What stays.** Each replaced file is kept as `<name>.old-update` until the new engine starts. If the new engine does not start, the previous files go back. Files in the folder that are not part of the engine are left alone.
+- **Files still in use.** A replaced file that a running engine still holds open, from a benchmark for example, is removed by the next update check.
+- **When it is refused.** A build in progress refuses the update.
+
 ## The installer
 
 `Super-Ultra-Setup-<version>.exe` has three screens: Welcome (**Install**) → Installing → Finish (**Start Super Ultra now**). It installs for the current Windows account under `%LOCALAPPDATA%\Programs`, so it needs no administrator rights and asks neither who to install for nor where. A copy installed earlier for all users is updated in place instead. The screens use the app's logo and colours (`app/build/installerSidebar.bmp` and `installerHeader.bmp`, drawn by `app/scripts/make-installer-art.ps1`) and stay sharp at 125–200% display scaling. `app/build/installer.nsh` holds these additions to electron-builder's installer.

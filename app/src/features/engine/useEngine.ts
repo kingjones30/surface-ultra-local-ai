@@ -2,9 +2,33 @@ import { useCallback, useEffect, useState } from 'react';
 import { bridge, invoke, preview } from '../../bridge';
 import { engineCopy } from '../../copy/engine';
 
-export interface EngineStatus { engineDir: string; present: boolean; published: boolean; recommendedDir?: string }
+/**
+ * host.ts engineStatus. installedTag: the release in the folder, when known. installedByApp: false for an engine the
+ * user built or brought. update: the newer release this app ships with, when the engine is one it installed.
+ */
+export interface EngineStatus {
+  engineDir: string;
+  present: boolean;
+  published: boolean;
+  recommendedDir?: string;
+  installedTag?: string | null;
+  installedByApp?: boolean;
+  update?: { tag: string | null; sha256: string } | null;
+}
 /** electron/engineInstall.ts EngineProgress, sent on 'engine:progress'. */
-export interface EngineProgress { phase: 'download' | 'check' | 'unpack' | 'done' | 'failed'; percent: number | null; totalMB: number | null }
+export interface EngineProgress { phase: 'download' | 'check' | 'unpack' | 'switch' | 'done' | 'failed'; percent: number | null; totalMB: number | null }
+/** electron/engineInstall.ts EngineUpdateResult. */
+export interface EngineUpdateResult { ok: boolean; error?: string; version?: string | null; tag?: string | null; routerRestarted?: boolean; restartFailed?: boolean; current?: boolean }
+
+/** One sentence for the result of an engine update. */
+export function engineUpdateWords(r: EngineUpdateResult | null): string {
+  if (!r) return engineCopy.updateFailed;
+  if (!r.ok) return r.error === 'not-published' ? engineCopy.unpublished : r.error ? engineCopy.updateFailedWhy(r.error) : engineCopy.updateFailed;
+  if (r.current) return engineCopy.current;
+  const tag = r.tag ?? null;
+  if (r.restartFailed) return engineCopy.updatedNotRestarted(tag);
+  return r.routerRestarted ? engineCopy.updatedRestarted(tag) : engineCopy.updated(tag);
+}
 
 /** Words and a bar value for the install progress. */
 export function engineProgressText(p: EngineProgress | null): { text: string; value: number } | null {
@@ -17,6 +41,7 @@ export function engineProgressText(p: EngineProgress | null): { text: string; va
   }
   if (p.phase === 'check') return { text: engineCopy.checking, value: 100 };
   if (p.phase === 'unpack') return { text: engineCopy.unpacking, value: 100 };
+  if (p.phase === 'switch') return { text: engineCopy.switching, value: 100 };
   return null;
 }
 
@@ -69,5 +94,18 @@ export function useEngine() {
     return finish(r);
   }, [finish]);
 
-  return { status, progress, installing, error, refresh, download, useRecommended };
+  /** Replaces the engine with the one this app ships with. Resolves the result; error holds the words when it failed. */
+  const update = useCallback(async (): Promise<EngineUpdateResult | null> => {
+    if (preview) return null;
+    setError('');
+    setInstalling(true);
+    const r = await invoke<EngineUpdateResult>('engine:update').catch(() => null);
+    setInstalling(false);
+    setProgress(null);
+    setError(r?.ok ? '' : engineUpdateWords(r));
+    await refresh();
+    return r;
+  }, [refresh]);
+
+  return { status, progress, installing, error, refresh, download, useRecommended, update };
 }

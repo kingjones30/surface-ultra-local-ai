@@ -17,7 +17,7 @@ import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
 import { acceptUpdate, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
-import { engineNotPublishedMessage, enginePresent, ensureEngine, installEngine, scriptNeedsEngine, type EngineProgress, type EngineResult } from './engineInstall';
+import { engineNotPublishedMessage, enginePresent, engineUpdateState, ensureEngine, installEngine, scriptNeedsEngine, updateEngine, type EngineProgress, type EngineResult, type EngineSource } from './engineInstall';
 import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
@@ -622,9 +622,56 @@ function wingetInstall(id: unknown) {
     c.on('close', (code) => finish(code ?? 1));
   });
 }
-function engineStatus() {
+/** The engine release this copy of the app ships with. Null when this build has none. */
+function brandEngine(): EngineSource | null {
+  return brand.engineUrl ? { url: brand.engineUrl, sha256: brand.engineSha256 } : null;
+}
+/**
+ * Where the engine is, and whether this app ships a newer one than the engine it installed there. installedTag is
+ * null when the release is not known; installedByApp is false for an engine the user built or brought, which an
+ * update never replaces.
+ */
+async function engineStatus() {
   const s = loadSettings();
-  return { engineDir: s.engineDir, present: enginePresent(s.engineDir), published: !!brand.engineUrl, recommendedDir: defaultSettings().engineDir };
+  const present = enginePresent(s.engineDir);
+  const state = present ? await engineUpdateState(s.engineDir, brandEngine()) : null;
+  return {
+    engineDir: s.engineDir,
+    present,
+    published: !!brand.engineUrl,
+    recommendedDir: defaultSettings().engineDir,
+    installedTag: state?.installed.tag ?? null,
+    installedByApp: state ? state.installed.how !== 'unknown' : false,
+    update: state?.available ?? null,
+  };
+}
+/**
+ * Replaces the engine with the one this app ships with (engineInstall.ts updateEngine). The router stops only for
+ * the swap, and only the router these scripts started: Stop-Local-Models.ps1 stops its saved PID. A router that still
+ * answers after that was started some other way, and the update stops there without changing anything.
+ */
+async function engineUpdate() {
+  const source = brandEngine();
+  if (!source) return { ok: false, error: 'not-published' };
+  if (trackedPid('build')) return { ok: false, error: 'A build is running and uses the engine. Update the engine when it finishes.' };
+  if (trackedPid('script:Start-Local-Models.ps1') || trackedPid('script:Stop-Local-Models.ps1')) {
+    return { ok: false, error: 'The engine is starting or stopping. Try again when that finishes.' };
+  }
+  const s = loadSettings();
+  const folderProblem = settingsFolderProblem(s.engineDir, installLimits());
+  if (folderProblem) return { ok: false, error: folderProblem };
+  return updateEngine(s.engineDir, source, {
+    log,
+    progress: engineProgress,
+    stopRouter: async () => {
+      if (!(await routerStatus()).running) return { ok: true, wasRunning: false };
+      await runScript('Stop-Local-Models.ps1', []);
+      if (!(await routerStatus()).running) return { ok: true, wasRunning: true };
+      return { ok: false, wasRunning: true, detail: `The engine on port ${s.routerPort} is running and Super Ultra did not start it, so it was not stopped and nothing was changed. Stop it, then update the engine.` };
+    },
+    startRouter: async () => (await scriptRun('Start-Local-Models.ps1', [])) === 0,
+    version: (dir) => readEngineVersion(dir),
+  });
 }
 /** Whether Windows Smart App Control is On and stops the engine (smartAppControl.ts). */
 async function engineSmartAppControl(): Promise<SacCheck> {
@@ -957,6 +1004,7 @@ export interface Host {
   enginePick: typeof enginePick;
   engineBuild: typeof engineBuild;
   engineDownload: typeof engineDownload;
+  engineUpdate: typeof engineUpdate;
   engineUseRecommended: typeof engineUseRecommended;
   engineEnsure: typeof engineEnsure;
   engineSmartAppControl: typeof engineSmartAppControl;
@@ -999,7 +1047,7 @@ export function createHost(): Host {
     brand, loadSettings, saveSettings, repoRoot, recipeIds, send, log, attachWindow, onReady,
     settingsGet, settingsSave, catalogRecipes, catalogMeta, catalogRefresh,
     updatesGet, updatesCheck, updatesSetChannel, updatesInstall, systemInfo,
-    wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineEnsure,
+    wingetStatus, wingetInstall, engineStatus, enginePick, engineBuild, engineDownload, engineUpdate, engineEnsure,
     engineSmartAppControl, engineOpenSmartAppControl, engineUseRecommended,
     modelsState, modelsDownload, modelsPause, modelsCancel, modelsDelete, scriptRun,
     modelSettingsGet, modelSettingsSet, modelThinkingProps, modelTrySettings,

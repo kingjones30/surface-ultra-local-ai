@@ -7,6 +7,7 @@ import { createTicker } from '../../lib/ticker';
 import { dashboardCopy as copy } from '../../copy/dashboard';
 import type { DashboardModel, DashboardSnapshot } from '../../../electron/features/dashboard/index';
 import { Missing } from '../monitor/Missing';
+import { engineProgressText, engineUpdateWords, useEngine } from '../engine/useEngine';
 import './dashboard.css';
 
 function gb(value: number | null): string {
@@ -25,6 +26,9 @@ export function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const engine = useEngine();
+  const engineUpdate = engine.status?.present ? engine.status.update ?? null : null;
+  const updating = engine.installing ? engineProgressText(engine.progress) : null;
 
   const refresh = useCallback(async () => {
     if (preview) return;
@@ -79,7 +83,15 @@ export function Dashboard() {
               <p className={snap.engine.running ? 'ok' : 'mon-name'}>{snap.engine.running ? copy.running : copy.stopped} · {copy.port(snap.engine.port)}</p>
               <p className="muted">{snap.engine.version ? copy.version(snap.engine.version) : copy.versionUnknown}</p>
               {!snap.engine.running && snap.engine.error && <p className="muted">{snap.engine.error}</p>}
+              {engineUpdate && <p className="warn">{copy.engineUpdate(engineUpdate.tag)}</p>}
+              {updating && <p className="muted" role="status">{updating.text}</p>}
               <div className="row">
+                {engineUpdate && (
+                  <Button variant="primary" loading={busy === 'engine-update'} disabled={busy !== null} onClick={() => void act('engine-update', async () => {
+                    const r = await engine.update();
+                    return { ok: r?.ok === true, detail: engineUpdateWords(r) };
+                  })}>{copy.updateEngine}</Button>
+                )}
                 {snap.engine.running
                   ? <Button loading={busy === 'engine'} onClick={() => void act('engine', () => invoke('dashboard:engine', false))}>{copy.stopEngine}</Button>
                   : <Button variant="primary" loading={busy === 'engine'} onClick={() => void act('engine', () => invoke('dashboard:engine', true))}>{copy.startEngine}</Button>}

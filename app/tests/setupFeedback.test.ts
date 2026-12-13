@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { COPILOT_CLOSE_SCRIPT, copilotLeft } from '../electron/copilotApp';
 import { busyLabel } from '../src/copy/shell';
-import { engineProgressText } from '../src/features/engine/useEngine';
+import { engineProgressText, engineUpdateWords } from '../src/features/engine/useEngine';
 
 const src = (rel: string) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
 
@@ -20,7 +20,18 @@ describe('setup shows what is happening', () => {
     expect(engineProgressText({ phase: 'download', percent: null, totalMB: null })?.text).toBe('Downloading the AI engine…');
     expect(engineProgressText({ phase: 'check', percent: 100, totalMB: null })?.text).toMatch(/SHA-256/);
     expect(engineProgressText({ phase: 'unpack', percent: 100, totalMB: null })?.text).toMatch(/Unpacking/);
+    expect(engineProgressText({ phase: 'switch', percent: 100, totalMB: null })?.text).toMatch(/swapping in the new one/);
     expect(engineProgressText(null)).toBeNull();
+  });
+
+  it('says what an engine update did, including when the engine did not start again', () => {
+    expect(engineUpdateWords({ ok: true, tag: 'engine-12974-4', routerRestarted: true })).toBe('Engine updated to engine-12974-4 and started again.');
+    expect(engineUpdateWords({ ok: true, tag: 'engine-12974-4', routerRestarted: false })).toBe('Engine updated to engine-12974-4.');
+    expect(engineUpdateWords({ ok: true, tag: null, routerRestarted: false, restartFailed: true })).toMatch(/did not start again/);
+    expect(engineUpdateWords({ ok: true, current: true })).toMatch(/already the newest/);
+    expect(engineUpdateWords({ ok: false, error: 'A build is running and uses the engine.' })).toBe('The engine update did not finish: A build is running and uses the engine.');
+    expect(engineUpdateWords({ ok: false, error: 'not-published' })).toMatch(/not published yet/);
+    expect(engineUpdateWords(null)).toMatch(/current engine was kept/);
   });
 
   it('opens Logs only for scripts whose log is their only progress', () => {

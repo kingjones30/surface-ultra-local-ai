@@ -24,7 +24,7 @@ export const UI_CHANNELS = [
   'docs:add', 'docs:ask', 'docs:create', 'docs:delete', 'docs:info', 'docs:list', 'docs:pick', 'docs:progress', 'docs:reindex', 'docs:rename',
   'download-progress',
   'engine:download', 'engine:open-smart-app-control', 'engine:pick', 'engine:progress', 'engine:smart-app-control', 'engine:status',
-  'engine:use-recommended',
+  'engine:update', 'engine:use-recommended',
   'hermes:open', 'hermes:status',
   'library:delete', 'library:delete-recipe', 'library:import', 'library:list', 'library:pick',
   'library:plan-delete', 'library:plan-delete-recipe', 'library:plan-repair', 'library:repair', 'library:repair-stop',
