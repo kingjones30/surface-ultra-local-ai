@@ -98,6 +98,30 @@ describe('build timeline', () => {
     expect(stages.stages.find((stage) => stage.key === 'check')?.status).toBe('todo');
   });
 
+  it('steps the checks bar from live gate events, with the current check and load time', () => {
+    const state = reduceBuildEvents([
+      { type: 'gate', at: at(1), gate: { id: 'files', status: 'start', index: 0, total: 8 } },
+      { type: 'gate', at: at(2), gate: { id: 'files', status: 'pass', index: 0, total: 8, durationMs: 4, detail: 'Files passed.' } },
+      { type: 'gate', at: at(3), gate: { id: 'router', status: 'start', index: 1, total: 8 } },
+      { type: 'gate', at: at(4), gate: { id: 'router', status: 'pass', index: 1, total: 8, durationMs: 5 } },
+      { type: 'gate', at: at(5), gate: { id: 'load', status: 'start', index: 2, total: 8, detail: 'Loading 12 s', elapsedSec: 12 } },
+    ]);
+    expect(gatesSummary(state)).toMatchObject({ done: 2, total: 8, running: true, currentId: 'load', currentLabel: 'Load', currentDetail: 'Loading 12 s' });
+    expect(state.entries).toHaveLength(0);
+    const done = reduceBuildEvents([
+      ...state.gateProgress.map((gate) => ({ type: 'gate' as const, at: gate.at, gate })),
+      { type: 'gate', at: at(6), gate: { id: 'load', status: 'pass', index: 2, total: 8, durationMs: 12000 } },
+    ]);
+    expect(gatesSummary(done)).toMatchObject({ done: 3, total: 8, running: false, currentId: null });
+  });
+
+  it('marks files already on this PC from the files step', () => {
+    const state = reduceBuildEvents([
+      { type: 'step', at: at(1), step: 'files', status: 'ok', detail: 'present' },
+    ]);
+    expect(state.filesPresent).toBe(true);
+  });
+
   it('counts overall stages and gates from real events only', () => {
     const state = reduceBuildEvents([
       { type: 'step', at: at(1), step: 'check_pc', status: 'ok' },

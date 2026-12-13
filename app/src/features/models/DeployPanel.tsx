@@ -4,7 +4,7 @@ import { deployCopy } from '../../copy/deploy';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
-import { gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
+import { autoBuilderPick, gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
 
 export type DeployMethod = 'script' | 'local' | 'copilot';
 
@@ -21,6 +21,14 @@ export function deployRequest(method: DeployMethod, recipeId: string, builderId:
  * Models on this PC that can deploy `recipe`: downloaded, not the recipe itself (a model cannot repair its own
  * load), tested builders for this PC first.
  */
+export const BUILDER_AUTO = 'auto';
+
+/** The Auto deployer for this card: the top recommended builder for this PC, never the recipe being deployed. */
+export function autoDeployer(recipe: Recipe, recipes: Recipe[], budget: GpuBudget | null): Recipe | null {
+  const pick = autoBuilderPick(recipes, budget, recipe.id);
+  return pick ? recipes.find((item) => item.id === pick.id) ?? null : null;
+}
+
 export function localDeployers(recipe: Recipe, recipes: Recipe[], downloaded: Recipe[], budget: GpuBudget | null): { tested: Recipe[]; other: Recipe[] } {
   const have = new Set(downloaded.map((item) => item.id));
   const usable = (item: Recipe) => item.id !== recipe.id && have.has(item.id);
@@ -46,7 +54,7 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
 }) {
   const [method, setMethod] = useState<DeployMethod>('script');
   const [budget, setBudget] = useState<GpuBudget | null>(null);
-  const [builderId, setBuilderId] = useState('');
+  const [builderId, setBuilderId] = useState(BUILDER_AUTO);
   const [copilotModel, setCopilotModel] = useState(AUTO_MODEL);
   const [models, setModels] = useState<{ state: 'idle' | 'reading' | 'ready' | 'failed'; list: string[]; error: string }>({ state: 'idle', list: [], error: '' });
   const [starting, setStarting] = useState<string | null>(null);
@@ -72,15 +80,19 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
 
   const deployers = useMemo(() => localDeployers(recipe, recipes, downloaded, budget), [recipe, recipes, downloaded, budget]);
   const choices = useMemo(() => [...deployers.tested, ...deployers.other], [deployers]);
+  const autoPick = useMemo(() => autoBuilderPick(recipes, budget, recipe.id), [recipe, recipes, budget]);
+  const autoRecipe = useMemo(() => autoDeployer(recipe, recipes, budget), [recipe, recipes, budget]);
   useEffect(() => {
-    if (builderId && choices.some((item) => item.id === builderId)) return;
-    setBuilderId(choices[0]?.id ?? '');
-  }, [choices, builderId]);
+    if (builderId === BUILDER_AUTO && autoRecipe) return;
+    if (builderId && builderId !== BUILDER_AUTO && choices.some((item) => item.id === builderId)) return;
+    setBuilderId(autoRecipe ? BUILDER_AUTO : (choices[0]?.id ?? BUILDER_AUTO));
+  }, [choices, builderId, autoRecipe]);
   const groups = useMemo(() => groupCopilotModels(models.list), [models.list]);
 
+  const effectiveBuilderId = builderId === BUILDER_AUTO ? (autoRecipe?.id ?? '') : builderId;
   const deploy = async () => {
     if (preview || !bridge) { setProblem({ text: deployCopy.preview, toBuild: false }); return; }
-    if (method === 'local' && !builderId) { setProblem({ text: deployCopy.noLocal, toBuild: false }); return; }
+    if (method === 'local' && !effectiveBuilderId) { setProblem({ text: deployCopy.noLocal, toBuild: false }); return; }
     setProblem(null);
     setStarting('');
     let res: StartAnswer;
@@ -88,7 +100,7 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
       // The engine is installed first when it is missing; say so, because that takes a few minutes.
       const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
       if (engine && !engine.present) setStarting(deployCopy.installingEngine);
-      res = await invoke<StartAnswer>('build:start', deployRequest(method, recipe.id, builderId, copilotModel));
+      res = await invoke<StartAnswer>('build:start', deployRequest(method, recipe.id, effectiveBuilderId, copilotModel));
     } catch {
       res = { ok: false };
     } finally {
@@ -114,8 +126,9 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
       <p className="field-note fine muted">{note}</p>
 
       {method === 'local' && (
-        <label className="deploy-pick">{choices.length > 0 && deployCopy.localPick}
-          {choices.length > 0 && <select value={builderId} onChange={(e) => setBuilderId(e.target.value)}>
+        <label className="deploy-pick">{(choices.length > 0 || autoRecipe) && deployCopy.localPick}
+          {(choices.length > 0 || autoRecipe) && <select value={builderId} onChange={(e) => setBuilderId(e.target.value)}>
+            {autoRecipe && <option value={BUILDER_AUTO}>{deployCopy.autoBuilder(autoRecipe.title)}</option>}
             {deployers.tested.length > 0 && (
               <optgroup label={budget ? deployCopy.tested(String(budget.budgetGB)) : deployCopy.testedNoBudget}>
                 {deployers.tested.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
@@ -127,7 +140,7 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
               </optgroup>
             )}
           </select>}
-          <span className="field-note fine muted">{choices.length ? deployCopy.localNote : deployCopy.noLocal}</span>
+          <span className="field-note fine muted">{builderId === BUILDER_AUTO && autoRecipe && autoPick ? `${deployCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)} ${deployCopy.builderDownloadsFirst}` : choices.length || autoRecipe ? `${deployCopy.localNote} ${deployCopy.builderDownloadsFirst}` : deployCopy.noLocal}</span>
         </label>
       )}
 
@@ -155,7 +168,7 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
       )}
       {starting && <p className="muted" role="status">{starting}</p>}
       <div className="row">
-        <Button variant="primary" type="button" onClick={() => void deploy()} disabled={starting !== null || (method === 'local' && !choices.length)} loading={starting !== null}>
+        <Button variant="primary" type="button" onClick={() => void deploy()} disabled={starting !== null || (method === 'local' && !choices.length && !autoRecipe)} loading={starting !== null}>
           <Icon name="wand" size={16} />{deployCopy.deploy}
         </Button>
       </div>

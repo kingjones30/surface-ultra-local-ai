@@ -1,4 +1,4 @@
-import type { BuildEvent, GateReport } from '../../electron/buildEvents';
+import type { BuildEvent, GateProgress, GateReport } from '../../electron/buildEvents';
 import type { BuildProgress } from '../../electron/buildEvents';
 
 export type TimelineStatus = 'running' | 'ok' | 'fail' | 'error';
@@ -31,10 +31,14 @@ export interface BuildTimelineState {
   download: (BuildProgress & { at: string }) | null;
   /** Latest agent attempt progress (k of max, time used of the budget). */
   agentProgress: (BuildProgress & { at: string }) | null;
+  /** Live gate events for the latest measurement run, in the order they arrived. */
+  gateProgress: (GateProgress & { at: string })[];
+  /** The recipe files were already on this PC, so no download was needed. */
+  filesPresent: boolean;
 }
 
 export function emptyTimeline(): BuildTimelineState {
-  return { entries: [], report: null, rollbacks: [], done: null, download: null, agentProgress: null };
+  return { entries: [], report: null, rollbacks: [], done: null, download: null, agentProgress: null, gateProgress: [], filesPresent: false };
 }
 
 const STEP_LABELS: Record<string, string> = {
@@ -114,6 +118,7 @@ function latestRunning(entries: TimelineEntry[], pred: (entry: TimelineEntry) =>
 export function reduceBuildEvent(state: BuildTimelineState, event: BuildEvent): BuildTimelineState {
   if (event.type === 'step') {
     const title = stepTitle(event.step);
+    const filesPresent = state.filesPresent || (event.step === 'files' && event.status === 'ok');
     if (event.status === 'start') {
       const entry: TimelineEntry = {
         key: `step-${state.entries.length}-${event.step}`,
@@ -122,16 +127,23 @@ export function reduceBuildEvent(state: BuildTimelineState, event: BuildEvent): 
         title,
         status: 'running',
       };
-      return { ...state, entries: [...state.entries, withDetail(entry, event.detail)] };
+      return { ...state, filesPresent, entries: [...state.entries, withDetail(entry, event.detail)] };
     }
     const status: TimelineStatus = event.status === 'ok' ? 'ok' : 'fail';
     const index = latestRunning(state.entries, (entry) => entry.kind === 'step' && entry.title === title);
     if (index >= 0) {
       const prev = state.entries[index];
-      return { ...state, entries: replaceAt(state.entries, index, withDetail({ ...prev, at: event.at, status }, event.detail ?? prev.detail)) };
+      return { ...state, filesPresent, entries: replaceAt(state.entries, index, withDetail({ ...prev, at: event.at, status }, event.detail ?? prev.detail)) };
     }
     const entry: TimelineEntry = { key: `step-${state.entries.length}-${event.step}`, kind: 'step', at: event.at, title, status };
-    return { ...state, entries: [...state.entries, withDetail(entry, event.detail)] };
+    return { ...state, filesPresent, entries: [...state.entries, withDetail(entry, event.detail)] };
+  }
+
+  if (event.type === 'gate') {
+    const gate = { ...event.gate, at: event.at };
+    const startsNewRun = gate.index === 0 && gate.status === 'start'
+      && state.gateProgress.some((item) => item.index === 0 && item.status !== 'start');
+    return { ...state, gateProgress: startsNewRun ? [gate] : [...state.gateProgress, gate] };
   }
 
   if (event.type === 'agent') {
@@ -296,10 +308,51 @@ export function buildStages(state: BuildTimelineState): { stages: BuildStage[]; 
   return { stages, done: stages.filter((stage) => stage.status === 'ok').length, total: stages.length };
 }
 
-/** Gates bar: how many of the 9 gates pass in the latest report, and whether one is running now. */
-export function gatesSummary(state: BuildTimelineState): { pass: number; total: number; running: boolean } {
+export interface GatesSummary {
+  pass: number;
+  total: number;
+  running: boolean;
+  /** Gates that have finished in the latest live run, whatever their result. */
+  done: number;
+  currentId: string | null;
+  currentLabel: string | null;
+  currentDetail: string | null;
+  currentIndex: number | null;
+}
+
+/** Gates bar: live gate events step it; without them, the latest report and the Measure step say what is true. */
+export function gatesSummary(state: BuildTimelineState): GatesSummary {
+  if (state.gateProgress.length > 0) {
+    const total = state.gateProgress[state.gateProgress.length - 1].total;
+    const finished = new Map<number, GateProgress & { at: string }>();
+    for (const gate of state.gateProgress) {
+      if (gate.status !== 'start') finished.set(gate.index, gate);
+    }
+    const last = state.gateProgress[state.gateProgress.length - 1];
+    const running = last.status === 'start';
+    const pass = [...finished.values()].filter((gate) => gate.status === 'pass').length;
+    return {
+      pass,
+      total,
+      running,
+      done: finished.size,
+      currentId: running ? last.id : null,
+      currentLabel: running ? gateLabel(last.id) : null,
+      currentDetail: running ? (last.detail ?? null) : null,
+      currentIndex: running ? last.index : null,
+    };
+  }
   const GATES_TOTAL = 9;
   const pass = state.report?.gates.filter((gate) => gate.status === 'pass').length ?? 0;
   const running = state.entries.some((entry) => entry.kind === 'step' && entry.status === 'running' && entry.title.startsWith('Measure'));
-  return { pass, total: GATES_TOTAL, running };
+  return {
+    pass,
+    total: GATES_TOTAL,
+    running,
+    done: state.report?.gates.length ?? 0,
+    currentId: null,
+    currentLabel: null,
+    currentDetail: null,
+    currentIndex: null,
+  };
 }

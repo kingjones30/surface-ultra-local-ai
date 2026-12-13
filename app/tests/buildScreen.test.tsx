@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BuildWithCopilot } from '../src/screens/Build';
+import { BuildWithCopilot, ProgressBars } from '../src/features/build/Build';
+import { reduceBuildEvents } from '../src/lib/buildTimeline';
 import catalog from '../../recipes/catalog.json';
 import type { Recipe } from '../src/bridge';
 
@@ -27,6 +28,38 @@ describe('Build with Copilot screen', () => {
     expect(html).not.toContain('Measured gates');
     expect(html).not.toContain('Copilot attempt');
     expect(html).not.toContain('proseTokS');
+  });
+
+  it('draws the bars from real state: already downloaded, live checks, no repair needed', () => {
+    const at = (n: number) => `2026-01-02T00:00:0${n}.000Z`;
+    const present = renderToStaticMarkup(<ProgressBars timeline={reduceBuildEvents([
+      { type: 'step', at: at(1), step: 'files', status: 'ok', detail: 'present' },
+    ])} />);
+    expect(present).toContain('Already on this PC');
+    expect(present).toContain('Not needed');
+    expect(present).not.toContain('Loading 12 s');
+
+    const checks = renderToStaticMarkup(<ProgressBars timeline={reduceBuildEvents([
+      { type: 'gate', at: at(1), gate: { id: 'files', status: 'start', index: 0, total: 8 } },
+      { type: 'gate', at: at(2), gate: { id: 'files', status: 'pass', index: 0, total: 8, durationMs: 4 } },
+      { type: 'gate', at: at(3), gate: { id: 'router', status: 'pass', index: 1, total: 8, durationMs: 5 } },
+      { type: 'gate', at: at(4), gate: { id: 'load', status: 'start', index: 2, total: 8, detail: 'Loading 12 s', elapsedSec: 12 } },
+    ])} />);
+    expect(checks).toContain('2 / 8');
+    expect(checks).toContain('Load');
+    expect(checks).toContain('Loading 12 s');
+
+    const passed = renderToStaticMarkup(<ProgressBars timeline={reduceBuildEvents([
+      { type: 'done', at: at(5), pass: true, summary: 'Gates passed', report: null },
+    ])} />);
+    expect(passed).toContain('Not needed: every check passed');
+
+    const repairing = renderToStaticMarkup(<ProgressBars timeline={reduceBuildEvents([
+      { type: 'agent', at: at(1), attempt: 1, status: 'start' },
+      { type: 'progress', at: at(2), progress: { scope: 'agent', done: 1, total: 5, rate: 60000, budgetMs: 5400000 } },
+    ])} />);
+    expect(repairing).toContain('Attempt 1 of 5');
+    expect(repairing).not.toContain('Not needed');
   });
 
   it('offers Copilot or a local model, with the honest unverified note', () => {

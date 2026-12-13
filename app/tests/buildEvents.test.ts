@@ -78,6 +78,20 @@ describe('JSONL build events', () => {
     });
   });
 
+  it('parses a live gate event and rejects a bad one', () => {
+    const gate = parseBuildEventLine(JSON.stringify({
+      type: 'gate', at, id: 'load', status: 'start', index: 2, total: 8, detail: 'Loading 12 s', elapsedSec: 12, extra: 'ignored',
+    }));
+    expect(gate).toEqual({ type: 'gate', at, gate: { id: 'load', status: 'start', index: 2, total: 8, detail: 'Loading 12 s', elapsedSec: 12 } });
+    const end = parseBuildEventLine(JSON.stringify({
+      type: 'gate', at, id: 'load', status: 'pass', index: 2, total: 8, durationMs: 1200, detail: 'Load passed.',
+    }));
+    expect(end).toEqual({ type: 'gate', at, gate: { id: 'load', status: 'pass', index: 2, total: 8, durationMs: 1200, detail: 'Load passed.' } });
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'load', status: 'start', index: 8, total: 8 }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'load', status: 'maybe', index: 0, total: 8 }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: '', status: 'start', index: 0, total: 8 }))).toBeNull();
+  });
+
   it('lists report files newest first and rejects path names', () => {    const older = summarizeReport('gemma-4-26b-a4b-fast-2026-01-01T00-00-00-000Z.json', JSON.stringify({
       recipe: 'gemma-4-26b-a4b-fast', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:10:00.000Z', pass: false, gates: [],
     }));
