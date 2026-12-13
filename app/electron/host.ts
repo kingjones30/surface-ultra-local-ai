@@ -28,14 +28,14 @@ import { fetchThinkingProps, parseEngineBuild, readEngineVersion, readRecipeOver
 import { runCaptured } from './features/monitor/proc';
 
 interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
-interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
+interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean; modelModes: Record<string, 'swap' | 'always' | 'iced'>; keepInTray: boolean }
 interface UpdateState { currentVersion: string; channel: 'stable' | 'nightly'; lastCheckedAt: string | null; status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'none' | 'error'; availableVersion: string | null; percent: number | null; signed: boolean | null; publisherName: string; error: string | null }
 
 let win: BrowserWindow | null = null;
 const brand: Brand = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'brand.json'), 'utf8'));
 const expand = (p: string) => p.replace(/%([^%]+)%/g, (_m, k) => process.env[k] ?? `%${k}%`);
 function defaultSettings(): Settings {
-  return { modelsDir: expand('%USERPROFILE%\\models\\surface-ultra'), routerPort: 9930, engineDir: path.join(expand('%LOCALAPPDATA%'), brand.productName, 'engine'), theme: 'dark', updateChannel: 'stable', lastUpdateCheckAt: null, copilotConnected: false };
+  return { modelsDir: expand('%USERPROFILE%\\models\\surface-ultra'), routerPort: 9930, engineDir: path.join(expand('%LOCALAPPDATA%'), brand.productName, 'engine'), theme: 'dark', updateChannel: 'stable', lastUpdateCheckAt: null, copilotConnected: false, modelModes: {}, keepInTray: true };
 }
 function installLimits(): FolderLimits {
   const installDirs = [path.dirname(process.execPath)];
@@ -549,8 +549,11 @@ function settingsGet() { return loadSettings(); }
 function settingsSave(input: unknown) {
   const parsed = sanitizeSettings(input, installLimits());
   if (!parsed.ok) return parsed;
-  saveSettings(parsed.settings);
-  return parsed.settings;
+  // Model modes belong to the main process (Dashboard and tray change them), so a page saving an older copy of the
+  // settings never puts back a mode that was changed since it loaded them.
+  const next = { ...parsed.settings, modelModes: loadSettings().modelModes };
+  saveSettings(next);
+  return next;
 }
 function catalogRecipes() { return catalog().recipes; }
 async function catalogRefresh() { await refreshLiveCatalog(); return { recipes: catalog().recipes, meta: catalogMeta() }; }

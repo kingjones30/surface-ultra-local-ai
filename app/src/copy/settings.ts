@@ -7,6 +7,8 @@ export const settingsCopy = {
   choose: 'Choose folder…',
   routerPort: 'Router port',
   engineFolder: 'Engine folder',
+  keepInTray: 'Keep running in the tray',
+  keepInTrayNote: 'Closing the window keeps the app in the taskbar tray, where the engine and models can still be started, stopped, iced and thawed. Off, closing quits.',
   theme: 'Theme',
   dark: 'Dark',
   light: 'Light',

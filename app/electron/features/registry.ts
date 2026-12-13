@@ -25,10 +25,11 @@ import * as monitor from './monitor';
 import * as bench from './bench';
 import * as doctor from './doctor';
 import * as local from './local';
+import * as dashboard from './dashboard';
 
 const modules = [
   welcome, check, essentials, engine, models, copilot, build, voice, docs, home, chat,
-  settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor, local,
+  settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor, local, dashboard,
 ];
 
 export function registerAll(ipc: IpcMain, ctx: Host, senderUrlAllowed: SenderUrlCheck) {

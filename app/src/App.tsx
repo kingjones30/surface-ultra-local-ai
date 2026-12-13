@@ -31,7 +31,7 @@ const FALLBACK_BRAND: Brand = {
 export default function App() {
   const [brand, setBrand] = useState<Brand>(FALLBACK_BRAND);
   const [page, setPage] = useState<Page>('welcome');
-  const [settings, setSettings] = useState<Settings>({ modelsDir: '', routerPort: 9930, engineDir: '', theme: 'dark', updateChannel: 'stable', lastUpdateCheckAt: null, copilotConnected: false });
+  const [settings, setSettings] = useState<Settings>({ modelsDir: '', routerPort: 9930, engineDir: '', theme: 'dark', updateChannel: 'stable', lastUpdateCheckAt: null, copilotConnected: false, modelModes: {}, keepInTray: true });
   const [checkRan, setCheckRan] = useState(false);
   const [wingetInstalled, setWingetInstalled] = useState<Record<string, boolean>>({});
   const [enginePresent, setEnginePresent] = useState(false);

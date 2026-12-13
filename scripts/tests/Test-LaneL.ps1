@@ -111,6 +111,58 @@ try {
     Remove-Work $iniWork
 }
 
+Write-Host "Model modes: iced out, always counted"
+$modeWork = New-Work
+try {
+    $models = Join-Path $modeWork 'models'
+    $config = Join-Path $modeWork 'config'
+    New-Item -ItemType Directory -Force -Path $models, $config, (Join-Path $modeWork 'logs') | Out-Null
+    Set-Content -LiteralPath (Join-Path $models 'a.bin') -Value 'x' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $models 'b.bin') -Value 'y' -Encoding ascii
+    $catalog = [pscustomobject]@{
+        defaults = [pscustomobject]@{}
+        recipes = @(
+            [pscustomobject]@{ id = 'alpha'; files = @([pscustomobject]@{ role = 'model'; saveAs = 'a.bin' }); preset = [pscustomobject]@{ 'ctx-size' = 8192 } },
+            [pscustomobject]@{ id = 'beta'; files = @([pscustomobject]@{ role = 'model'; saveAs = 'b.bin' }); preset = [pscustomobject]@{ 'ctx-size' = 8192 } }
+        )
+    }
+    $settings = [pscustomobject]@{
+        ConfigDir = $config
+        LogDir = (Join-Path $modeWork 'logs')
+        PresetPath = (Join-Path $config 'local-models.ini')
+        ModelsDir = $models
+    }
+    @{ alpha = 'iced'; beta = 'always' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'model-modes.json') -Encoding utf8
+    $ready = @(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    $modes = Get-ModelModes $settings
+    $ok = $ini -notmatch '\[alpha\]' -and $ini -match '\[beta\]' -and $ready -notcontains 'alpha' -and $ready -contains 'beta' `
+        -and (Get-ModelsMax $modes $ready) -eq 2
+    if ($ok) { Pass 'iced model left out, always counted' } else { Fail 'iced model left out, always counted' $ini }
+    # The always-on model carries load-on-startup (the engine never unloads it to make room); no other model does.
+    $betaBlock = ([regex]::Match($ini, '(?s)\[beta\](.*?)(\r?\n\[|$)')).Groups[1].Value
+    if ($betaBlock -match '(?m)^load-on-startup = true\s*$' -and ([regex]::Matches($ini, 'load-on-startup')).Count -eq 1) { Pass 'always-on model pinned with load-on-startup' }
+    else { Fail 'always-on model pinned with load-on-startup' $ini }
+
+    # A running router restarts only when its --models-max differs or it lacks --metrics.
+    $cmd = '"C:\e\llama-server.exe" --port 9955 --models-preset "C:\r\config\local-models.ini" --models-max 3 --no-slots --metrics'
+    $same = Get-RouterRestartReason $cmd 3
+    $other = Get-RouterRestartReason $cmd 2
+    $noMetrics = Get-RouterRestartReason ($cmd -replace ' --metrics', '') 3
+    $noMax = Get-RouterRestartReason '"C:\e\llama-server.exe" --metrics' 1
+    if ($null -eq $same -and $other -match 'now need 2' -and $noMetrics -match 'without --metrics' -and $noMax -match 'default number') { Pass 'router restart reason' }
+    else { Fail 'router restart reason' "same=[$same] other=[$other] noMetrics=[$noMetrics] noMax=[$noMax]" }
+
+    Set-Content -LiteralPath (Join-Path $config 'model-modes.json') -Value '{broken' -Encoding utf8
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $ini = Get-Content -LiteralPath $settings.PresetPath -Raw
+    if ($ini -match '\[alpha\]' -and $ini -match '\[beta\]' -and $ini -notmatch 'load-on-startup') { Pass 'broken modes file means swap for all' } else { Fail 'broken modes file means swap for all' $ini }
+} catch {
+    Fail 'model modes' $_.Exception.Message
+} finally {
+    Remove-Work $modeWork
+}
+
 Write-Host "User settings keys and bad ports"
 $userWork = New-Work
 try {

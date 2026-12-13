@@ -1,5 +1,7 @@
 import { settingsFolderProblem, type FolderLimits } from './pathGuard';
 
+export type ModelModeSetting = 'swap' | 'always' | 'iced';
+
 export interface SavedSettings {
   modelsDir: string;
   routerPort: number;
@@ -8,6 +10,26 @@ export interface SavedSettings {
   updateChannel: 'stable' | 'nightly';
   lastUpdateCheckAt: string | null;
   copilotConnected: boolean;
+  /** Per-recipe router mode. A recipe with no entry is in swap mode. */
+  modelModes: Record<string, ModelModeSetting>;
+  keepInTray: boolean;
+}
+
+const MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,80}$/;
+
+/**
+ * Missing means the file predates modes: every model is in swap mode. A bad entry is dropped (that model is in swap
+ * mode) rather than failing the whole settings file, which would reset the folders and the port to their defaults.
+ */
+function modelModes(value: unknown): Record<string, ModelModeSetting> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out: Record<string, ModelModeSetting> = {};
+  for (const [id, mode] of Object.entries(value as Record<string, unknown>).slice(0, 256)) {
+    if (!MODEL_ID_RE.test(id)) continue;
+    if (mode !== 'swap' && mode !== 'always' && mode !== 'iced') continue;
+    out[id] = mode;
+  }
+  return out;
 }
 
 function folder(value: unknown): string | null {
@@ -36,6 +58,8 @@ export function sanitizeSettings(input: unknown, limits?: FolderLimits): { ok: t
     return { ok: false, error: 'The last check time was not valid.' };
   }
   if (typeof raw.copilotConnected !== 'boolean') return { ok: false, error: 'Settings were not valid.' };
+  const modes = modelModes(raw.modelModes);
+  if (raw.keepInTray !== undefined && typeof raw.keepInTray !== 'boolean') return { ok: false, error: 'Settings were not valid.' };
   return {
     ok: true,
     settings: {
@@ -46,6 +70,8 @@ export function sanitizeSettings(input: unknown, limits?: FolderLimits): { ok: t
       updateChannel: raw.updateChannel,
       lastUpdateCheckAt: last,
       copilotConnected: raw.copilotConnected,
+      modelModes: modes,
+      keepInTray: raw.keepInTray === undefined ? true : raw.keepInTray,
     },
   };
 }

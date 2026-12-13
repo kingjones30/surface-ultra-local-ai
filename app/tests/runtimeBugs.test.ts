@@ -103,6 +103,8 @@ describe('validated IPC payloads', () => {
     updateChannel: 'stable' as const,
     lastUpdateCheckAt: null,
     copilotConnected: false,
+    modelModes: {},
+    keepInTray: true,
   };
 
   it('keeps a settings path that contains spaces and rejects a broken port', () => {

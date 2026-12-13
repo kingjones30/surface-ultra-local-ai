@@ -1,5 +1,6 @@
 export interface Brand { productName: string; tagline: string; accent: string; accent2: string; accent3: string; repoUrl: string; engineUrl: string; engineSha256: string }
-export interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean }
+export type ModelMode = 'swap' | 'always' | 'iced';
+export interface Settings { modelsDir: string; routerPort: number; engineDir: string; theme: 'dark' | 'light'; updateChannel: 'stable' | 'nightly'; lastUpdateCheckAt: string | null; copilotConnected: boolean; modelModes: Record<string, ModelMode>; keepInTray: boolean }
 export interface UpdateState { currentVersion: string; channel: 'stable' | 'nightly'; lastCheckedAt: string | null; status: string; availableVersion: string | null; percent?: number | null; signed: boolean | null; publisherName: string; error: string | null }
 export interface CatalogMeta { source: 'live' | 'bundled'; updatedAt: string | null }
 export interface RecipeFile { role: string; repo: string; path: string; saveAs: string; size: number; sha256: string }

@@ -213,9 +213,12 @@ class VocoderNPU:
         return y.T.reshape(-1)
 
     def close(self) -> None:
-        for m in self.mods.values():
-            m.close()
-        self.mods.clear()
+        """Frees the vocoder modules. The caller holds the NPU lock (self.lock, which __call__ runs under), so no
+        module is running; taking it here as well would deadlock."""
+        if self.mods:
+            self.dev.cuda.bind()
+        while self.mods:
+            self.mods.popitem()[1].close()
 
 
 class SupertonicTTS:
@@ -287,6 +290,14 @@ class SupertonicTTS:
         t2 = time.perf_counter()
         self.timings.update({"latent_s": round(t1 - t0, 3), "vocoder_s": round(t2 - t1, 3)})
         return wav[:wav_len]
+
+    def close(self) -> None:
+        """Frees the NPU vector-estimator and vocoder modules. They reload on the next request. Call it with the NPU
+        lock held."""
+        if self.ve_npu is not None:
+            self.ve_npu.close()
+        if self.voc_npu is not None:
+            self.voc_npu.close()
 
     def synthesize(self, text: str, voice: str = "M1", lang: str = "en", steps: int = 8, speed: float = 1.05,
                    silence: float = 0.3, max_chunk: int | None = None, seed: int | None = None) -> np.ndarray:

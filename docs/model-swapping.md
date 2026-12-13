@@ -162,7 +162,28 @@ What the numbers show:
 - **The wait.** The first reply after a switch waits for the load (the table above). Every reply after that runs at the recipe's normal speed.
 - **The prompt cache.** The cache that makes agent turns fast lives in the model's own server, so a swap drops it. The first turn after switching back re-reads the whole conversation, at the recipe's prompt speed (about 900–3,200 tok/s here). From turn 2 the cache is warm again; `.\scripts\Test-Prompt-Cache.ps1 -Model <id>` checks it.
 - **A reply that is still streaming finishes first.** Tested here: Gemma 4 31B was 6 s into a long streamed answer when a request for Gemma 4 E4B arrived. The router let the answer finish (all 1,002 chunks, normal stop at 49.8 s), then swapped, and E4B answered 14 s after that. The second request waits; nothing is cut off.
-- **Two apps on two models.** If Copilot uses one local model and another app uses a different one, every request swaps the GPU back and forth. Point both at the same model, or use Copilot's own Flint for one of them (it runs inside Copilot, not the router).
+- **Two apps on two models.** If Copilot uses one local model and another app uses a different one, every request swaps the GPU back and forth. Point both at the same model, or use Copilot's own Flint for one of them (it runs inside Copilot, not the router). Or set the model one of them uses to Always on (below).
+
+## Always on, on demand, iced
+
+The app's **Dashboard** and its **tray icon** set a mode for each downloaded model:
+
+| Mode | What the router does |
+|---|---|
+| **On demand** (the default) | Loads the model when a request names it, and replaces it when a request names another on-demand model. |
+| **Always on** | Loads the model when the router starts and keeps it loaded. Requests for it never wait for a swap. |
+| **Iced** | Leaves the model out: the router does not serve it and Copilot's model list does not show it. Thaw it to bring it back. |
+
+Every always-on model gets a slot of its own, and the on-demand models share one more slot (`--models-max` = always-on
+models + 1). Engine revision 4 never unloads an always-on model to make room, so the on-demand models only replace
+each other ([the always-on patch](building-llama-cpp.md#the-always-on-patch)). Always on is offered only when the
+always-on models and the largest on-demand model fit this PC's GPU memory together. Changing how many models are always
+on restarts the router, so the models it had loaded load again. Changing a mode while the engine is stopped keeps it
+stopped; the new mode applies when it starts.
+
+Before a model loads, the Dashboard asks the voice and search services to unload their idle models when the model
+needs more GPU memory than is free. The GPU and the NPU share one memory pool on these PCs, and those models load
+again on their next request.
 
 ## Swap by hand
 

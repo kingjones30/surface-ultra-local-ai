@@ -1,0 +1,7 @@
+.dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:8px}
+.dash-value{font-family:var(--font-display);font-size:40px;line-height:1;letter-spacing:-1.2px;font-weight:700;color:var(--text)}
+.dash-models{display:flex;flex-direction:column;gap:12px}
+.dash-model-head{display:flex;justify-content:space-between;gap:12px;align-items:center}
+.dash-models-title{margin-top:24px}
+.dash-list{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+.dash-list li{color:var(--muted-strong);font-size:14px;overflow-wrap:anywhere}

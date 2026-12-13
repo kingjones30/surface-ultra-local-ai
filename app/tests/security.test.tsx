@@ -25,6 +25,8 @@ const saved = {
   updateChannel: 'stable' as const,
   lastUpdateCheckAt: null,
   copilotConnected: false,
+  modelModes: {},
+  keepInTray: true,
 };
 
 describe('window policy', () => {

@@ -88,6 +88,42 @@ class ServerErrorTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(any(self.client.get("/health").json()["cpu_models_loaded"].values()))
 
+    def test_unload_idle_endpoint(self) -> None:
+        r = self.client.post("/admin/unload-idle", json={"idle_seconds": 0})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"unloaded": [], "idle_seconds": 0})
+        r = self.client.post("/admin/unload-idle", json={"idle_seconds": -1})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/admin/unload-idle", json={})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["idle_seconds"], server.IDLE_UNLOAD_SECONDS)
+
+    def test_lazy_unload_reloads_on_next_use(self) -> None:
+        made = []
+
+        class Fake:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        def load() -> Fake:
+            fake = Fake()
+            made.append(fake)
+            return fake
+
+        lazy = server.Lazy(load)
+        first = lazy.get()
+        self.assertTrue(lazy.loaded)
+        self.assertFalse(lazy.unload_idle(3600))  # just used: stays
+        self.assertTrue(lazy.unload_idle(0))
+        self.assertTrue(first.closed)
+        self.assertFalse(lazy.loaded)
+        second = lazy.get()
+        self.assertIsNot(second, first)
+        self.assertEqual(len(made), 2)
+
     def test_npu_model_lists_match_the_npu_build_script(self) -> None:
         text = (ROOT / "npu" / "build_service_models.py").read_text(encoding="utf-8")
         found = re.findall(r'"kind": "(embedder|reranker)", "arch": "\w+", "name": "([^"]+)"', text)

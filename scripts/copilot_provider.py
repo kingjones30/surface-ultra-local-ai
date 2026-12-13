@@ -33,14 +33,15 @@ def valid_base_url(url: str) -> bool:
     """Only this PC's router. A provider must not point Copilot at another host."""
     try:
         parts = urllib.parse.urlsplit(url)
+        port = parts.port
     except ValueError:
         return False
     if parts.scheme != "http" or parts.username or parts.password or parts.query or parts.fragment:
         return False
     host = (parts.hostname or "").lower()
-    if host not in ("127.0.0.1", "localhost") or parts.port is None:
+    if host not in ("127.0.0.1", "localhost") or port is None:
         return False
-    if not 1 <= parts.port <= 65535:
+    if not 1 <= port <= 65535:
         return False
     return parts.path.rstrip("/") in ("", "/v1")
 
@@ -231,36 +232,95 @@ def list_providers(con):
     return out
 
 
-def matching_provider_ids(cur, provider_id, name, model):
-    """Providers that match any filter that was passed. Empty filters match nothing."""
+DEFAULT_ROUTER_PORT = 9930
+
+
+def router_base_url():
+    """The router these registrations point at, found as scripts\\common.ps1 finds it: RouterPort from
+    config\\settings.example.json, then config\\settings.json, then SURFACE_ULTRA_ROUTERPORT (the app sets it for the
+    scripts it runs). 9930 when none of them is a port."""
+    value = DEFAULT_ROUTER_PORT
+    config = Path(__file__).resolve().parent.parent / "config"
+    for file in ("settings.example.json", "settings.json"):
+        try:
+            data = json.loads((config / file).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            for key, v in data.items():
+                if isinstance(key, str) and key.lower() == "routerport":
+                    value = v
+    env = os.environ.get("SURFACE_ULTRA_ROUTERPORT", "").strip()
+    if env:
+        value = env
+    try:
+        port = int(str(value).strip())
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        port = DEFAULT_ROUTER_PORT
+    return f"http://127.0.0.1:{port}/v1"
+
+
+def _router_port(url):
+    """The port of a base URL this script would write (this PC, http, /v1), else None."""
+    return urllib.parse.urlsplit(url).port if isinstance(url, str) and valid_base_url(url) else None
+
+
+def _provider_port(settings_json):
+    try:
+        settings = json.loads(settings_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    return _router_port(settings.get("baseUrl")) if isinstance(settings, dict) else None
+
+
+def matching_provider_ids(cur, provider_id, name, model, base_url=None):
+    """Providers a removal changes. Empty filters match nothing.
+
+    --id is one provider the user picked by id (the Copilot page lists every custom provider). --name and --model
+    match only this app's own registrations: custom providers whose base URL is the router at base_url (default
+    router_base_url()), with every filter passed matching. A provider the user added for another server is never
+    matched, even when it lists the same model id.
+    """
     ids = []
-
-    def add(pid):
-        if pid and pid not in ids:
-            ids.append(pid)
-
     if provider_id:
         row = cur.execute("select id from model_providers where id=?", (provider_id,)).fetchone()
         if row:
-            add(row[0])
-    if name:
-        for row in cur.execute("select id from model_providers where name=?", (name,)):
-            add(row[0])
-    if model:
-        for row in cur.execute("select provider_id from provider_models where model_id=?", (model,)):
-            add(row[0])
+            ids.append(row[0])
+    if name or model:
+        port = _router_port(base_url or router_base_url())
+        rows = cur.execute("select id, name, settings_json from model_providers where type=?", ("custom",)).fetchall()
+        for pid, pname, settings_json in rows:
+            if pid in ids or port is None or _provider_port(settings_json) != port:
+                continue
+            if name and pname != name:
+                continue
+            if model and cur.execute("select 1 from provider_models where provider_id=? and model_id=?",
+                                     (pid, model)).fetchone() is None:
+                continue
+            ids.append(pid)
     return ids
 
 
-def remove_providers(con, provider_id="", name="", model=""):
+def remove_providers(con, provider_id="", name="", model="", base_url=None):
+    """Removes what matching_provider_ids matches. With a model, only that model's row goes from this app's own
+    provider, and the provider goes too once it has no model left. --id, or --name alone, removes the whole
+    provider."""
     cur = con.cursor()
-    ids = matching_provider_ids(cur, provider_id, name, model)
+    ids = matching_provider_ids(cur, provider_id, name, model, base_url)
     removed = []
     for pid in ids:
         row = cur.execute("select name from model_providers where id=?", (pid,)).fetchone()
+        label = row[0] if row else pid
+        if model and pid != provider_id:
+            cur.execute("delete from provider_models where provider_id=? and model_id=?", (pid, model))
+            if cur.execute("select 1 from provider_models where provider_id=?", (pid,)).fetchone() is not None:
+                removed.append({"id": pid, "name": label, "model": model, "provider": False})
+                continue
         cur.execute("delete from provider_models where provider_id=?", (pid,))
         cur.execute("delete from model_providers where id=?", (pid,))
-        removed.append({"id": pid, "name": row[0] if row else pid})
+        removed.append({"id": pid, "name": label, "provider": True})
     return removed
 
 
@@ -269,16 +329,19 @@ def main():
     ap.add_argument("--name", help="provider name shown in Copilot")
     ap.add_argument("--model", help="model id the router knows (a recipe id)")
     ap.add_argument("--display", help="model display name")
-    ap.add_argument("--base-url", default="http://127.0.0.1:9930/v1")
+    ap.add_argument("--base-url", default=None,
+                    help="the router, http://127.0.0.1:<port>/v1 (default: RouterPort from the settings, else 9930)")
     ap.add_argument("--max-prompt", type=int, default=122880)
     ap.add_argument("--max-output", type=int, default=8192)
     ap.add_argument("--vision", action="store_true")
     ap.add_argument("--list", action="store_true", help="print custom providers as JSON and change nothing")
-    ap.add_argument("--remove", action="store_true", help="remove providers matching --id, --name, or --model")
+    ap.add_argument("--remove", action="store_true",
+                    help="remove the provider --id, or this app's own registration matching --name and --model")
     ap.add_argument("--id", default="", help="provider id to remove")
     ap.add_argument("--db", default=str(Path.home() / ".copilot" / "data.db"),
                     help="path to the Copilot app database")
     a = ap.parse_args()
+    base_url = a.base_url or router_base_url()
 
     db = Path(a.db)
     if not valid_db_path(str(db)):
@@ -324,9 +387,12 @@ def main():
         if a.model and not _RECIPE_ID.fullmatch(a.model):
             print("The model id is not valid.", file=sys.stderr)
             return 1
+        if not valid_base_url(base_url):
+            print("The base URL must be http://127.0.0.1:<port>/v1 or http://localhost:<port>/v1.", file=sys.stderr)
+            return 1
         con = sqlite3.connect(db)
         try:
-            ids = matching_provider_ids(con.cursor(), a.id, a.name or "", a.model or "")
+            ids = matching_provider_ids(con.cursor(), a.id, a.name or "", a.model or "", base_url)
         finally:
             con.close()
         if not ids:
@@ -335,12 +401,16 @@ def main():
         backup = backup_database(db)
         con = sqlite3.connect(db)
         try:
-            removed = remove_providers(con, a.id, a.name or "", a.model or "")
+            removed = remove_providers(con, a.id, a.name or "", a.model or "", base_url)
             con.commit()
         finally:
             con.close()
-        names = ", ".join(item["name"] for item in removed)
-        print(f"removed {len(removed)} provider(s): {names}; backup {backup.name}")
+        gone = [item["name"] for item in removed if item["provider"]]
+        kept = [item["name"] for item in removed if not item["provider"]]
+        parts = [f"removed {len(gone)} provider(s): {', '.join(gone)}"] if gone else []
+        if kept:
+            parts.append(f"removed model {a.model} from {', '.join(kept)}")
+        print(f"{'; '.join(parts)}; backup {backup.name}")
         return 0
 
     if not a.name or not a.model or not a.display:
@@ -352,7 +422,7 @@ def main():
     if not _RECIPE_ID.fullmatch(a.model):
         print("The model id is not valid.", file=sys.stderr)
         return 1
-    if not valid_base_url(a.base_url):
+    if not valid_base_url(base_url):
         print("The base URL must be http://127.0.0.1:<port>/v1 or http://localhost:<port>/v1.", file=sys.stderr)
         return 1
     if not 1 <= a.max_prompt <= 1_048_576 or not 1 <= a.max_output <= 131_072:
@@ -366,7 +436,7 @@ def main():
     con = sqlite3.connect(db)
     cur = con.cursor()
     settings = json.dumps(
-        {"baseUrl": a.base_url, "wireApi": "completions", "authKind": "none", "headersJson": "{}"},
+        {"baseUrl": base_url, "wireApi": "completions", "authKind": "none", "headersJson": "{}"},
         separators=(",", ":"),
     )
     row = cur.execute("select id from model_providers where name=?", (a.name,)).fetchone()
@@ -390,7 +460,7 @@ def main():
     )
     con.commit()
     con.close()
-    print(f"{'updated' if row else 'added'} provider {a.name!r} ({pid}) -> {a.base_url} "
+    print(f"{'updated' if row else 'added'} provider {a.name!r} ({pid}) -> {base_url} "
           f"model {a.model}; backup {backup.name}")
     return 0
 

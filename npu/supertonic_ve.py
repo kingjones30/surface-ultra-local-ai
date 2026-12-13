@@ -456,7 +456,13 @@ class VectorEstimatorNPU:
             return freed
 
     def close(self) -> None:
-        for mods in self.mods.values():
-            for mod in mods:
-                mod.close()
-        self.mods.clear()
+        """Frees every bucket that no request has pinned. The caller holds the NPU lock (self.lock, which step()
+        runs under); taking it here as well would deadlock."""
+        with self._mu:
+            for key in list(self.mods):
+                if self.pins.get(key, 0) > 0:
+                    continue
+                self.dev.cuda.bind()
+                for mod in self.mods.pop(key):
+                    mod.close()
+                self._ctx_id = None

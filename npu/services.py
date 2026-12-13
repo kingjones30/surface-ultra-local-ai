@@ -57,6 +57,18 @@ class _Buckets:
             self.last_used[T] = time.monotonic()
             return self.chains[T]
 
+    def unload_all(self) -> list[int]:
+        """Frees every loaded bucket that no request has pinned. Buckets reload on next use."""
+        with self._mu:
+            freed = []
+            for T in sorted(self.chains):
+                if self.pins.get(T, 0) > 0:
+                    continue
+                self.dev.cuda.bind()
+                self.chains.pop(T).close()
+                freed.append(T)
+            return freed
+
     def unload_idle(self, max_idle_s: float, keep_smallest: bool = False) -> list[int]:
         """Frees buckets unused for max_idle_s. A pinned bucket stays, even if its checkout was long ago."""
         with self._mu:
@@ -232,6 +244,17 @@ class NpuServices:
                         freed = m.b.unload_idle(self.idle_s, keep_smallest=is_default)
                     if freed:
                         print(f"NPU: unloaded idle {Path(m.entry['weights']).name} buckets {freed}", flush=True)
+
+    def unload_idle(self, max_idle_s: float) -> dict[str, list[int]]:
+        """Frees buckets idle for max_idle_s (0 frees every unpinned bucket). Returns freed buckets per model."""
+        out: dict[str, list[int]] = {}
+        with self.lock:
+            for models in (self.embedders, self.rerankers):
+                for name, m in models.items():
+                    freed = m.b.unload_idle(max_idle_s) if max_idle_s > 0 else m.b.unload_all()
+                    if freed:
+                        out[name] = freed
+        return out
 
     def status(self) -> dict:
         """Copy bucket keys under the locks. Iterating the live dict races the idle-unload thread."""

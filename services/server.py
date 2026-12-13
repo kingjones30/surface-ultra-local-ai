@@ -20,7 +20,13 @@ OpenAI-style endpoints (default http://127.0.0.1:9940):
   POST /v1/audio/transcriptions  multipart: file=<audio>, model=?, response_format=json|text
   POST /v1/audio/speech          {"input": str, "model": ?, "voice": "af_heart", "speed": 1.0, "lang": ?,
                                   "response_format": "wav"}
+  POST /admin/unload-idle        {"idle_seconds": 0} frees loaded models idle that long (0 = all that no request
+                                  is using); they reload on their next request. The model router sends it before a
+                                  load that needs the shared GPU/NPU memory. AI_SERVICES_IDLE_UNLOAD_SECONDS does the
+                                  same on a timer while the server runs; it is off by default (0), because a reload
+                                  can take minutes.
 """
+import contextlib
 import io
 import os
 import sys
@@ -91,23 +97,71 @@ def make_session(path: str) -> ort.InferenceSession:
 
 
 class Lazy:
-    """Loads a model on first use (thread-safe) and records how long loading took."""
+    """Loads a model on first use (thread-safe) and records how long loading took. Requests take the model with
+    use(), which counts them: unload() leaves a model alone while a request is using it. close_lock, when given,
+    returns the lock the model's close() must run under (the NPU lock for models with NPU modules)."""
 
-    def __init__(self, loader):
+    def __init__(self, loader, close_lock=None):
         self._loader, self._lock, self._obj, self.load_seconds = loader, threading.Lock(), None, None
+        self._close_lock = close_lock or contextlib.nullcontext
+        self._users = 0
+        self.last_used = time.monotonic()
+
+    def _load_locked(self):
+        obj = self._obj
+        if obj is None:
+            t = time.perf_counter()
+            obj = self._obj = self._loader()
+            self.load_seconds = round(time.perf_counter() - t, 2)
+        return obj
 
     def get(self):
-        if self._obj is None:
+        obj = self._obj  # one read: a concurrent unload() must not turn the answer into None
+        if obj is None:
             with self._lock:
-                if self._obj is None:
-                    t = time.perf_counter()
-                    self._obj = self._loader()
-                    self.load_seconds = round(time.perf_counter() - t, 2)
-        return self._obj
+                obj = self._load_locked()
+        self.last_used = time.monotonic()
+        return obj
+
+    @contextlib.contextmanager
+    def use(self):
+        """The model for the length of a request. unload() does not close it until the block ends."""
+        with self._lock:
+            obj = self._load_locked()
+            self._users += 1
+        try:
+            yield obj
+        finally:
+            with self._lock:
+                self._users -= 1
+                self.last_used = time.monotonic()
 
     @property
     def loaded(self):
         return self._obj is not None
+
+    def unload(self) -> bool:
+        """Frees the loaded model unless a request is using it. The next use loads it again. True when something
+        was freed."""
+        with self._lock:
+            obj = self._obj
+            if obj is None or self._users:
+                return False
+            self._obj = None
+        close = getattr(obj, "close", None)
+        if callable(close):
+            try:
+                with self._close_lock():
+                    close()
+            except Exception:  # noqa: BLE001 - freeing the reference below is the part that matters
+                pass
+        return True
+
+    def unload_idle(self, idle_seconds: float) -> bool:
+        """Unloads when no request is using the model and it has not been used for idle_seconds."""
+        if self._obj is None or self._users or time.monotonic() - self.last_used < idle_seconds:
+            return False
+        return self.unload()
 
 
 class ModelNotDownloaded(Exception):
@@ -207,24 +261,24 @@ def embed_texts(texts: list[str], model: str | None = None, input_type: str = "d
 
 
 def embed_texts_cpu(texts: list[str]) -> np.ndarray:
-    sess, tok, past = EMBED.get()
-    out = []
-    for start in range(0, len(texts), 16):
-        encs = tok.encode_batch(texts[start:start + 16])
-        n, width = len(encs), max(len(e.ids) for e in encs)
-        ids = np.zeros((n, width), dtype=np.int64)  # right padding; causal attention keeps real tokens unaffected
-        mask = np.zeros((n, width), dtype=np.int64)
-        for i, e in enumerate(encs):
-            ids[i, :len(e.ids)] = e.ids
-            mask[i, :len(e.ids)] = 1
-        pos = np.clip(np.cumsum(mask, axis=1) - 1, 0, None)
-        feed = {"input_ids": ids, "attention_mask": mask, "position_ids": pos}
-        for p in past:  # empty KV cache: [batch, kv_heads, 0, head_dim]
-            feed[p.name] = np.zeros((n, p.shape[1], 0, p.shape[3]), dtype=np.float32)
-        hidden = sess.run(["last_hidden_state"], feed)[0]
-        last = mask.sum(axis=1) - 1
-        vec = hidden[np.arange(n), last]
-        out.append(vec / np.linalg.norm(vec, axis=1, keepdims=True))
+    with EMBED.use() as (sess, tok, past):
+        out = []
+        for start in range(0, len(texts), 16):
+            encs = tok.encode_batch(texts[start:start + 16])
+            n, width = len(encs), max(len(e.ids) for e in encs)
+            ids = np.zeros((n, width), dtype=np.int64)  # right padding; causal attention keeps real tokens unaffected
+            mask = np.zeros((n, width), dtype=np.int64)
+            for i, e in enumerate(encs):
+                ids[i, :len(e.ids)] = e.ids
+                mask[i, :len(e.ids)] = 1
+            pos = np.clip(np.cumsum(mask, axis=1) - 1, 0, None)
+            feed = {"input_ids": ids, "attention_mask": mask, "position_ids": pos}
+            for p in past:  # empty KV cache: [batch, kv_heads, 0, head_dim]
+                feed[p.name] = np.zeros((n, p.shape[1], 0, p.shape[3]), dtype=np.float32)
+            hidden = sess.run(["last_hidden_state"], feed)[0]
+            last = mask.sum(axis=1) - 1
+            vec = hidden[np.arange(n), last]
+            out.append(vec / np.linalg.norm(vec, axis=1, keepdims=True))
     return np.concatenate(out)
 
 
@@ -266,14 +320,14 @@ def rerank_scores(query: str, docs: list[str], model: str | None = None) -> tupl
 
 
 def rerank_scores_cpu(query: str, docs: list[str]) -> list[float]:
-    sess, tok = RERANK.get()
-    scores = []
-    for start in range(0, len(docs), 16):
-        encs = tok.encode_batch([(query, d) for d in docs[start:start + 16]])
-        ids = np.array([e.ids for e in encs], dtype=np.int64)
-        mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
-        logits = sess.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0][:, 0]
-        scores.extend((1 / (1 + np.exp(-logits))).tolist())
+    with RERANK.use() as (sess, tok):
+        scores = []
+        for start in range(0, len(docs), 16):
+            encs = tok.encode_batch([(query, d) for d in docs[start:start + 16]])
+            ids = np.array([e.ids for e in encs], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
+            logits = sess.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0][:, 0]
+            scores.extend((1 / (1 + np.exp(-logits))).tolist())
     return scores
 
 
@@ -324,26 +378,26 @@ SUPERTONIC_VOICES = {f"{g}{i}" for g in "MF" for i in range(1, 6)}
 SUPERTONIC_LANGS = {"en-us": "en", "en-gb": "en", "pt-br": "pt", "es-419": "es"}
 
 
+NPU_IDLE_UNLOAD_SECONDS = float(os.environ.get("NPU_IDLE_UNLOAD_SECONDS", "600"))
+
+
+def _npu_lock():
+    """The NPU lock when the NPU is open. Closing NPU modules while another request runs a chain crashes the device."""
+    npu = NPU._obj
+    return npu.lock if npu is not None else contextlib.nullcontext()
+
+
 def _load_asr_npu():
     npu = NPU.get()
     if npu is None or not os.path.isdir(GRANITE_DIR):
         return None
     from npu.granite_speech import GraniteSpeechNPU  # noqa: PLC0415
     asr = GraniteSpeechNPU(GRANITE_DIR, npu.dev, log=lambda m: print(m, flush=True))
-    idle = float(os.environ.get("NPU_IDLE_UNLOAD_SECONDS", "600"))
-    if idle > 0:  # its length buckets are ~1 GB each: keep the 10 s one, free the others when idle
-        def unloader():
-            while True:
-                time.sleep(60)
-                with npu.lock:
-                    freed = asr.unload_idle(idle)
-                if freed:
-                    print(f"NPU: unloaded idle {GRANITE_MODEL} buckets {freed}", flush=True)
-        threading.Thread(target=unloader, daemon=True, name="granite-idle-unload").start()
+    _start_speech_unloader()
     return asr
 
 
-ASR_NPU = Lazy(_load_asr_npu)
+ASR_NPU = Lazy(_load_asr_npu, close_lock=_npu_lock)
 
 
 def _load_supertonic():
@@ -355,20 +409,51 @@ def _load_supertonic():
     from npu.supertonic_tts import SupertonicTTS  # noqa: PLC0415
     tts = SupertonicTTS(SUPERTONIC_DIR, dev=npu.dev if npu else None, vocoder="npu" if npu else "cpu",
                         threads=THREADS, log=lambda m: print(m, flush=True), lock=npu.lock if npu else None)
-    idle = float(os.environ.get("NPU_IDLE_UNLOAD_SECONDS", "600"))
-    if npu is not None and tts.ve_npu is not None and idle > 0:  # ~300 MB per length bucket: free unused ones
-        def unloader():
-            while True:
-                time.sleep(60)
-                with npu.lock:
-                    freed = tts.ve_npu.unload_idle(idle)
-                if freed:
-                    print(f"NPU: unloaded idle {SUPERTONIC_MODEL} buckets {freed}", flush=True)
-        threading.Thread(target=unloader, daemon=True, name="supertonic-idle-unload").start()
+    if npu is not None and tts.ve_npu is not None:
+        _start_speech_unloader()
     return tts
 
 
-TTS_ST = Lazy(_load_supertonic)
+TTS_ST = Lazy(_load_supertonic, close_lock=_npu_lock)
+
+
+def unload_idle_speech_buckets(idle: float) -> dict[str, list]:
+    """Frees length buckets of the NPU speech models unused for idle seconds: Granite's are ~1 GB each (it keeps the
+    10 s one), Supertonic's vector estimator ~300 MB each. Reads the current models on every call, so a model that
+    was unloaded and loaded again is handled and the old one is not kept alive."""
+    npu = NPU._obj
+    out: dict[str, list] = {}
+    if npu is None:
+        return out
+    asr, tts = ASR_NPU._obj, TTS_ST._obj
+    ve = tts.ve_npu if tts is not None else None
+    for name, model in ((GRANITE_MODEL, asr), (SUPERTONIC_MODEL, ve)):
+        if model is not None:
+            with npu.lock:
+                freed = model.unload_idle(idle)
+            if freed:
+                out[name] = freed
+    return out
+
+
+def _speech_unload_loop() -> None:
+    while True:
+        time.sleep(60)
+        for name, freed in unload_idle_speech_buckets(NPU_IDLE_UNLOAD_SECONDS).items():
+            print(f"NPU: unloaded idle {name} buckets {freed}", flush=True)
+
+
+_speech_unloader: threading.Thread | None = None
+_speech_unloader_mu = threading.Lock()
+
+
+def _start_speech_unloader() -> None:
+    """Starts the one bucket unloader of the process. Loading a model again does not start another."""
+    global _speech_unloader
+    with _speech_unloader_mu:
+        if _speech_unloader is None and NPU_IDLE_UNLOAD_SECONDS > 0:
+            _speech_unloader = threading.Thread(target=_speech_unload_loop, daemon=True, name="npu-speech-idle-unload")
+            _speech_unloader.start()
 
 # ---------- HTTP API ----------
 app = FastAPI(title="Local AI services (NPU + CPU)")
@@ -416,6 +501,56 @@ def health():
                                                "loaded_buckets_s": [round(b * 0.02, 2) for b in asr.loaded_keys()] if asr else None},
                                SUPERTONIC_MODEL: {"loaded": TTS_ST.loaded}}},
             "cpu_models_loaded": {k: v.loaded for k, v in MODELS.items()}}
+
+
+# Off by default: the router asks for an unload when it needs the memory, and a timed one would drop warm models
+# that take minutes to load again.
+IDLE_UNLOAD_SECONDS = float(os.environ.get("AI_SERVICES_IDLE_UNLOAD_SECONDS", "0"))
+
+
+def unload_idle_models(idle_seconds: float) -> list[str]:
+    """Frees every loaded model that has been idle for idle_seconds (0 frees all of them).
+
+    The GPU and NPU share one memory pool on this PC, so the model router asks for
+    this before it loads a model that needs the room. Everything here reloads on
+    its next request: CPU models through their Lazy, NPU buckets through theirs.
+    A model or bucket that a request is using stays loaded.
+    Returns the names of the models that were freed.
+    """
+    freed: list[str] = []
+    for name, lazy in MODELS.items():
+        if lazy.unload_idle(idle_seconds):
+            freed.append(name)
+    for name, (_kind, _dev, lazy) in SPEECH_MODELS.items():
+        if lazy.unload_idle(idle_seconds):
+            freed.append(name)
+    npu = NPU._obj
+    if npu is not None:
+        for name in npu.unload_idle(idle_seconds):
+            if name not in freed:
+                freed.append(name)
+    return freed
+
+
+def _idle_sweeper() -> None:
+    while True:
+        time.sleep(30)
+        if IDLE_UNLOAD_SECONDS > 0:
+            freed = unload_idle_models(IDLE_UNLOAD_SECONDS)
+            if freed:
+                print(f"services: unloaded idle models {freed}", flush=True)
+
+
+class UnloadIdleRequest(BaseModel):
+    idle_seconds: float | None = None  # default: AI_SERVICES_IDLE_UNLOAD_SECONDS (0); 0 frees every model not in use
+
+
+@app.post("/admin/unload-idle")
+def unload_idle(req: UnloadIdleRequest | None = None):
+    idle = IDLE_UNLOAD_SECONDS if req is None or req.idle_seconds is None else req.idle_seconds
+    if not (0 <= idle <= 86400):
+        raise HTTPException(400, "idle_seconds must be between 0 and 86400")
+    return {"unloaded": unload_idle_models(idle), "idle_seconds": idle}
 
 
 @app.get("/v1/models")
@@ -506,17 +641,18 @@ def rerank(req: RerankRequest):
 def transcribe(audio: np.ndarray, model: str | None) -> tuple[str, str, str]:
     """Granite on the NPU by default (Parakeet on the CPU without the NPU, or when asked for). -> (text, model, backend)"""
     if model in (None, "", "whisper-1", GRANITE_MODEL):
-        asr = ASR_NPU.get()
-        if asr is not None:
-            from npu.dla import keep_awake  # noqa: PLC0415
-            with NPU.get().lock, keep_awake():
-                return asr.transcribe(audio), GRANITE_MODEL, "npu"
+        with ASR_NPU.use() as asr:
+            if asr is not None:
+                from npu.dla import keep_awake  # noqa: PLC0415
+                with NPU.get().lock, keep_awake():
+                    return asr.transcribe(audio), GRANITE_MODEL, "npu"
         if model == GRANITE_MODEL:
             raise HTTPException(503, f"{GRANITE_MODEL} runs only on the NPU, which is unavailable")
         model = CPU_ASR_MODEL
     if model != CPU_ASR_MODEL:
         raise HTTPException(400, f"unknown speech-to-text model {model!r}; use {GRANITE_MODEL} or {CPU_ASR_MODEL}")
-    return ASR.get().recognize(audio, sample_rate=16000), CPU_ASR_MODEL, "cpu"
+    with ASR.use() as asr:
+        return asr.recognize(audio, sample_rate=16000), CPU_ASR_MODEL, "cpu"
 
 
 async def _read_upload(file: UploadFile, limit: int) -> bytes:
@@ -592,27 +728,27 @@ def speech(req: SpeechRequest):
         model = CPU_TTS_MODEL if (req.voice and req.voice not in SUPERTONIC_VOICES) else TTS_DEFAULT
     t = time.perf_counter()
     if model == SUPERTONIC_MODEL:
-        tts = TTS_ST.get()
-        voice = req.voice or "M1"
-        if voice not in tts.a.voices():
-            raise HTTPException(400, f"unknown voice {voice!r} for {model}; see /v1/audio/voices?model={model}")
-        lang = (req.lang or "en").lower()
-        lang = SUPERTONIC_LANGS.get(lang, lang.split("-")[0])
-        from supertonic.config import AVAILABLE_LANGUAGES  # noqa: PLC0415
-        if lang not in AVAILABLE_LANGUAGES:
-            raise HTTPException(400, f"unsupported language {lang!r} for {model}: {', '.join(AVAILABLE_LANGUAGES)}")
-        speed = req.speed or 1.05
-        if not 0.7 <= speed <= 2.0:
-            raise HTTPException(400, "speed must be between 0.7 and 2.0 for supertonic-3")
-        samples, sr = tts.synthesize(req.input, voice=voice, lang=lang, steps=req.steps or 8, speed=speed), tts.a.sr
-        backend = "npu+cpu" if tts.voc_npu is not None else "cpu"
+        with TTS_ST.use() as tts:
+            voice = req.voice or "M1"
+            if voice not in tts.a.voices():
+                raise HTTPException(400, f"unknown voice {voice!r} for {model}; see /v1/audio/voices?model={model}")
+            lang = (req.lang or "en").lower()
+            lang = SUPERTONIC_LANGS.get(lang, lang.split("-")[0])
+            from supertonic.config import AVAILABLE_LANGUAGES  # noqa: PLC0415
+            if lang not in AVAILABLE_LANGUAGES:
+                raise HTTPException(400, f"unsupported language {lang!r} for {model}: {', '.join(AVAILABLE_LANGUAGES)}")
+            speed = req.speed or 1.05
+            if not 0.7 <= speed <= 2.0:
+                raise HTTPException(400, "speed must be between 0.7 and 2.0 for supertonic-3")
+            samples, sr = tts.synthesize(req.input, voice=voice, lang=lang, steps=req.steps or 8, speed=speed), tts.a.sr
+            backend = "npu+cpu" if tts.voc_npu is not None else "cpu"
     elif model == CPU_TTS_MODEL:
-        tts = TTS.get()
-        voice = req.voice or "af_heart"
-        if voice not in tts.get_voices():
-            raise HTTPException(400, f"unknown voice {voice!r}; see /v1/audio/voices")
-        samples, sr = tts.create(req.input, voice=voice, speed=req.speed or 1.0, lang=req.lang or "en-us")
-        backend = "cpu"
+        with TTS.use() as tts:
+            voice = req.voice or "af_heart"
+            if voice not in tts.get_voices():
+                raise HTTPException(400, f"unknown voice {voice!r}; see /v1/audio/voices")
+            samples, sr = tts.create(req.input, voice=voice, speed=req.speed or 1.0, lang=req.lang or "en-us")
+            backend = "cpu"
     else:
         raise HTTPException(400, f"unknown text-to-speech model {model!r}; use {CPU_TTS_MODEL} or {SUPERTONIC_MODEL}")
     fmt = (req.response_format or "wav").lower()
@@ -635,6 +771,8 @@ def voices(model: str | None = None):
 if __name__ == "__main__":
     import uvicorn
     print(f"power throttling opt-out: {opt_out_of_power_throttling()}", flush=True)
+    if IDLE_UNLOAD_SECONDS > 0:
+        threading.Thread(target=_idle_sweeper, daemon=True, name="services-idle-unload").start()
     if os.environ.get("AI_SERVICES_PRELOAD", "1") == "1":
         npu = NPU.get()
         if npu is not None:

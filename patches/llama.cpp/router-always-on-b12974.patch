@@ -1,0 +1,17 @@
+diff --git a/tools/server/server-models-sched.cpp b/tools/server/server-models-sched.cpp
+index 08c1c4c..47980b0 100644
+--- a/tools/server/server-models-sched.cpp
++++ b/tools/server/server-models-sched.cpp
+@@ -101,6 +101,12 @@ std::string server_models_sched::pick_victim(std::unique_lock<std::mutex> & lk)
+         if (models.stopping_models.count(m.first) || find(m.first)) {
+             continue;
+         }
++        // an always-on model (load-on-startup in its preset) is never pushed out to make room for another;
++        // --models-max must leave a slot for the models that come and go
++        std::string always_on;
++        if (m.second.meta.preset.get_option(COMMON_ARG_PRESET_LOAD_ON_STARTUP, always_on) && common_arg_utils::is_truthy(always_on)) {
++            continue;
++        }
+         if (victim.empty() || m.second.meta.last_used < victim_last_used) {
+             victim           = m.first;
+             victim_last_used = m.second.meta.last_used;
