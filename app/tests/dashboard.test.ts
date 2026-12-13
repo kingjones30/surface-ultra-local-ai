@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  analyticsFromMetrics, buildTrayMenu, checkAlwaysFit, gpuBudgetFrom, modeOf, modelsMaxFor, needGB,
+  analyticsFromMetrics, analyticsFromModelMetrics, buildTrayMenu, checkAlwaysFit, gpuBudgetFrom, lastRouterLogError, modeOf, modelsMaxFor, needGB,
   parsePrometheus, parseRouterModelStates, planLoad, togetherCombo, tokensPerSecFromSlots,
   type FitRecipeLike,
 } from '../electron/features/dashboard/logic';
@@ -148,6 +148,29 @@ describe('router parsers', () => {
     expect(out.a.requests).toBe(7);
     expect(out.b.tokensPerSec).toBe(42.5);
     expect(out.c).toEqual({ requests: null, tokensPerSec: null, lastUsedAt: null });
+  });
+
+  it('reads a failed load from the failed flag and the router log', () => {
+    const states = parseRouterModelStates({ data: [{ id: 'x', status: { value: 'unloaded', failed: true, exit_code: 1 } }] });
+    expect(states).toEqual([{ id: 'x', state: 'failed', error: 'The model process exited with code 1.' }]);
+    const log = '1.0 I srv load: ok\n4.22 I srv run: instance name=x exited with status 1\n5.0 I srv load: x again';
+    expect(lastRouterLogError(log, 'x')).toMatch(/exited with status 1/);
+    expect(lastRouterLogError(log, 'y')).toBeNull();
+  });
+
+  it('derives speed from one model\'s own metrics counters', () => {
+    const text = [
+      'llamacpp:prompt_tokens_total 28',
+      'llamacpp:tokens_predicted_total 16',
+      'llamacpp:tokens_predicted_seconds_total 0.173635',
+      'llamacpp:predicted_tokens_seconds 0',
+      'llamacpp:requests_processing 0',
+    ].join('\n');
+    const out = analyticsFromModelMetrics(text);
+    expect(out.tokensPerSec).toBe(92.1);
+    expect(out.requests).toBeNull();
+    expect(out.lastUsedAt).toBeNull();
+    expect(analyticsFromModelMetrics('llamacpp:tokens_predicted_total 0').tokensPerSec).toBeNull();
   });
 
   it('reads the generating slot speed and nothing when idle', () => {

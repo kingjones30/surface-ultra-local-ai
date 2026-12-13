@@ -71,7 +71,8 @@ if ($needStart) {
     # (it can load models). Desktop apps call it directly, which CORS does not affect.
     # --no-cors-credentials: no cookies or auth headers cross origins (the router uses none).
     # --no-slots: /slots would show the text of every conversation in the router's slots; nothing here uses it.
-    $routerArgs = @('--host', $settings.ListenAddress, '--port', "$($settings.RouterPort)", '--models-preset', $settings.PresetPath, '--models-max', "$modelsMax", '--cors-origins', 'localhost', '--no-cors-credentials', '--no-slots')
+    # --metrics: per-model token counters at /metrics?model=<id>, which the Dashboard reads. Counts only, no text.
+    $routerArgs = @('--host', $settings.ListenAddress, '--port', "$($settings.RouterPort)", '--models-preset', $settings.PresetPath, '--models-max', "$modelsMax", '--cors-origins', 'localhost', '--no-cors-credentials', '--no-slots', '--metrics')
     Write-Host "Starting the local model router on $($settings.ListenAddress):$($settings.RouterPort) ..."
     # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
     $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru

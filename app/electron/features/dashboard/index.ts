@@ -10,7 +10,7 @@ import { routerMemory } from '../monitor/index';
 import { runCaptured } from '../monitor/proc';
 import { readEngineVersion } from '../models/settings';
 import {
-  analyticsFromMetrics, checkAlwaysFit, gpuBudgetFrom, modeOf, modelsMaxFor, needGB, parseRouterModelStates,
+  analyticsFromModelMetrics, checkAlwaysFit, gpuBudgetFrom, lastRouterLogError, modeOf, modelsMaxFor, needGB, parseRouterModelStates,
   planLoad, togetherCombo, tokensPerSecFromSlots,
   type FitRecipeLike, type GpuBudget, type ModelAnalytics, type ModelMode,
 } from './logic';
@@ -117,10 +117,7 @@ function downloadedIds(ctx: Host): Set<string> {
 
 function routerLogError(repoRoot: string, id: string): string | null {
   try {
-    const text = fs.readFileSync(path.join(repoRoot, 'logs', 'local-models.log'), 'utf8');
-    const lines = text.split(/\r?\n/).filter((line) => line.includes(id) && /fail|error/i.test(line));
-    const last = lines[lines.length - 1]?.trim();
-    return last ? last.slice(0, 300) : null;
+    return lastRouterLogError(fs.readFileSync(path.join(repoRoot, 'logs', 'local-models.log'), 'utf8'), id);
   } catch { return null; }
 }
 
@@ -130,11 +127,10 @@ export async function dashboardSnapshot(ctx: Host): Promise<DashboardSnapshot> {
   const settings = ctx.loadSettings();
   writeModesFile(ctx.repoRoot(), settings.modelModes);
   const port = settings.routerPort;
-  const [gpu, health, modelsRes, metricsRes, slotsRes, version, servicesHealth] = await Promise.all([
+  const [gpu, health, modelsRes, slotsRes, version, servicesHealth] = await Promise.all([
     readGpu(),
     requestJson('GET', port, '/health', undefined, 4000),
     requestJson('GET', port, '/models', undefined, 4000),
-    requestJson('GET', port, '/metrics', undefined, 4000),
     requestJson('GET', port, '/slots', undefined, 4000),
     readEngineVersion(settings.engineDir),
     ctx.servicesHealth().catch(() => ({ running: false, error: 'The services did not answer.', raw: null })),
@@ -146,13 +142,26 @@ export async function dashboardSnapshot(ctx: Host): Promise<DashboardSnapshot> {
   const downloaded = downloadedIds(ctx);
   const recipes = (ctx.catalogRecipes() as RecipeLike[]).filter((r) => downloaded.has(r.id));
 
-  const metricsOk = !!metricsRes && metricsRes.status === 200 && metricsRes.text.trim().length > 0;
+  // Router mode serves metrics per model instance at /metrics?model=<id>; an
+  // engine started before --metrics was added refuses them, and then the page
+  // says so instead of estimating. /slots stays off (it would show prompt text).
   const slotsOk = !!slotsRes && slotsRes.status === 200 && Array.isArray(slotsRes.json);
-  const analyticsNote = metricsOk || slotsOk
-    ? null
-    : 'This engine was started without --metrics and with --no-slots, so it serves no request or speed numbers. Nothing is estimated.';
-  const fromMetrics = metricsOk ? analyticsFromMetrics(metricsRes.text, recipes.map((r) => r.id)) : {};
   const slotsSpeed = slotsOk ? tokensPerSecFromSlots(slotsRes.json) : null;
+  const perModel = new Map<string, ModelAnalytics>();
+  let anyMetrics = false;
+  if (running) {
+    await Promise.all(recipes.map(async (recipe) => {
+      if (modeOf(settings.modelModes, recipe.id) === 'iced') return;
+      const res = await requestJson('GET', port, `/metrics?model=${encodeURIComponent(recipe.id)}`, undefined, 4000);
+      if (res && res.status === 200 && res.text.includes('llamacpp:')) {
+        anyMetrics = true;
+        perModel.set(recipe.id, analyticsFromModelMetrics(res.text));
+      }
+    }));
+  }
+  const analyticsNote = anyMetrics || slotsOk
+    ? 'The engine serves token counters per model, but no request count and no last-used time, so those two stay empty.'
+    : 'This engine was started without --metrics and with --no-slots, so it serves no request or speed numbers. Nothing is estimated.';
   const loadedIds = states.filter((s) => s.state === 'loaded' || s.state === 'sleeping').map((s) => s.id);
 
   const routerMem = running ? await routerMemory(ctx.repoRoot()) : { bytes: null, reason: null };
@@ -172,7 +181,7 @@ export async function dashboardSnapshot(ctx: Host): Promise<DashboardSnapshot> {
     const state = stateById.get(recipe.id);
     const routerState = mode === 'iced' ? 'iced' : (state?.state ?? null);
     const loaded = !!state && (state.state === 'loaded' || state.state === 'sleeping');
-    const analytics: ModelAnalytics = { ...(fromMetrics[recipe.id] ?? { requests: null, tokensPerSec: null, lastUsedAt: null }) };
+    const analytics: ModelAnalytics = { ...(perModel.get(recipe.id) ?? { requests: null, tokensPerSec: null, lastUsedAt: null }) };
     if (loaded && slotsSpeed !== null) analytics.tokensPerSec = slotsSpeed;
     const fit = needGB(recipe, budget?.budgetGB ?? null);
     return {
@@ -234,19 +243,27 @@ export async function dashboardLoad(ctx: Host, id: unknown): Promise<{ ok: boole
     notes.push(freed ? 'The AI services unloaded their idle models; they reload on their next request.' : 'The AI services did not answer the unload request.');
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  const res = await requestJson('POST', settings.routerPort, '/models/load', { model: id }, 300000);
+  const res = await requestJson('POST', settings.routerPort, '/models/load', { model: id }, 60000);
   if (!res || res.status < 200 || res.status >= 300) {
     const detail = `${id} did not load (the router answered ${res ? `HTTP ${res.status}` : 'nothing'}).`;
     lastLoadErrors.set(id, detail);
     return { ok: false, detail: [...notes, detail].join(' ') };
   }
-  const after = await requestJson('GET', settings.routerPort, '/models', undefined, 8000);
-  const state = parseRouterModelStates(after?.json).find((s) => s.id === id);
+  // The router loads in the background: the POST only accepts the request, so poll
+  // the model's state until it settles (loaded, or failed with the router's error).
+  let state: ReturnType<typeof parseRouterModelStates>[number] | undefined;
+  const deadline = Date.now() + 300000;
+  while (Date.now() < deadline) {
+    const after = await requestJson('GET', settings.routerPort, '/models', undefined, 8000);
+    state = parseRouterModelStates(after?.json).find((s) => s.id === id);
+    if (state && (state.state === 'loaded' || state.state === 'sleeping' || state.state === 'failed')) break;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
   if (state && (state.state === 'loaded' || state.state === 'sleeping')) {
     lastLoadErrors.delete(id);
     return { ok: true, detail: [...notes, `${id} is loaded.`].join(' ') };
   }
-  const detail = state?.error || `${id} did not reach the loaded state (state: ${state?.state ?? 'unknown'}).`;
+  const detail = state?.error || routerLogError(ctx.repoRoot(), id) || `${id} did not reach the loaded state (state: ${state?.state ?? 'unknown'}).`;
   lastLoadErrors.set(id, detail);
   return { ok: false, detail: [...notes, detail].join(' ') };
 }

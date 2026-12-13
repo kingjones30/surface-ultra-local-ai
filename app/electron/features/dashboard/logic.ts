@@ -200,12 +200,17 @@ export function parseRouterModelStates(body: unknown): RouterModelState[] {
   for (const entry of body.data) {
     if (!isRecord(entry) || typeof entry.id !== 'string' || !entry.id.trim()) continue;
     const status = isRecord(entry.status) ? entry.status : null;
-    const state = typeof status?.value === 'string' ? status.value : 'listed';
+    let state = typeof status?.value === 'string' ? status.value : 'listed';
     let error: string | null = null;
     if (status) {
       for (const key of ['error', 'failed_reason', 'message'] as const) {
         const raw = status[key];
         if (typeof raw === 'string' && raw.trim()) { error = raw.trim(); break; }
+      }
+      // A load that died reports value "unloaded" with failed set and the child's exit code.
+      if (status.failed === true) {
+        state = 'failed';
+        if (!error) error = typeof status.exit_code === 'number' ? `The model process exited with code ${status.exit_code}.` : 'The model failed to load.';
       }
     }
     out.push({ id: entry.id, state, error });
@@ -264,6 +269,33 @@ export function analyticsFromMetrics(text: string, ids: readonly string[]): Reco
     }
   }
   return out;
+}
+
+/** The last router-log line that names this model and reports a failure. Null when the log has none. */
+export function lastRouterLogError(logText: string, id: string): string | null {
+  const lines = logText.split(/\r?\n/).filter((line) => line.includes(id) && /fail|error|exited with status/i.test(line));
+  const last = lines[lines.length - 1]?.trim();
+  return last ? last.slice(0, 300) : null;
+}
+
+/**
+ * Analytics from one model's own /metrics?model=<id> body (router mode serves
+ * metrics per model instance, with no model label). Speed is the serving gauge
+ * while it reads above zero, else the cumulative average from the token
+ * counters. The engine serves no request count and no last-used time, so those
+ * stay null here and the page says why.
+ */
+export function analyticsFromModelMetrics(text: string): ModelAnalytics {
+  const byName = new Map(parsePrometheus(text).map((s) => [s.name, s.value]));
+  const gauge = byName.get('llamacpp:predicted_tokens_seconds');
+  const predicted = byName.get('llamacpp:tokens_predicted_total');
+  const seconds = byName.get('llamacpp:tokens_predicted_seconds_total');
+  let tokensPerSec: number | null = null;
+  if (typeof gauge === 'number' && gauge > 0) tokensPerSec = Math.round(gauge * 10) / 10;
+  else if (typeof predicted === 'number' && predicted > 0 && typeof seconds === 'number' && seconds > 0) {
+    tokensPerSec = Math.round((predicted / seconds) * 10) / 10;
+  }
+  return { requests: null, tokensPerSec, lastUsedAt: null };
 }
 
 /** Speed from a /slots body: the generating slot's own reported eval speed. Null when no slot is generating. */
