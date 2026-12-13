@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runProcess } from '../src/tools/run-script.js';
 
@@ -19,5 +22,23 @@ describe('runProcess', () => {
     expect(elapsed).toBeLessThan(12_000);
     const pid = Number(/started (\d+)/.exec(result.stdout)?.[1]);
     if (pid) { try { process.kill(pid); } catch { /* already gone */ } }
+  }, 30_000);
+
+  it.skipIf(process.platform !== 'win32')('runs a program from a folder with a space and passes it only its own arguments', async () => {
+    // check_pc runs `llama-server.exe --version` from %LOCALAPPDATA%\Super Ultra\engine. Unquoted, the engine read
+    // "Ultra\engine\llama-server.exe" as an argument and exited 1, so every build said the engine did not start.
+    // A junction gives this test's own runtime a path with a space without copying it.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'su-run-'));
+    const spaced = path.join(root, 'Super Ultra');
+    fs.symlinkSync(path.dirname(process.execPath), spaced, 'junction');
+    try {
+      const exe = path.join(spaced, path.basename(process.execPath));
+      const result = await runProcess(exe, ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', 'a b', 'c'], 20_000);
+      expect(result.code, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(['a b', 'c']);
+    } finally {
+      fs.unlinkSync(spaced);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }, 30_000);
 });
