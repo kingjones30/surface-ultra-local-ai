@@ -62,6 +62,29 @@ describe('Build with Copilot screen', () => {
     expect(repairing).not.toContain('Not needed');
   });
 
+  it('says which check failed instead of filling the checks bar, and names a builder download', () => {
+    const at = (n: number) => `2026-01-02T00:00:0${n}.000Z`;
+    const failed = renderToStaticMarkup(<ProgressBars timeline={reduceBuildEvents([
+      { type: 'gate', at: at(1), gate: { id: 'files', status: 'pass', index: 0, total: 8 } },
+      { type: 'gate', at: at(2), gate: { id: 'router', status: 'pass', index: 1, total: 8 } },
+      { type: 'gate', at: at(3), gate: { id: 'load', status: 'fail', index: 2, total: 8 } },
+      ...['chat', 'prompt-cache', 'speed', 'quality', 'long-answer'].map((id, i) => ({
+        type: 'gate' as const, at: at(4), gate: { id, status: 'skip' as const, index: 3 + i, total: 8 },
+      })),
+    ])} />);
+    expect(failed).toContain('2 / 8 passed · Load failed · 5 skipped');
+    expect(failed).not.toContain('8 / 8');
+    expect(failed).toContain('aria-valuenow="25"');
+
+    const builder = renderToStaticMarkup(<ProgressBars timeline={reduceBuildEvents([
+      { type: 'step', at: at(1), step: 'files', status: 'ok', detail: 'present' },
+      { type: 'step', at: at(2), step: 'download_builder', status: 'start' },
+      { type: 'progress', at: at(3), progress: { scope: 'download', label: 'lfm3-1.7b-fast', done: 500_000_000, total: 1_000_000_000, rate: 50_000_000, state: 'downloading' } },
+    ])} />);
+    expect(builder).toContain('Download (builder model)');
+    expect(builder).toContain('aria-valuenow="50"');
+  });
+
   it('offers Copilot or a local model, with the honest unverified note', () => {
     const html = renderToStaticMarkup(<BuildWithCopilot recipes={recipes} downloaded={recipes.slice(0, 1)} />);
     expect(html).toContain('Build with');

@@ -144,9 +144,14 @@ export function parseBuildProgress(value: unknown): BuildProgress | null {
   return progress;
 }
 
+/** Gate ids are short lowercase words (files, prompt-cache, long-answer); anything else is not a gate event. */
+const GATE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+/** A gate's detail is one sentence or two; a longer one is cut so a bad line cannot flood the page. */
+export const GATE_DETAIL_CAP = 600;
+
 export function parseGateProgress(value: unknown): GateProgress | null {
   if (!isRecord(value)) return null;
-  if (typeof value.id !== 'string' || value.id.length === 0) return null;
+  if (typeof value.id !== 'string' || !GATE_ID_RE.test(value.id)) return null;
   if (value.status !== 'start' && value.status !== 'pass' && value.status !== 'warn' && value.status !== 'fail' && value.status !== 'skip') return null;
   if (typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) return null;
   if (typeof value.total !== 'number' || !Number.isInteger(value.total) || value.total <= 0 || value.index >= value.total) return null;
@@ -154,7 +159,7 @@ export function parseGateProgress(value: unknown): GateProgress | null {
   const durationMs = optionalNumber(value.durationMs);
   if (durationMs !== undefined) progress.durationMs = durationMs;
   const detail = optionalString(value.detail);
-  if (detail !== undefined) progress.detail = detail;
+  if (detail !== undefined) progress.detail = detail.length > GATE_DETAIL_CAP ? `${detail.slice(0, GATE_DETAIL_CAP)}…` : detail;
   const elapsedSec = optionalNumber(value.elapsedSec);
   if (elapsedSec !== undefined) progress.elapsedSec = elapsedSec;
   return progress;

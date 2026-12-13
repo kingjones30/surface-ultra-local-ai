@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { autoBuilderPick, gpuBudget, recommendBuilders } from '../src/lib/fit';
+import { autoBuilderPick, recommendBuilders, type GpuBudget } from '../src/lib/fit';
 import { autoDeployer } from '../src/features/models/DeployPanel';
 import type { Recipe } from '../src/bridge';
 
 const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../recipes/catalog.json'), 'utf8')) as { recipes: Recipe[] };
 const recipes = catalog.recipes;
 
+/** The measured per-model budgets in docs/which-model-fits.md ("about 21 / 48 / 116 GB"); the ranking reads budgetGB only. */
+const measured = (gb: number): GpuBudget => ({ dedicatedGB: 0, sharedGB: 0, usableGB: gb + 3, budgetGB: gb });
+
 const sizes = [
-  { label: '32 GB', budget: gpuBudget('14336 MiB', 17.2), top: 'ornith-1.5-35b-32gb', topScore: '20 of 23', runner: 'kat-coder-v2.5-dev-32gb', runnerScore: '19 of 23', row: '| 32 GB | about 21 GB | ornith-1.5-35b-32gb (Ornith 1.5 35B fast (32 GB edition)) | 20 of 23 (agent) | kat-coder-v2.5-dev-32gb (KAT-Coder-V2.5-Dev fast (32 GB edition)) | 19 of 23 (agent) |' },
-  { label: '64 GB', budget: gpuBudget('40960 MiB', 24.4), top: 'kat-coder-v2.5-dev-fast', topScore: '21 of 23', runner: 'nemotron-3.5-lightning-fast', runnerScore: '19 of 23', row: '| 64 GB | about 52 GB | kat-coder-v2.5-dev-fast (KAT-Coder-V2.5-Dev fast) | 21 of 23 (guided) | nemotron-3.5-lightning-fast (Nemotron 3.5 Lightning fast) | 19 of 23 (guided) |' },
-  { label: '128 GB', budget: gpuBudget('63488 MiB', 70), top: 'kat-coder-v2.5-dev-fast', topScore: '21 of 23', runner: 'nemotron-3.5-lightning-fast', runnerScore: '19 of 23', row: '| 128 GB | about 116 GB | kat-coder-v2.5-dev-fast (KAT-Coder-V2.5-Dev fast) | 21 of 23 (guided) | nemotron-3.5-lightning-fast (Nemotron 3.5 Lightning fast) | 19 of 23 (guided) |' },
-] as const;
+  { label: '32 GB', gb: 21, top: 'ornith-1.5-35b-32gb', topScore: '20 of 23', runner: 'kat-coder-v2.5-dev-32gb', runnerScore: '19 of 23' },
+  { label: '64 GB', gb: 48, top: 'kat-coder-v2.5-dev-fast', topScore: '21 of 23', runner: 'nemotron-3.5-lightning-fast', runnerScore: '19 of 23' },
+  { label: '128 GB', gb: 116, top: 'kat-coder-v2.5-dev-fast', topScore: '21 of 23', runner: 'nemotron-3.5-lightning-fast', runnerScore: '19 of 23' },
+].map((size) => ({ ...size, budget: measured(size.gb) }));
 
 describe('Auto builder pick per Surface size', () => {
   it('picks the top measured builder that fits, with the runner-up next', () => {
@@ -39,15 +42,16 @@ describe('Auto builder pick per Surface size', () => {
     expect(autoBuilderPick(recipes, null)).toBeNull();
   });
 
-  it('keeps the doc table in step with the catalog and the same function', () => {
+  it('keeps the doc table in step with the catalog, the same function and the doc\'s measured budgets', () => {
     const doc = fs.readFileSync(path.resolve(__dirname, '../../docs/which-model-fits.md'), 'utf8');
     expect(doc).toContain('## Recommended builder for each Surface size');
+    // The table's budgets are the ones the same page states as measured.
+    expect(doc).toMatch(/32 GB laptop gives a model about \*\*21 GB\*\*, a 64 GB PC about \*\*48 GB\*\*, a 128 GB PC about \*\*116 GB\*\*/);
     for (const size of sizes) {
       const picks = recommendBuilders(recipes, size.budget);
       const title = (id: string) => recipes.find((r) => r.id === id)?.title;
-      const rebuilt = `| ${size.label} | about ${size.label === '32 GB' ? '21' : size.label === '64 GB' ? '52' : '116'} GB | ${picks[0].id} (${title(picks[0].id)}) | ${picks[0].score} (${picks[0].mode}) | ${picks[1].id} (${title(picks[1].id)}) | ${picks[1].score} (${picks[1].mode}) |`;
-      expect(rebuilt).toBe(size.row);
-      expect(doc).toContain(size.row);
+      const rebuilt = `| ${size.label} | about ${size.gb} GB | ${picks[0].id} (${title(picks[0].id)}) | ${picks[0].score} (${picks[0].mode}) | ${picks[1].id} (${title(picks[1].id)}) | ${picks[1].score} (${picks[1].mode}) |`;
+      expect(doc).toContain(rebuilt);
     }
   });
 });

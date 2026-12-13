@@ -10,8 +10,9 @@ import { Icon, Spinner } from '../../components/Icon';
 import { fmtGB, fmtSpeed } from '../../lib/format';
 import { familyGradient, monogramOf } from '../../lib/models';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
-import { buildStages, gateLabel, gatesSummary, measureRows, presentPhase, reduceBuildEvents, type BuildTimelineState, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
+import { BUILDER_DOWNLOAD_TITLE, buildStages, downloadIsBuilder, gateLabel, gatesSummary, measureRows, presentPhase, reduceBuildEvents, type BuildTimelineState, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
 import { autoBuilderPick, gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
+import { BUILDER_AUTO, keptBuilderChoice } from '../../lib/builderChoice';
 import { CopilotSignIn } from './SignIn';
 
 interface BuildSnapshot {
@@ -41,7 +42,7 @@ interface ModelChoices {
   error: string;
 }
 
-export const BUILDER_AUTO = 'auto';
+export { BUILDER_AUTO };
 
 const IDLE: BuildSnapshot = {
   running: false, started: false, dryRun: false, stopped: false, exitCode: null, error: null, events: [], log: [], seq: 0,
@@ -204,14 +205,25 @@ export function ProgressBars({ timeline }: { timeline: BuildTimelineState }) {
   const download = timeline.download;
   const agent = timeline.agentProgress;
   const lastAttempt = [...timeline.entries].reverse().find((entry) => entry.kind === 'agent')?.attempt;
-  const downloadRunning = timeline.entries.some((entry) => entry.kind === 'step' && entry.status === 'running' && entry.title === 'Download the recipe');
+  const builderDownload = downloadIsBuilder(timeline);
+  const downloadRunning = timeline.entries.some((entry) => entry.kind === 'step' && entry.status === 'running'
+    && (entry.title === 'Download the recipe' || entry.title === BUILDER_DOWNLOAD_TITLE));
   const agentRunning = timeline.entries.some((entry) => entry.kind === 'agent' && entry.status === 'running');
   const hasAgent = agent !== null || timeline.entries.some((entry) => entry.kind === 'agent');
   const hasFailedGate = (timeline.report?.gates ?? []).some((gate) => gate.status === 'fail');
-  const gateValue = timeline.gateProgress.length > 0 ? gates.done : gates.pass;
-  const gateText = timeline.gateProgress.length > 0
-    ? `${gates.done} / ${gates.total}${gates.running && gates.currentLabel ? ` · ${gates.currentLabel}` : ''}${gates.running && gates.currentDetail ? ` · ${gates.currentDetail}` : ''}`
-    : `${gates.pass} / ${gates.total}${gates.running ? ` · ${buildCopy.measuring}` : ''}`;
+  const liveGates = timeline.gateProgress.length > 0;
+  // While a measurement runs the bar counts finished checks; once it ends it shows what passed, and says what failed.
+  const gatesEnded = !gates.running && (liveGates ? gates.done > 0 : (timeline.report?.gates.length ?? 0) > 0);
+  const gateValue = liveGates && gates.running ? gates.done : gates.pass;
+  const gateText = gates.running
+    ? liveGates
+      ? `${gates.done} / ${gates.total}${gates.currentLabel ? ` · ${gates.currentLabel}` : ''}${gates.currentDetail ? ` · ${gates.currentDetail}` : ''}`
+      : `${gates.pass} / ${gates.total} · ${buildCopy.measuring}`
+    : gatesEnded
+      ? gates.fail > 0
+        ? buildCopy.gatesFailed(gates.pass, gates.total, gates.firstFail ?? '', gates.fail, gates.skip)
+        : buildCopy.gatesPassed(gates.pass, gates.total)
+      : `${gates.pass} / ${gates.total}`;
   return (
     <div className="build-bars">
       <div className="build-bar">
@@ -219,7 +231,7 @@ export function ProgressBars({ timeline }: { timeline: BuildTimelineState }) {
         <Bar value={stages.done} total={stages.total} />
       </div>
       <div className="build-bar">
-        <div className="build-bar-top"><span>{buildCopy.downloadBar}</span>
+        <div className="build-bar-top"><span>{builderDownload ? buildCopy.downloadBuilderBar : buildCopy.downloadBar}</span>
           {download && (download.total ?? 0) > 0 ? (
             <span className="muted">{download.state === 'error' ? buildCopy.downloadFailed : `${fmtGB(download.done ?? 0)} / ${fmtGB(download.total ?? 0)}${download.rate ? ` · ${fmtSpeed(download.rate)}` : ''}`}</span>
           ) : timeline.filesPresent ? (
@@ -241,8 +253,8 @@ export function ProgressBars({ timeline }: { timeline: BuildTimelineState }) {
               : <Bar value={0} total={1} />}
       </div>
       <div className="build-bar">
-        <div className="build-bar-top"><span>{buildCopy.gatesBar}</span><span className="muted">{gateText}</span></div>
-        {timeline.gateProgress.length > 0
+        <div className="build-bar-top"><span>{buildCopy.gatesBar}</span><span className={gatesEnded && gates.fail > 0 ? 'warn' : 'muted'}>{gateText}</span></div>
+        {liveGates
           ? <Bar value={gateValue} total={gates.total} />
           : gates.running
             ? <IndeterminateBar />
@@ -279,6 +291,8 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
   const [buildWith, setBuildWith] = useState<'copilot' | 'local' | 'script'>('copilot');
   const [builderMode, setBuilderMode] = useState<'agent' | 'guided' | 'auto'>('auto');
   const [pcBudget, setPcBudget] = useState<GpuBudget | null>(null);
+  // True once this PC's memory was read (or could not be), so Auto stops saying it is reading.
+  const [pcRead, setPcRead] = useState(() => preview || !bridge);
   const downloadedIds = useMemo(() => new Set(downloaded.map((recipe) => recipe.id)), [downloaded]);
   // Measured builders first (best measured score, each in its better mode); the rest say so honestly.
   const recommended = useMemo(() => recommendBuilders(recipes, pcBudget), [recipes, pcBudget]);
@@ -318,10 +332,9 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
   }, [recipes, recipeId]);
 
   useEffect(() => {
-    if (builderId === BUILDER_AUTO && autoPick) return;
-    if (builderId && builderId !== BUILDER_AUTO && builderChoices.some((recipe) => recipe.id === builderId)) return;
-    setBuilderId(autoPick ? BUILDER_AUTO : (builderChoices[0]?.id ?? BUILDER_AUTO));
-  }, [builderChoices, builderId, autoPick]);
+    const kept = keptBuilderChoice(builderId, builderChoices);
+    if (kept !== builderId) setBuilderId(kept);
+  }, [builderChoices, builderId]);
   const applySnapshot = (snap: BuildSnapshot) => {
     if (snap.seq < seen.current) return;
     seen.current = snap.seq;
@@ -360,8 +373,8 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
       })
       .catch(() => { if (!cancel) setChoices({ state: 'failed', models: [], error: buildCopy.modelsError }); });
     invoke<{ gpuMem: string | null; totalMemGB: number | null }>('system')
-      .then((info) => { if (!cancel) setPcBudget(gpuBudget(info?.gpuMem, info?.totalMemGB)); })
-      .catch(() => { if (!cancel) setPcBudget(null); });
+      .then((info) => { if (!cancel) { setPcBudget(gpuBudget(info?.gpuMem, info?.totalMemGB)); setPcRead(true); } })
+      .catch(() => { if (!cancel) { setPcBudget(null); setPcRead(true); } });
     return () => { cancel = true; };
   }, []);
 
@@ -382,10 +395,10 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
     const script = buildWith === 'script';
     const effectiveBuilderId = builderId === BUILDER_AUTO ? (autoPick?.id ?? '') : builderId;
     if (local) {
-      if (!effectiveBuilderId) { setFormError(buildCopy.autoBuilderNone); return; }
+      if (!effectiveBuilderId) { setFormError(pcRead ? buildCopy.autoBuilderNoneStart : buildCopy.autoBuilderReading); return; }
       const found = recipes.find((recipe) => recipe.id === effectiveBuilderId);
       if (!found) { setFormError(buildCopy.noDownloadedBuilder); return; }
-      if (effectiveBuilderId === recipeId) { setFormError(buildCopy.noDownloadedBuilder); return; }
+      if (effectiveBuilderId === recipeId) { setFormError(buildCopy.builderIsTarget); return; }
     } else if (!script && !model) { setFormError(buildCopy.pickModel); return; }
     if ((!script && !/^\d+$/.test(attempts.trim())) || !/^\d+$/.test(budget.trim())) {
       setFormError(buildCopy.wholeNumbers);
@@ -628,8 +641,8 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
               </label>
             ) : (
               <label className="span-2">{buildCopy.builderModel}
-                <select value={builderId} onChange={(e) => setBuilderId(e.target.value)} disabled={!builderChoices.length && !autoRecipe}>
-                  {autoRecipe && <option value={BUILDER_AUTO}>{buildCopy.autoBuilder(autoRecipe.title)}</option>}
+                <select value={builderId} onChange={(e) => setBuilderId(e.target.value)}>
+                  <option value={BUILDER_AUTO}>{autoRecipe ? buildCopy.autoBuilder(autoRecipe.title) : pcRead ? buildCopy.autoBuilderNone : buildCopy.autoBuilderReading}</option>
                   {verified.length > 0 && (
                     <optgroup label={pcBudget ? buildCopy.recommendedForPc(String(pcBudget.budgetGB)) : buildCopy.recommendedUnknownPc}>
                       {verified.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
@@ -643,8 +656,8 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
                 </select>
                 <span className="field-note fine muted">
                   {builderId === BUILDER_AUTO && autoRecipe && autoPick
-                    ? `${buildCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)} ${buildCopy.builderDownloadsFirst}`
-                    : verified.length === 0 ? buildCopy.noVerifiedBuilder : `${buildCopy.localNote} ${buildCopy.builderDownloadsFirst}`}
+                    ? `${buildCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)} ${buildCopy.builderDownloadsWhenNeeded}`
+                    : verified.length === 0 ? buildCopy.noVerifiedBuilder : `${buildCopy.localNote} ${buildCopy.builderDownloadsWhenNeeded}`}
                 </span>
               </label>
             )}
@@ -658,11 +671,8 @@ export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; d
                 <span className="field-note fine muted">{builderMode === 'agent' ? buildCopy.agentModeBody : builderMode === 'guided' ? buildCopy.guidedModeBody : buildCopy.autoModeBody}</span>
               </label>
             )}
-            {buildWith === 'local' && downloaded.length === 0 && (
-              verified.length > 0 && (() => {
-                const top = verified[0]!;
-                return <p className="field-note fine muted">{buildCopy.suggestedDownload(top.title, fmtGB(recipeBytes(top)))}</p>;
-              })()
+            {buildWith === 'local' && autoRecipe && !downloadedIds.has(autoRecipe.id) && (
+              <p className="field-note fine muted">{buildCopy.suggestedDownload(autoRecipe.title, fmtGB(recipeBytes(autoRecipe)))}</p>
             )}
             {buildWith !== 'script' && (
               <label>{buildCopy.attempts}

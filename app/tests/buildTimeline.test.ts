@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildEvent, GateReport } from '../electron/buildEvents';
-import { buildStages, gatesSummary, measureRows, presentPhase, reduceBuildEvents, stepTitle } from '../src/lib/buildTimeline';
+import { buildStages, downloadIsBuilder, gateLabel, gatesSummary, measureRows, presentPhase, reduceBuildEvents, stepTitle } from '../src/lib/buildTimeline';
 
 const at = (n: number) => `2026-01-02T00:00:0${n}.000Z`;
 
@@ -113,6 +113,32 @@ describe('build timeline', () => {
       { type: 'gate', at: at(6), gate: { id: 'load', status: 'pass', index: 2, total: 8, durationMs: 12000 } },
     ]);
     expect(gatesSummary(done)).toMatchObject({ done: 3, total: 8, running: false, currentId: null });
+  });
+
+  it('counts a failed check and the skipped ones apart from passes', () => {
+    const run = reduceBuildEvents([
+      { type: 'gate', at: at(1), gate: { id: 'files', status: 'pass', index: 0, total: 8 } },
+      { type: 'gate', at: at(2), gate: { id: 'router', status: 'pass', index: 1, total: 8 } },
+      { type: 'gate', at: at(3), gate: { id: 'load', status: 'start', index: 2, total: 8 } },
+      { type: 'gate', at: at(4), gate: { id: 'load', status: 'fail', index: 2, total: 8, detail: 'Load failed.' } },
+      ...['chat', 'prompt-cache', 'speed', 'quality', 'long-answer'].map((id, i) => ({
+        type: 'gate' as const, at: at(5), gate: { id, status: 'skip' as const, index: 3 + i, total: 8 },
+      })),
+    ]);
+    expect(gatesSummary(run)).toMatchObject({ pass: 2, fail: 1, skip: 5, firstFail: 'Load', done: 8, running: false });
+    expect(gateLabel('constructor')).toBe('constructor');
+  });
+
+  it('names the builder model download apart from the recipe download', () => {
+    const recipeDl = reduceBuildEvents([{ type: 'step', at: at(1), step: 'download_recipe', status: 'start' }]);
+    expect(downloadIsBuilder(recipeDl)).toBe(false);
+    const builderDl = reduceBuildEvents([
+      { type: 'step', at: at(1), step: 'files', status: 'ok', detail: 'present' },
+      { type: 'step', at: at(2), step: 'download_builder', status: 'start' },
+    ]);
+    expect(downloadIsBuilder(builderDl)).toBe(true);
+    // The recipe's own files stage stays done: the builder download is not the recipe's.
+    expect(buildStages(builderDl).stages.find((stage) => stage.key === 'files')?.status).toBe('ok');
   });
 
   it('marks files already on this PC from the files step', () => {

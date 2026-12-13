@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Recipe } from '../src/bridge';
 import { autoDeployer, BUILDER_AUTO, deployRequest, localDeployers } from '../src/features/models/DeployPanel';
 import { AUTO_MODEL } from '../src/lib/copilotModels';
+import { keptBuilderChoice } from '../src/lib/builderChoice';
 import { gpuBudget, recommendBuilders } from '../src/lib/fit';
 import { parseSignInResult, signInValuesChanged } from '../electron/signInStart';
 
@@ -55,6 +56,22 @@ describe('Deploy from the model card', () => {
     const build = read('src/features/build/Build.tsx');
     expect(build).toContain('buildCopy.autoBuilder(autoRecipe.title)');
     expect(build).toContain('buildCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)');
+  });
+
+  it('keeps Auto selected while this PC is read, and falls back to Auto when a picked model goes away', () => {
+    // Before the budget arrives there is no Auto pick and only other models to offer: Auto must stay.
+    expect(keptBuilderChoice(BUILDER_AUTO, [])).toBe(BUILDER_AUTO);
+    expect(keptBuilderChoice(BUILDER_AUTO, recipes)).toBe(BUILDER_AUTO);
+    expect(keptBuilderChoice(recipes[1].id, recipes)).toBe(recipes[1].id);
+    expect(keptBuilderChoice('no-longer-offered', recipes)).toBe(BUILDER_AUTO);
+    // Both pickers start on Auto and run the same rule; neither picks a model for the user.
+    for (const file of ['src/features/models/DeployPanel.tsx', 'src/features/build/Build.tsx']) {
+      const src = read(file);
+      expect(src, file).toContain('useState(BUILDER_AUTO)');
+      expect(src, file).toContain('keptBuilderChoice(builderId,');
+      expect(src, file).not.toMatch(/setBuilderId\([^)]*\[0\]/);
+      expect(src, file).toMatch(/<option value=\{BUILDER_AUTO\}>\{autoRecipe \?/);
+    }
   });
 
   it('is on the model card and opens the Build page once it starts', () => {

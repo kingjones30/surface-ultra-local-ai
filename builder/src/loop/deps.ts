@@ -5,6 +5,7 @@ import { buildPrompt } from '../copilot/prompt.js';
 import { runGates } from '../gates/index.js';
 import { journalHead, rollback, setRollbackFloor } from '../journal.js';
 import { readPlatformSupport, runContainedCopilot } from '../mxc/runtime.js';
+import { freeDiskGB } from '../tools/check-pc.js';
 import { checkRecipeFiles, useRecipeFile } from '../tools/recipe-files.js';
 import { startHttpBroker } from '../server.js';
 import { getRecipe, loadSettings, recipeFilePath, type Settings } from '../settings.js';
@@ -51,6 +52,8 @@ export interface LoopDeps {
    * inject runAgent, which are treated as supported so they keep calling it.
    */
   mxcSupported?: () => boolean;
+  /** Free space on the models drive in GB (GiB), or null when unknown. Omitted in tests: no disk check. */
+  freeDiskGB?: () => number | null;
 }
 
 type ToolModule = Record<string, unknown>;
@@ -133,6 +136,7 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
     beginRun: () => setRollbackFloor(journalHead()),
     writeReport: (report, atIso) => writeGateReport(settings, report, atIso),
     mxcSupported: () => readPlatformSupport().isSupported,
+    freeDiskGB: () => freeDiskGB(settings.modelsDir),
     runAgent: async (request) => {
       const recipe = getRecipe(request.recipe, settings);
       const cwd = path.join(settings.stateDir, 'agent', agentDirName(request.recipe, request.report.finishedAt));

@@ -109,19 +109,24 @@ measured budget, never the recipe being deployed. The same function gives this t
 | Surface | Per-model budget | Recommended builder | Score | Runner-up | Score |
 |---|---|---|---|---|---|
 | 32 GB | about 21 GB | ornith-1.5-35b-32gb (Ornith 1.5 35B fast (32 GB edition)) | 20 of 23 (agent) | kat-coder-v2.5-dev-32gb (KAT-Coder-V2.5-Dev fast (32 GB edition)) | 19 of 23 (agent) |
-| 64 GB | about 52 GB | kat-coder-v2.5-dev-fast (KAT-Coder-V2.5-Dev fast) | 21 of 23 (guided) | nemotron-3.5-lightning-fast (Nemotron 3.5 Lightning fast) | 19 of 23 (guided) |
+| 64 GB | about 48 GB | kat-coder-v2.5-dev-fast (KAT-Coder-V2.5-Dev fast) | 21 of 23 (guided) | nemotron-3.5-lightning-fast (Nemotron 3.5 Lightning fast) | 19 of 23 (guided) |
 | 128 GB | about 116 GB | kat-coder-v2.5-dev-fast (KAT-Coder-V2.5-Dev fast) | 21 of 23 (guided) | nemotron-3.5-lightning-fast (Nemotron 3.5 Lightning fast) | 19 of 23 (guided) |
 
-The budgets come from `gpuBudget('14336 MiB', 17.2)` for 32 GB, `gpuBudget('40960 MiB', 24.4)` for 64 GB and
-`gpuBudget('63488 MiB', 70)` for 128 GB. The 128 GB Surface measured about 116 GB per model, so its row says
-about 116 GB even though the formula gives a little more on this PC's numbers.
+The budgets are the measured per-model budgets below (about 21, 48 and 116 GB). A PC whose maker set a different
+carve-out gets its own budget, and Auto ranks for that. 64 GB and 128 GB get the same pick because the ranking is by
+measured builder score, and every measured builder already fits in 48 GB: a bigger PC adds no measured candidate.
+A larger model takes the top spot only once it scores higher in `builder-eval`.
+
+Auto downloads nothing when you start. The builder model is downloaded only if a check fails and a repair needs to
+ask it. It is shown as its own step, **Download the builder model**. It is refused before any byte moves when it does
+not fit this PC even at its smallest context, or when the models drive lacks its size plus 5 GB.
 
 ## Build with a local model
 
 Build with Copilot can also run with a model on this PC instead of Copilot: pick **A model on this PC (no account
-needed)** on the Build page. When the builder model is not on the PC yet, the build downloads it as part of its
-download step and shows the bytes on the download bar. It still stops with a clear message when the download
-fails or the model does not fit this PC. The builder model must pass its own checks. Two
+needed)** on the Build page. When the builder model is not on the PC yet, the build downloads it only when a repair
+needs to ask it, and shows the bytes on the Download bar. It stops with a clear message when the download fails,
+or the model does not fit this PC or the disk. The builder model must pass its own checks. Two
 protocols: **agent** (the builder model gets the same tools Copilot gets and does the whole job) and **guided** (the
 model answers one small question at a time, for smaller models). **Auto** picks the protocol with the better measured
 score in the builder recipe's catalog record (agent on a tie).

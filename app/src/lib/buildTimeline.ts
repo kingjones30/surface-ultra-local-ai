@@ -44,6 +44,7 @@ export function emptyTimeline(): BuildTimelineState {
 const STEP_LABELS: Record<string, string> = {
   check_pc: 'Check this PC',
   download_recipe: 'Download the recipe',
+  download_builder: 'Download the builder model',
   start_router: 'Start the router',
   register_copilot: 'Add the model to Copilot',
   'dry-run': 'Dry run',
@@ -69,7 +70,21 @@ export function gateLabel(id: string): string {
     'long-answer': 'Long answer',
     copilot: 'Copilot',
   };
-  return labels[id] ?? id;
+  return Object.prototype.hasOwnProperty.call(labels, id) ? labels[id] : id;
+}
+
+/** The step title of the builder model's own download (a repair that asks a model not on this PC yet). */
+export const BUILDER_DOWNLOAD_TITLE = 'Download the builder model';
+
+/** True when the latest download step is the builder model's, so the Download bar names it. */
+export function downloadIsBuilder(state: BuildTimelineState): boolean {
+  for (let i = state.entries.length - 1; i >= 0; i -= 1) {
+    const entry = state.entries[i];
+    if (entry.kind !== 'step') continue;
+    if (entry.title === BUILDER_DOWNLOAD_TITLE) return true;
+    if (entry.title === 'Download the recipe') return false;
+  }
+  return false;
 }
 
 export function formatMeasure(value: number | string | boolean): string {
@@ -310,6 +325,11 @@ export function buildStages(state: BuildTimelineState): { stages: BuildStage[]; 
 
 export interface GatesSummary {
   pass: number;
+  /** Gates that failed, and gates skipped because an earlier one failed, in the latest run. */
+  fail: number;
+  skip: number;
+  /** The first gate that failed in the latest run, as a label. */
+  firstFail: string | null;
   total: number;
   running: boolean;
   /** Gates that have finished in the latest live run, whatever their result. */
@@ -330,9 +350,14 @@ export function gatesSummary(state: BuildTimelineState): GatesSummary {
     }
     const last = state.gateProgress[state.gateProgress.length - 1];
     const running = last.status === 'start';
-    const pass = [...finished.values()].filter((gate) => gate.status === 'pass').length;
+    const ended = [...finished.values()].sort((a, b) => a.index - b.index);
+    const pass = ended.filter((gate) => gate.status === 'pass' || gate.status === 'warn').length;
+    const failed = ended.filter((gate) => gate.status === 'fail');
     return {
       pass,
+      fail: failed.length,
+      skip: ended.filter((gate) => gate.status === 'skip').length,
+      firstFail: failed.length > 0 ? gateLabel(failed[0].id) : null,
       total,
       running,
       done: finished.size,
@@ -343,10 +368,15 @@ export function gatesSummary(state: BuildTimelineState): GatesSummary {
     };
   }
   const GATES_TOTAL = 9;
-  const pass = state.report?.gates.filter((gate) => gate.status === 'pass').length ?? 0;
+  const reportGates = state.report?.gates ?? [];
+  const pass = reportGates.filter((gate) => gate.status === 'pass' || gate.status === 'warn').length;
+  const failed = reportGates.filter((gate) => gate.status === 'fail');
   const running = state.entries.some((entry) => entry.kind === 'step' && entry.status === 'running' && entry.title.startsWith('Measure'));
   return {
     pass,
+    fail: failed.length,
+    skip: reportGates.filter((gate) => gate.status === 'skip').length,
+    firstFail: failed.length > 0 ? gateLabel(failed[0].id) : null,
     total: GATES_TOTAL,
     running,
     done: state.report?.gates.length ?? 0,

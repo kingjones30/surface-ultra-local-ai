@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFilesPresent, reportFileName, type AgentRequest, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
-import { gatesBeforeCopilot, runBuild, type RunOptions } from '../src/loop/run.js';
+import { builderDiskProblem, builderFitProblem, gatesBeforeCopilot, runBuild, type RunOptions } from '../src/loop/run.js';
+import { UNSUPPORTED_AGENT_SUMMARY } from '../src/mxc/decision.js';
 import { loadSettings, type Settings } from '../src/settings.js';
 import type { BuildEvent, GateId, GateReport, PcInfo } from '../src/types.js';
 
@@ -503,6 +504,105 @@ describe('runBuild', () => {
     expect(refused.pass).toBe(false);
     expect(refused.summary).toContain('does not fit this PC');
     expect(h.order).not.toContain('download:gemma-4-26b-a4b-fast');
+  });
+
+  it('accepts a builder that fits this PC only at a smaller context, as the recommendation does', () => {
+    const settings = loadSettings();
+    // A 32 GB Surface: about 21 GB per model (20.6 by the formula). The 32 GB edition needs 24.4 GB at its catalog
+    // context and fits at 64K or 128K, which the router's presets pick on that PC.
+    expect(builderFitProblem('ornith-1.5-35b-32gb', 21, settings)).toBeNull();
+    expect(builderFitProblem('ornith-1.5-35b-32gb', 20.6, settings)).toBeNull();
+    expect(builderFitProblem('kat-coder-v2.5-dev-32gb', 21, settings)).toBeNull();
+    expect(builderFitProblem('ornith-1.5-35b-32gb', 5, settings)).toContain('does not fit this PC');
+  });
+
+  /** A failed load, a builder model that is not on this PC, and the models folder in a fresh temp dir. */
+  function builderMissing(reports: GateReport[]): { h: Harness; present: Set<string> } {
+    const failing = gate(false, 'load');
+    failing.gates[0].detail = 'Load failed: gemma-4-26b-a4b-fast state is failed (out of memory, cudaMalloc failed).';
+    const h = harness([failing, ...reports], true);
+    const modelsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'su-builder-'));
+    dirs.push(modelsDir);
+    h.deps.settings = { ...loadSettings(), modelsDir };
+    const present = new Set<string>(['gemma-4-26b-a4b-fast']);
+    h.deps.filesPresent = async (recipe) => present.has(recipe);
+    h.deps.downloadRecipe = async (recipe) => {
+      h.order.push(`download:${recipe}`);
+      present.add(recipe);
+      return { ok: true, detail: 'downloaded' };
+    };
+    return { h, present };
+  }
+
+  it('refuses on a host that cannot sandbox the builder before downloading anything', async () => {
+    const { h } = builderMissing([]);
+    h.deps.mxcSupported = () => false;
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', maxAttempts: 1 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain(UNSUPPORTED_AGENT_SUMMARY);
+    expect(h.order).not.toContain('download:lfm3-1.7b-fast');
+  });
+
+  it('refuses when the models drive cannot hold the builder download, before downloading it', async () => {
+    const { h } = builderMissing([]);
+    h.deps.freeDiskGB = () => 1;
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', maxAttempts: 1 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain('only 1 GB is free');
+    expect(h.order).not.toContain('download:lfm3-1.7b-fast');
+    expect(builderDiskProblem('x', 100, 10 * 1024 ** 3)).toBeNull();
+    expect(builderDiskProblem('x', 12, 10 * 1024 ** 3)).toContain('needs 10 GB more');
+    expect(builderDiskProblem('x', null, 10 * 1024 ** 3)).toBeNull();
+  });
+
+  it('shows the builder download as its own step, not as the recipe download', async () => {
+    const { h } = builderMissing([gate(true, 'chat')]);
+    h.deps.downloadRecipe = async (recipe) => {
+      h.order.push(`download:${recipe}`);
+      return { ok: false, detail: 'no data arrived' };
+    };
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', maxAttempts: 1 }));
+    expect(done.pass).toBe(false);
+    const steps = h.events.flatMap((event) => (event.type === 'step' ? [`${event.step}:${event.status}`] : []));
+    expect(steps).toContain('download_builder:start');
+    expect(steps).toContain('download_builder:fail');
+    expect(steps.some((s) => s.startsWith('download_recipe'))).toBe(false);
+  });
+
+  it('gives the repair only the time the builder download left', async () => {
+    const { h } = builderMissing([gate(true, 'chat')]);
+    h.deps.downloadRecipe = async (recipe) => {
+      h.order.push(`download:${recipe}`);
+      h.clock.now += 2 * 60_000; // the download took longer than the whole 1-minute budget
+      return { ok: true, detail: 'downloaded' };
+    };
+    h.deps.filesPresent = async (recipe) => recipe === 'gemma-4-26b-a4b-fast' || h.order.includes(`download:${recipe}`);
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', maxAttempts: 1, timeBudgetMin: 1 }));
+    expect(done.pass).toBe(false);
+    expect(h.order).toContain('download:lfm3-1.7b-fast');
+    expect(done.summary).toContain('Time budget ran out while the builder model was downloaded');
+    expect(h.events.some((event) => event.type === 'agent' && event.status === 'error' && /while the builder model was downloaded/.test(event.summary ?? ''))).toBe(true);
+  });
+
+  it('downloads no builder model when the checks pass', async () => {
+    const h = harness([gate(true)], true);
+    h.deps.filesPresent = async (recipe) => recipe === 'gemma-4-26b-a4b-fast';
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', maxAttempts: 3 }));
+    expect(done.pass).toBe(true);
+    expect(h.order.some((step) => step.startsWith('download:'))).toBe(false);
+  });
+
+  it('downloads no builder model when a known automatic fix repairs the failure', async () => {
+    const stale = gate(false, 'router');
+    stale.gates[0].detail = 'Router failed: the running router has an older copy of the presets file.';
+    const h = harness([stale, gate(true)], true);
+    h.deps.filesPresent = async (recipe) => recipe === 'gemma-4-26b-a4b-fast';
+    h.deps.getPreset = () => ({ catalog: {}, overrides: {} });
+    h.deps.loadModel = async () => ({ ok: true, detail: 'loaded' });
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', builderMode: 'guided', maxAttempts: 2 }));
+    expect(done.pass).toBe(true);
+    expect(h.order.filter((step) => step === 'start_router').length).toBeGreaterThanOrEqual(2);
+    expect(h.order.some((step) => step.startsWith('download:'))).toBe(false);
   });
 
   it('passes localAgent through to the Copilot request', async () => {

@@ -11,7 +11,8 @@ import { matchFixes } from '../local-agent/fixes.js';
 import { runAgentAttempt, type AgentRunRequest } from '../local-agent/agentRun.js';
 import { runLocalAttempt, verifyBuilderModel, type LocalAgentDeps } from '../local-agent/run.js';
 import { type TriedFix } from '../local-agent/fixes.js';
-import { builderContext, needAt } from '../local-agent/modelSwap.js';
+import { builderContext } from '../local-agent/modelSwap.js';
+import { recipeFit } from '../local-agent/fit.js';
 import { loadStandard } from '../gates/standard.js';
 import { getRecipe, loadSettings } from '../settings.js';
 import type { BuildEvent, BuildOptions, GateId, GateProgressCallback, GateReport, RecipeId } from '../types.js';
@@ -76,17 +77,49 @@ export function resolveBuilderMode(builderModel: string, settings: ReturnType<ty
   }
 }
 
-/** A clear refusal when the builder model cannot fit this PC, or null when it fits (or its size is not measured). */
+/**
+ * A clear refusal when the builder model cannot fit this PC, or null when it fits (or its size is not measured).
+ * The same rule as the recommendation: the builder context, or the largest smaller context that fits (the router's
+ * presets fit the context to this PC the same way), so a builder that "Recommended for this PC" lists is never refused.
+ */
 export function builderFitProblem(builderModel: string, budgetGB: number | null, settings: ReturnType<typeof loadSettings>): string | null {
   if (budgetGB === null || !(budgetGB > 0)) return null;
   try {
     const entry = getRecipe(builderModel, settings);
-    const need = needAt(entry, builderContext(entry));
-    if (need === null || need <= budgetGB) return null;
-    return `The builder model ${builderModel} needs about ${need} GB at its builder context, but this PC gives one model about ${budgetGB} GB, so it does not fit this PC. Pick a smaller builder model. Nothing was changed.`;
+    const context = builderContext(entry);
+    const fit = recipeFit({ ...entry, preset: { ...(entry.preset ?? {}), 'ctx-size': context } }, { dedicatedGB: 0, sharedGB: 0, usableGB: budgetGB, budgetGB });
+    if (fit.status !== 'too-big' || fit.needGB === null) return null;
+    return `The builder model ${builderModel} needs about ${fit.needGB} GB even at its smallest context, but this PC gives one model about ${budgetGB} GB, so it does not fit this PC. Pick a smaller builder model. Nothing was changed.`;
   } catch {
     return null;
   }
+}
+
+/** Bytes of a recipe's files still to download: the catalog sizes minus what is on disk (full files and .part files). */
+export function bytesToDownload(recipe: RecipeId, settings: ReturnType<typeof loadSettings>): number {
+  const entry = getRecipe(recipe, settings);
+  let missing = 0;
+  for (const file of entry.files) {
+    const full = path.join(settings.modelsDir, file.saveAs);
+    let have = 0;
+    try { const st = fs.statSync(full); if (st.isFile()) have = Math.min(st.size, file.size); } catch { /* missing */ }
+    if (have < file.size) {
+      try { const pst = fs.statSync(`${full}.part`); if (pst.isFile()) have = Math.max(have, Math.min(pst.size, file.size)); } catch { /* no part file */ }
+    }
+    missing += file.size - have;
+  }
+  return missing;
+}
+
+/** Free space kept on the models drive after a builder download, so Windows and the router keep room to work. */
+export const DISK_RESERVE_GIB = 5;
+
+/** A clear refusal when the models drive cannot hold the builder download, or null when it can (or free space is unknown). */
+export function builderDiskProblem(builderModel: string, freeGiB: number | null, missingBytes: number): string | null {
+  if (freeGiB === null || !(missingBytes > 0)) return null;
+  const needGiB = Math.round((missingBytes / 1024 ** 3) * 10) / 10;
+  if (freeGiB >= needGiB + DISK_RESERVE_GIB) return null;
+  return `The builder model ${builderModel} needs ${needGiB} GB more on the models drive, plus ${DISK_RESERVE_GIB} GB kept free, but only ${freeGiB} GB is free. Free some space or pick a smaller builder model. Nothing was downloaded or changed.`;
 }
 
 export type BuilderMode = 'agent' | 'guided' | 'auto';
@@ -179,7 +212,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
     options.localAgent
       ? 'Agent: the local router model (same recipe). One model is loaded at a time.'
       : options.builderModel
-        ? `Agent: the local ${options.builderMode ?? 'auto'} protocol with builder model ${options.builderModel} (an installed recipe that already passes its gates). The loop alternates: ask the builder model, then the gates load ${options.recipe}. Model swaps count in the time budget.`
+        ? `Agent: the local ${options.builderMode ?? 'auto'} protocol with builder model ${options.builderModel} (a recipe that passes its gates). If a repair will ask it and it is not on this PC, download_builder downloads it first (refused when it does not fit this PC or the disk). The loop alternates: ask the builder model, then the gates load ${options.recipe}. The download and model swaps count in the time budget.`
         : 'Agent: a Copilot-hosted model. A different local model cannot be the agent while this recipe is loaded.',
     '',
     isolation,
@@ -527,7 +560,7 @@ async function repair(
       io.log(summary);
       return { report, gaveUp: true, summary };
     }
-    const timeoutMs = remaining;
+    let timeoutMs = remaining;
     io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'start' });
     io.log(`agent attempt ${attempt} of ${options.maxAttempts}`);
     if (local && options.builderModel) {
@@ -536,7 +569,15 @@ async function repair(
         type: 'progress', at: iso(deps.now()), scope: 'agent',
         done: attempt, total: options.maxAttempts, rate: deps.now() - startedMs, budgetMs,
       });
-      // A builder model that will be asked is downloaded here, in the download step, when it is missing.
+      // Refuse before anything is downloaded when the builder cannot run on this host.
+      const supported = deps.mxcSupported ? deps.mxcSupported() : true;
+      const launch = decideAgentLaunch(supported, options.allowUnsandboxed === true);
+      if (launch === 'refuse') {
+        io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: UNSUPPORTED_AGENT_SUMMARY });
+        io.log(`agent attempt ${attempt}: ${UNSUPPORTED_AGENT_SUMMARY}`);
+        return { report, gaveUp: true, summary: UNSUPPORTED_AGENT_SUMMARY };
+      }
+      // A builder model that will be asked is downloaded here, as its own download step, when it is missing.
       const peek = matchFixes(report, local.tried);
       const asksModel = peek.fixes.length > 0
         && !(peek.fixes[0]?.auto && !peek.fixes[0]?.stop)
@@ -550,8 +591,14 @@ async function repair(
           return { report, gaveUp: true, summary: fitProblem };
         }
         if (!(await deps.filesPresent(builder))) {
-          io.log(`builder files: missing, download_recipe ${builder}`);
-          const downloadedBuilder = await step(io, deps, 'download_recipe', () => downloadWithProgress(io, deps, builder));
+          const diskProblem = builderDiskProblem(builder, deps.freeDiskGB ? deps.freeDiskGB() : null, bytesToDownload(builder, deps.settings));
+          if (diskProblem) {
+            io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: diskProblem });
+            io.log(`agent attempt ${attempt}: ${diskProblem}`);
+            return { report, gaveUp: true, summary: diskProblem };
+          }
+          io.log(`builder files: missing, download_builder ${builder}`);
+          const downloadedBuilder = await step(io, deps, 'download_builder', () => downloadWithProgress(io, deps, builder));
           if (!downloadedBuilder.ok) {
             const summary = `The builder model ${builder} could not be downloaded: ${downloadedBuilder.detail}. Nothing was changed.`;
             io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
@@ -575,12 +622,13 @@ async function repair(
           io.log(checked.summary);
         }
       }
-      const supported = deps.mxcSupported ? deps.mxcSupported() : true;
-      const launch = decideAgentLaunch(supported, options.allowUnsandboxed === true);
-      if (launch === 'refuse') {
-        io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: UNSUPPORTED_AGENT_SUMMARY });
-        io.log(`agent attempt ${attempt}: ${UNSUPPORTED_AGENT_SUMMARY}`);
-        return { report, gaveUp: true, summary: UNSUPPORTED_AGENT_SUMMARY };
+      // The download and the builder check used part of the build's time budget: the attempt gets only what is left.
+      timeoutMs = budgetMs - (deps.now() - startedMs);
+      if (expired() || timeoutMs <= 0) {
+        const summary = 'Time budget ran out while the builder model was downloaded and checked';
+        io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
+        io.log(summary);
+        return { report, gaveUp: true, summary };
       }
       try {
         if (local.mode === 'agent') {
