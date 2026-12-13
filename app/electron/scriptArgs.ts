@@ -1,7 +1,7 @@
 import { folderForbidden } from './pathGuard';
 
 const SCRIPTS: Record<string, { switches: string[]; values: string[] }> = {
-  'Start-Local-Models.ps1': { switches: [], values: [] },
+  'Start-Local-Models.ps1': { switches: ['-PresetsOnly'], values: [] },
   'Stop-Local-Models.ps1': { switches: [], values: [] },
   'Build-LlamaCpp.ps1': { switches: [], values: [] },
   'Install-Startup.ps1': { switches: ['-Remove'], values: [] },

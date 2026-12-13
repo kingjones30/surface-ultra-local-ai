@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyticsFromMetrics, analyticsFromModelMetrics, buildTrayMenu, checkAlwaysFit, gpuBudgetFrom, lastRouterLogError, modeOf, modelsMaxFor, needGB,
-  parsePrometheus, parseRouterModelStates, planLoad, togetherCombo, tokensPerSecFromSlots,
+  parsePrometheus, parseRouterModelStates, planLoad, servicesShouldUnload, togetherCombo, tokensPerSecFromSlots,
   type FitRecipeLike,
 } from '../electron/features/dashboard/logic';
 import { sanitizeSettings } from '../electron/settingsSanitize';
@@ -20,9 +20,9 @@ describe('model modes', () => {
     expect(modelsMaxFor({ big: 'always', ghost: 'always' }, ['small'])).toBe(1);
   });
 
-  it('reads settings modes, defaults an old file, and refuses a broken one', () => {
+  it('reads settings modes, defaults an old file, and drops only a bad entry', () => {
     const base = {
-      modelsDir: 'D:\\models', engineDir: 'D:\\engine', routerPort: 9930, theme: 'dark' as const,
+      modelsDir: 'D:\\models', engineDir: 'D:\\engine', routerPort: 9931, theme: 'dark' as const,
       updateChannel: 'stable' as const, lastUpdateCheckAt: null, copilotConnected: false,
     };
     const old = sanitizeSettings(base);
@@ -31,14 +31,21 @@ describe('model modes', () => {
     const withModes = sanitizeSettings({ ...base, modelModes: { small: 'always' }, keepInTray: false });
     expect(withModes.ok && withModes.settings.modelModes).toEqual({ small: 'always' });
     expect(withModes.ok && withModes.settings.keepInTray).toBe(false);
-    expect(sanitizeSettings({ ...base, modelModes: { small: 'parked' } }).ok).toBe(false);
-    expect(sanitizeSettings({ ...base, modelModes: { 'Bad Id': 'iced' } }).ok).toBe(false);
+    // One bad entry must not reset the folders and the port: the rest of the file stays as saved.
+    const bad = sanitizeSettings({ ...base, modelModes: { small: 'parked', 'Bad Id': 'iced', mid: 'iced' } });
+    expect(bad.ok && bad.settings.modelModes).toEqual({ mid: 'iced' });
+    expect(bad.ok && bad.settings.routerPort).toBe(9931);
+    expect(bad.ok && bad.settings.modelsDir).toBe('D:\\models');
+    const notObject = sanitizeSettings({ ...base, modelModes: ['always'] });
+    expect(notObject.ok && notObject.settings.modelModes).toEqual({});
   });
 
-  it('allows the Copilot registration remove switch and nothing else new', () => {
+  it('allows the Copilot remove switch and the presets-only start, and nothing else new', () => {
     expect(scriptInvocation('Add-Copilot-Provider.ps1', ['-Recipe', 'small', '-Remove']))
       .toEqual({ name: 'Add-Copilot-Provider.ps1', args: ['-Recipe', 'small', '-Remove'] });
     expect('error' in scriptInvocation('Add-Copilot-Provider.ps1', ['-Recipe', 'small', '-Force'])).toBe(true);
+    expect(scriptInvocation('Start-Local-Models.ps1', ['-PresetsOnly'])).toEqual({ name: 'Start-Local-Models.ps1', args: ['-PresetsOnly'] });
+    expect('error' in scriptInvocation('Start-Local-Models.ps1', ['-Model', 'small'])).toBe(true);
   });
 });
 
@@ -82,6 +89,16 @@ describe('always-on fit check', () => {
     expect(iced.largestSwapGB).toBe(0);
   });
 
+  it('does not count swap models the presets leave out or cannot size', () => {
+    // big needs 27 GB even at 32K: on a 21 GB budget the presets leave it out, so it is no swap model here.
+    const leftOut = checkAlwaysFit([small, big], { small: 'always' }, 21);
+    expect(leftOut.ok).toBe(true);
+    expect(leftOut.largestSwapGB).toBe(0);
+    const custom: FitRecipeLike = { id: 'custom', memoryGB: 0, preset: {} };
+    const unknownSwap = checkAlwaysFit([small, custom], { small: 'always' }, 52);
+    expect(unknownSwap.ok).toBe(true);
+  });
+
   it('names the models this PC can keep loaded together, smallest first', () => {
     const combo = togetherCombo([big, mid, small], 40);
     expect(combo.ids).toEqual(['small', 'mid']);
@@ -91,30 +108,38 @@ describe('always-on fit check', () => {
 });
 
 describe('load plan (GPU swap)', () => {
-  it('goes straight ahead when the model fits the free memory', () => {
-    const plan = planLoad({ targetId: 'mid', needGB: 20, freeGB: 30, loaded: [], servicesLoaded: ['emb'] });
-    expect(plan).toEqual({ askServicesUnload: false, unloadSwapFirst: null, reason: '' });
+  it('goes straight ahead when nothing else is loaded', () => {
+    expect(planLoad({ targetId: 'mid', targetMode: 'swap', loaded: [], modelsMax: 1 })).toEqual({ unloadFirst: [], reason: '' });
   });
 
-  it('unloads a loaded swap model and asks the services when memory is short', () => {
+  it('gives a swap model the one swap slot, whatever the free memory', () => {
     const plan = planLoad({
-      targetId: 'big', needGB: 34, freeGB: 10,
+      targetId: 'big', targetMode: 'swap', modelsMax: 2,
       loaded: [{ id: 'mid', mode: 'swap' }, { id: 'small', mode: 'always' }],
-      servicesLoaded: ['qwen3-embedding-0.6b'],
     });
-    expect(plan.unloadSwapFirst).toBe('mid');
-    expect(plan.askServicesUnload).toBe(true);
-    expect(plan.reason).toMatch(/mid is unloaded first/);
+    expect(plan.unloadFirst).toEqual(['mid']);
+    expect(plan.reason).toMatch(/mid is unloaded first, so big takes the swap slot/);
   });
 
-  it('never unloads an always-on model or the target itself to make room', () => {
+  it('never unloads an always-on model or the target itself', () => {
     const plan = planLoad({
-      targetId: 'big', needGB: 34, freeGB: 10,
+      targetId: 'big', targetMode: 'swap', modelsMax: 2,
       loaded: [{ id: 'small', mode: 'always' }, { id: 'big', mode: 'swap' }],
-      servicesLoaded: [],
     });
-    expect(plan.unloadSwapFirst).toBeNull();
-    expect(plan.askServicesUnload).toBe(false);
+    expect(plan.unloadFirst).toEqual([]);
+  });
+
+  it('frees the swap slot for an always-on reload only when every slot is taken', () => {
+    const loaded = [{ id: 'other', mode: 'always' as const }, { id: 'mid', mode: 'swap' as const }];
+    expect(planLoad({ targetId: 'small', targetMode: 'always', loaded, modelsMax: 3 }).unloadFirst).toEqual([]);
+    expect(planLoad({ targetId: 'small', targetMode: 'always', loaded, modelsMax: 2 }).unloadFirst).toEqual(['mid']);
+  });
+
+  it('asks the services to unload only when the model needs more than is free and they hold models', () => {
+    expect(servicesShouldUnload(34, 10, ['qwen3-embedding-0.6b'])).toBe(true);
+    expect(servicesShouldUnload(34, 10, [])).toBe(false);
+    expect(servicesShouldUnload(20, 30, ['emb'])).toBe(false);
+    expect(servicesShouldUnload(null, 10, ['emb'])).toBe(false);
   });
 });
 
@@ -156,6 +181,9 @@ describe('router parsers', () => {
     const log = '1.0 I srv load: ok\n4.22 I srv run: instance name=x exited with status 1\n5.0 I srv load: x again';
     expect(lastRouterLogError(log, 'x')).toMatch(/exited with status 1/);
     expect(lastRouterLogError(log, 'y')).toBeNull();
+    // A whole id only: x-fast's failure is not x's.
+    expect(lastRouterLogError('2.0 I srv run: instance name=x-fast exited with status 1', 'x')).toBeNull();
+    expect(lastRouterLogError('2.0 I srv run: instance name=x-fast exited with status 1', 'x-fast')).toMatch(/x-fast exited/);
   });
 
   it('derives speed from one model\'s own metrics counters', () => {

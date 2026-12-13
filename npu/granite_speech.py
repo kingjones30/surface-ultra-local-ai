@@ -374,7 +374,8 @@ class GraniteSpeechNPU:
             return sorted(self.loaded)
 
     def close(self) -> None:
-        """Frees every loaded bucket. Buckets reload on the next transcription."""
+        """Frees every loaded bucket that no request has pinned. Buckets reload on the next transcription. The caller
+        holds the NPU lock, so no chain is running on the device."""
         import time  # noqa: PLC0415
         with self._mu:
             for T0 in sorted(self.loaded):
@@ -444,11 +445,6 @@ class GraniteSpeechNPU:
 
     def transcribe(self, audio: np.ndarray) -> str:
         return " ".join(t for t in (self.transcribe_segment(s) for s in split_audio(audio, self.max_seconds - 0.3)) if t)
-
-    def close(self) -> None:
-        for b in self.loaded.values():
-            b.close()
-        self.loaded.clear()
 
 
 def split_audio(audio: np.ndarray, max_s: float, min_s: float = 5.0) -> list[np.ndarray]:

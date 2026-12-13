@@ -355,7 +355,32 @@ function Test-ServicesRunning($Settings) {
 function Get-LoadedModelState($Settings, [string]$Id) {
     $base = Get-RouterBase $Settings
     $m = (Invoke-RestMethod "$base/models" -TimeoutSec 5).data | Where-Object { $_.id -eq $Id }
-    if ($m) { $m.status.value } else { $null }
+    # A load that died reports "unloaded" with failed set; say failed, so a wait for it ends at once.
+    if ($m) { if ($m.status.failed -eq $true) { 'failed' } else { $m.status.value } } else { $null }
+}
+
+# The llama-server process this repo started for this presets file (the saved PID, checked), or $null. Never another
+# program's server.
+function Get-OwnedRouterProcess($Settings) {
+    $savedPid = 0
+    if (-not (Test-Path -LiteralPath $Settings.PidPath)) { return $null }
+    if (-not [int]::TryParse((Get-Content $Settings.PidPath -TotalCount 1).Trim(), [ref]$savedPid)) { return $null }
+    $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
+    if ($info -and $info.Name -eq 'llama-server.exe' -and (Test-CommandOwnsPreset ([string]$info.CommandLine) $Settings.PresetPath)) { return $info }
+    return $null
+}
+
+# Why a running router must restart to serve these modes, or $null: its --models-max differs from what the modes
+# need, or it was started without --metrics. Only the command line of a router this repo started is read.
+function Get-RouterRestartReason([string]$CommandLine, [int]$ModelsMax) {
+    $argv = @(Split-CommandLine $CommandLine)
+    $running = $null
+    for ($i = 0; $i -lt $argv.Count - 1; $i++) { if ($argv[$i] -eq '--models-max') { $running = $argv[$i + 1] } }
+    if ("$running" -ne "$ModelsMax") {
+        return "it keeps up to $(if ($running) { $running } else { 'the default number of' }) model(s) loaded and the model modes now need $ModelsMax"
+    }
+    if ($argv -notcontains '--metrics') { return 'it was started without --metrics, which the Dashboard reads' }
+    return $null
 }
 
 function ConvertTo-IniValue($Value) {
@@ -573,8 +598,9 @@ function Get-ModelModes($Settings) {
     return $modes
 }
 
-# The router's --models-max for these modes: one loaded slot per always-on model, plus one swap slot, so a swap
-# load can never push an always-on model out.
+# The router's --models-max for these modes: one loaded slot per always-on model, plus one swap slot. Always-on models
+# carry load-on-startup in the presets, and the engine never picks one of those to unload, so a swap load replaces
+# the swap model instead.
 function Get-ModelsMax($Modes, $ReadyIds) {
     $always = @($ReadyIds | Where-Object { $Modes[$_] -eq 'always' }).Count
     return $always + 1
@@ -645,6 +671,8 @@ function Write-LocalModelsIni($Settings, $Catalog) {
         foreach ($entry in @(Get-RecipePresetEntries $recipe $recipeOverrides)) {
             $lines += "$($entry.Name) = $(ConvertTo-IniValue $entry.Value)"
         }
+        # Always on: the router loads it when it starts, and the engine never unloads it to make room for another model.
+        if ($modes[[string]$recipe.id] -eq 'always') { $lines += 'load-on-startup = true' }
     }
     Set-Content -Path $Settings.PresetPath -Value $lines -Encoding ascii
     foreach ($id in $ready) { Write-Output $id }

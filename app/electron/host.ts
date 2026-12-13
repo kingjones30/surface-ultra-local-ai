@@ -549,8 +549,11 @@ function settingsGet() { return loadSettings(); }
 function settingsSave(input: unknown) {
   const parsed = sanitizeSettings(input, installLimits());
   if (!parsed.ok) return parsed;
-  saveSettings(parsed.settings);
-  return parsed.settings;
+  // Model modes belong to the main process (Dashboard and tray change them), so a page saving an older copy of the
+  // settings never puts back a mode that was changed since it loaded them.
+  const next = { ...parsed.settings, modelModes: loadSettings().modelModes };
+  saveSettings(next);
+  return next;
 }
 function catalogRecipes() { return catalog().recipes; }
 async function catalogRefresh() { await refreshLiveCatalog(); return { recipes: catalog().recipes, meta: catalogMeta() }; }

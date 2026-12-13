@@ -537,7 +537,11 @@ function Get-SurfaceUltraSettings {
 }
 function Get-RecipeCatalog { [pscustomobject]@{ recipes = @(); defaults = $null } }
 function Write-LocalModelsIni { @() }
+function Get-ModelModes { @{} }
+function Get-ModelsMax { 1 }
 function Test-RouterRunning { $true }
+function Get-OwnedRouterProcess { $null }
+function Get-RouterRestartReason { $null }
 function Get-RouterBase { 'http://127.0.0.1:9' }
 '@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
     $start = Join-Path $scripts 'Start-Local-Models.ps1'

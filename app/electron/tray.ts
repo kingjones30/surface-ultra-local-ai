@@ -1,7 +1,7 @@
 import { app, Menu, Tray, nativeImage, type MenuItemConstructorOptions } from 'electron';
 import * as path from 'path';
 import type { Host } from './host';
-import { dashboardEngine, dashboardLoad, dashboardSetMode, dashboardSnapshot, dashboardUnload } from './features/dashboard/index';
+import { dashboardEngine, dashboardLoad, dashboardSetMode, dashboardTrayView, dashboardUnload } from './features/dashboard/index';
 import { buildTrayMenu, type TrayAction, type TrayItem } from './features/dashboard/logic';
 
 let tray: Tray | null = null;
@@ -15,6 +15,11 @@ export function trayQuitting(): boolean {
 
 export function markTrayQuitting(): void {
   quitting = true;
+}
+
+/** True while the tray icon exists, so closing the window may hide it there instead of quitting. */
+export function trayActive(): boolean {
+  return tray !== null;
 }
 
 async function runAction(ctx: Host, item: TrayItem, showWindow: () => void): Promise<void> {
@@ -59,24 +64,19 @@ export async function refreshTrayMenu(ctx: Host, showWindow: () => void): Promis
   if (refreshing) return refreshing;
   refreshing = (async () => {
     try {
-      const snap = await dashboardSnapshot(ctx);
-      const freeGpuGB = snap.gpu.freeMiB === null ? null : Math.round(((snap.gpu.freeMiB * 1048576) / 1e9) * 10) / 10;
-      const items = buildTrayMenu({
-        engineRunning: snap.engine.running,
-        enginePort: snap.engine.port,
-        freeGpuGB,
-        models: snap.models.map((m) => ({ id: m.id, title: m.title, mode: m.mode, loaded: m.loaded })),
-      });
+      // The light reading (nvidia-smi, /health, /models): it runs every 15 s while the app is in the tray.
+      const view = await dashboardTrayView(ctx);
+      const items = buildTrayMenu(view);
       tray?.setContextMenu(Menu.buildFromTemplate(toMenuItems(ctx, items, showWindow)));
-      tray?.setToolTip(snap.engine.running
-        ? `${ctx.brand.productName}: engine running on port ${snap.engine.port}`
+      tray?.setToolTip(view.engineRunning
+        ? `${ctx.brand.productName}: engine running on port ${view.enginePort}`
         : `${ctx.brand.productName}: engine stopped`);
     } catch { /* keep the last menu; the next refresh tries again */ }
   })();
   try { await refreshing; } finally { refreshing = null; }
 }
 
-/** Creates the taskbar tray icon. The menu refreshes every 10 s and again each time it opens. */
+/** Creates the taskbar tray icon. The menu refreshes every 15 s and again each time it opens. */
 export function installTray(ctx: Host, showWindow: () => void): Tray | null {
   if (tray) return tray;
   const iconPath = path.join(__dirname, '..', 'build', 'icon.ico');
@@ -89,7 +89,7 @@ export function installTray(ctx: Host, showWindow: () => void): Tray | null {
   // A right-click opens the menu: rebuild it first so it never shows a stale state.
   tray.on('right-click', () => { void refreshTrayMenu(ctx, showWindow); });
   void refreshTrayMenu(ctx, showWindow);
-  const timer = setInterval(() => { void refreshTrayMenu(ctx, showWindow); }, 10_000);
+  const timer = setInterval(() => { void refreshTrayMenu(ctx, showWindow); }, 15_000);
   timer.unref?.();
   app.once('before-quit', () => {
     clearInterval(timer);

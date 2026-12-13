@@ -28,7 +28,7 @@ export const dashboardCopy = {
   stateIced: 'iced',
   needs: (gb: number | null) => (gb === null ? 'Memory needed: not known' : `Needs about ${gb} GB`),
   catalog: (gb: number) => `catalog ${gb} GB`,
-  measured: (gb: number) => `measured ${gb} GB`,
+  measured: (gb: number) => `router process RAM ${gb} GB`,
   health: 'Health',
   lastError: 'Last load error',
   analytics: 'Analytics',

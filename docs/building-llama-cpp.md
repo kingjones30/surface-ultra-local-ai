@@ -4,10 +4,11 @@
 
 ## What build is used
 
-The released engine (`engine-12974-3`) and the router run **llama.cpp release b12974 (commit `72a780e`, 2026-12-04)
-plus two small patches** ([`patches/llama.cpp/nvfp4-unit-scales-b12974.patch`](../patches/llama.cpp/nvfp4-unit-scales-b12974.patch)
-and [`patches/llama.cpp/thinking-fixes-b12974.patch`](../patches/llama.cpp/thinking-fixes-b12974.patch), both below),
-built with CUDA 13.5 for Arm64 and reported as build 12974, commit `72a780e-units-think`. b12974 has Qwen 4 support
+The released engine (`engine-12974-4`) and the router run **llama.cpp release b12974 (commit `72a780e`, 2026-12-04)
+plus three small patches** ([`patches/llama.cpp/nvfp4-unit-scales-b12974.patch`](../patches/llama.cpp/nvfp4-unit-scales-b12974.patch),
+[`patches/llama.cpp/thinking-fixes-b12974.patch`](../patches/llama.cpp/thinking-fixes-b12974.patch) and
+[`patches/llama.cpp/router-always-on-b12974.patch`](../patches/llama.cpp/router-always-on-b12974.patch), all below),
+built with CUDA 13.5 for Arm64 and reported as build 12974, commit `72a780e-units-think-pin`. b12974 has Qwen 4 support
 (#33626) and the DSpark speculative-decoding draft PR (#32218) merged.
 
 The previous engine (`engine-12613`) was master at commit `e196c7593` plus the DSpark PR. Measured on the same PC the
@@ -89,6 +90,24 @@ Measured on Jones 2 with MiniCPM-V 4.7 thinking, same prompts on both engines:
 | Same, streamed | empty reply | "Pong" |
 | "What is 17 times 3? Answer with the number only." | empty reply, "51" in thinking | "51" |
 | A long question cut at 24 tokens | thinking only | thinking only |
+
+### The always-on patch
+
+The Dashboard and the tray can set a model to **Always on**: it loads when the router starts and stays loaded while
+other models come and go. The scripts give the router one slot per always-on model plus one slot that the other models
+share (`--models-max`), and mark each always-on model with `load-on-startup = true` in the presets file. A stock router
+still unloads its least recently used idle model when every slot is taken, and that can be an always-on model. The
+patch (one file, 6 lines in `server_models_sched::pick_victim`) skips models whose preset has `load-on-startup` set, so
+the model that came and went before is the one replaced. With every slot held by always-on models, a request for
+another model waits for a slot instead of pushing one out; the scripts' slot count never lets that happen.
+
+Measured on a 64 GB N1X PC with `gemma-4-e4b-fast` and `lfm3-1.7b-fast` always on (`--models-max 3`), then a request
+for `lfm3-vl-2b-fast` followed by one for `gemma-4-12b-fast`:
+
+| Engine | Loaded after the second request |
+|---|---|
+| revision 3 (no patch) | `gemma-4-12b-fast`, `lfm3-1.7b-fast`, `lfm3-vl-2b-fast`: the always-on `gemma-4-e4b-fast` was unloaded |
+| revision 4 (patch) | `gemma-4-12b-fast`, `gemma-4-e4b-fast`, `lfm3-1.7b-fast`: both always-on models stayed |
 
 ## Why this build, and not a release binary
 

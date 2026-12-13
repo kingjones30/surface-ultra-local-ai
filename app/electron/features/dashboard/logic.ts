@@ -93,7 +93,10 @@ export interface AlwaysFitCheck {
 
 /**
  * The Always-on gate: every always-on model plus the largest swap model must fit
- * the budget together, because a swap load must never push an always-on model out.
+ * the budget together. The engine never unloads an always-on model to make room,
+ * so a swap model that did not fit beside them would fail to load instead.
+ * Swap models the presets leave out (too big for this PC) are not counted, and
+ * a swap model whose memory is not known (a custom recipe) cannot be counted.
  */
 export function checkAlwaysFit(recipes: readonly FitRecipeLike[], modes: Record<string, ModelMode>, budgetGB: number | null): AlwaysFitCheck {
   const base: AlwaysFitCheck = { ok: false, totalGB: null, alwaysGB: null, largestSwapGB: null, budgetGB, problem: null };
@@ -104,6 +107,7 @@ export function checkAlwaysFit(recipes: readonly FitRecipeLike[], modes: Record<
     const { need, status } = needGB(recipe, budgetGB);
     const mode = modeOf(modes, recipe.id);
     if (mode === 'iced') continue;
+    if (mode === 'swap' && (need === null || status === 'unknown' || status === 'too-big')) continue;
     if (need === null || status === 'unknown') {
       return { ...base, problem: `The memory ${recipe.id} needs is not known, so Always on cannot be checked.` };
     }
@@ -142,43 +146,39 @@ export function togetherCombo(recipes: readonly FitRecipeLike[], budgetGB: numbe
 }
 
 export interface LoadPlan {
-  /** Ask the AI services to unload their idle models before the router loads. */
-  askServicesUnload: boolean;
-  /** A loaded swap-mode model to unload first, or null. The target and always-on models are never named. */
-  unloadSwapFirst: string | null;
+  /** Loaded swap-mode models to unload first. The target and always-on models are never named. */
+  unloadFirst: string[];
   /** Why the plan takes a turn, in one line. Empty when the load can go straight ahead. */
   reason: string;
 }
 
 /**
- * How a load takes its turn. On this PC the GPU and NPU share one memory pool, so
- * a model that needs more than the free GPU memory first frees what can be freed:
- * a loaded swap model (it reloads on demand) and the services' idle models (they
- * reload on their next request). Always-on models are never unloaded to make room.
+ * Which models a load replaces. There is one swap slot: loading a swap model
+ * first unloads any other loaded swap model, so the router never has to choose
+ * (an engine before revision 4 could choose an always-on model). Reloading an
+ * always-on model frees the swap slot only when every slot is taken.
  */
 export function planLoad(input: {
   targetId: string;
-  needGB: number | null;
-  freeGB: number | null;
+  targetMode: ModelMode;
   loaded: readonly { id: string; mode: ModelMode }[];
-  servicesLoaded: readonly string[];
+  modelsMax: number;
 }): LoadPlan {
-  const swapLoaded = input.loaded.find((m) => m.id !== input.targetId && m.mode === 'swap');
-  if (input.needGB === null || input.freeGB === null) {
-    return { askServicesUnload: false, unloadSwapFirst: null, reason: '' };
-  }
-  if (input.needGB <= input.freeGB) return { askServicesUnload: false, unloadSwapFirst: null, reason: '' };
-  const askServicesUnload = input.servicesLoaded.length > 0;
-  const unloadSwapFirst = swapLoaded ? swapLoaded.id : null;
-  if (!askServicesUnload && !unloadSwapFirst) return { askServicesUnload: false, unloadSwapFirst: null, reason: '' };
-  const parts: string[] = [];
-  if (unloadSwapFirst) parts.push(`${unloadSwapFirst} is unloaded first`);
-  if (askServicesUnload) parts.push('the AI services unload their idle models');
-  return {
-    askServicesUnload,
-    unloadSwapFirst,
-    reason: `${input.targetId} needs about ${input.needGB} GB and ${input.freeGB} GB is free, so ${parts.join(' and ')}.`,
-  };
+  const others = input.loaded.filter((m) => m.id !== input.targetId);
+  const swaps = others.filter((m) => m.mode === 'swap').map((m) => m.id);
+  const unloadFirst = input.targetMode === 'swap' || others.length >= input.modelsMax ? swaps : [];
+  if (!unloadFirst.length) return { unloadFirst: [], reason: '' };
+  return { unloadFirst, reason: `${unloadFirst.join(', ')} ${unloadFirst.length === 1 ? 'is' : 'are'} unloaded first, so ${input.targetId} takes the swap slot.` };
+}
+
+/**
+ * On this PC the GPU and NPU share one memory pool, so a model that needs more
+ * than the free dedicated GPU memory asks the AI services to unload their idle
+ * models first (they reload on their next request). Free dedicated memory is
+ * the cautious reading: a model can also use shared memory.
+ */
+export function servicesShouldUnload(needGB: number | null, freeGB: number | null, servicesLoaded: readonly string[]): boolean {
+  return needGB !== null && freeGB !== null && needGB > freeGB && servicesLoaded.length > 0;
 }
 
 // --- Router readings -------------------------------------------------------
@@ -271,9 +271,14 @@ export function analyticsFromMetrics(text: string, ids: readonly string[]): Reco
   return out;
 }
 
-/** The last router-log line that names this model and reports a failure. Null when the log has none. */
+/**
+ * The last router-log line that names this model (as a whole id: "x" never matches "x-fast") and reports a failure.
+ * Null when the log has none.
+ */
 export function lastRouterLogError(logText: string, id: string): string | null {
-  const lines = logText.split(/\r?\n/).filter((line) => line.includes(id) && /fail|error|exited with status/i.test(line));
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const named = new RegExp(`(^|[^a-z0-9._-])${escaped}($|[^a-z0-9._-])`, 'i');
+  const lines = logText.split(/\r?\n/).filter((line) => named.test(line) && /fail|error|exited with status/i.test(line));
   const last = lines[lines.length - 1]?.trim();
   return last ? last.slice(0, 300) : null;
 }

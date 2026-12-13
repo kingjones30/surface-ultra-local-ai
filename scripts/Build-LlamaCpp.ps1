@@ -3,7 +3,9 @@
 # drafting merged), applies patches\llama.cpp\nvfp4-unit-scales-b12974.patch
 # (NVFP4 files made before scale tensors were stored load as before) and
 # patches\llama.cpp\thinking-fixes-b12974.patch (short answers left inside an
-# unclosed thinking block come back as the reply), builds
+# unclosed thinking block come back as the reply) and
+# patches\llama.cpp\router-always-on-b12974.patch (the router never unloads an
+# always-on model, one with load-on-startup, to make room for another), builds
 # for the RTX Spark GPU (sm_121a) with CUDA, and copies the binaries into
 # bin\llama.cpp\.
 # Needs Visual Studio Build Tools (Arm64), a CUDA toolkit with nvcc, CMake,
@@ -35,7 +37,8 @@ $buildNumber = '12974'
 # Revision 3: thinking fixes (short answers left in an unclosed thinking block, thinking off next to a preset effort,
 # effort none/off as thinking off, thinking off on templates without a switch, thinking limits on Inkling, Nemotron
 # and Muse Glimmer, template refusals as 400, a load a client gave up on, a presets reload while a model answers).
-$engineRevision = '3'
+# Revision 4: always-on models (load-on-startup) are never the model the router unloads to make room.
+$engineRevision = '4'
 
 $missing = @()
 
@@ -125,13 +128,19 @@ try {
     if (-not (Test-Path -LiteralPath $thinkPatch)) { throw "Patch not found: $thinkPatch" }
     & $git.Source apply --ignore-whitespace --whitespace=nowarn $thinkPatch
     if ($LASTEXITCODE -ne 0) { throw "Could not apply the thinking fixes patch to llama.cpp commit $fullCommit." }
-    $commitLabel = "$pinnedCommit-units-think"
+    # Always: an always-on model (load-on-startup in the presets) is never the one the router unloads to make room, so
+    # a model that comes and goes replaces the other model that comes and goes (docs\building-llama-cpp.md).
+    $pinPatch = Join-Path $root 'patches\llama.cpp\router-always-on-b12974.patch'
+    if (-not (Test-Path -LiteralPath $pinPatch)) { throw "Patch not found: $pinPatch" }
+    & $git.Source apply --ignore-whitespace --whitespace=nowarn $pinPatch
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply the always-on patch to llama.cpp commit $fullCommit." }
+    $commitLabel = "$pinnedCommit-units-think-pin"
     if ($WithDory) {
         $patch = Join-Path $root 'patches\llama.cpp\dory-pr30306-on-b12974.patch'
         if (-not (Test-Path -LiteralPath $patch)) { throw "Patch not found: $patch" }
         & $git.Source apply --ignore-whitespace --whitespace=nowarn $patch
         if ($LASTEXITCODE -ne 0) { throw "Could not apply the Dory patch to llama.cpp commit $fullCommit." }
-        $commitLabel = "$pinnedCommit-units-think-dory"
+        $commitLabel = "$pinnedCommit-units-think-pin-dory"
         Write-Host "Applied the Dory patch (llama.cpp pull request #30306)."
     }
 

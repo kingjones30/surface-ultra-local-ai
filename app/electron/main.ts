@@ -4,7 +4,7 @@ import { cspFor } from './csp';
 import { createHost } from './host';
 import { registerAll } from './features/registry';
 import { externalOpenAllowed, navigationAllowed, permissionGranted, type NavOptions } from './windowPolicy';
-import { installTray, markTrayQuitting, trayQuitting } from './tray';
+import { installTray, markTrayQuitting, trayActive, trayQuitting } from './tray';
 
 // One copy at a time. A second launch (Start menu, desktop icon, a double click) brings the open window forward and
 // ends before it creates anything, so two copies never run two update checks, two installs or two routers.
@@ -81,9 +81,9 @@ function createWindow(host: ReturnType<typeof createHost>) {
   win.webContents.on('will-redirect', blockNavigation);
   host.attachWindow(win);
   // With "Keep running in the tray" on (the default), closing hides the window and the
-  // tray icon keeps the engine controls at hand. Off, closing quits as before.
+  // tray icon keeps the engine controls at hand. Off, or with no tray icon, closing quits as before.
   win.on('close', (event) => {
-    if (!trayQuitting() && host.loadSettings().keepInTray) {
+    if (!trayQuitting() && trayActive() && host.loadSettings().keepInTray) {
       event.preventDefault();
       win.hide();
     }

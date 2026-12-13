@@ -3,7 +3,8 @@
 # config\local-models.ini from recipes\catalog.json, config\overrides.json, and your settings.
 #   .\scripts\Start-Local-Models.ps1
 #   .\scripts\Start-Local-Models.ps1 -Model minicpm-v-4.7-fast
-param([string]$Model, [string]$ListenAddress)
+#   .\scripts\Start-Local-Models.ps1 -PresetsOnly   # rewrite the presets; apply them only if the router already runs
+param([string]$Model, [string]$ListenAddress, [switch]$PresetsOnly)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
@@ -30,23 +31,38 @@ else { Write-Host "Presets written for: $($ready -join ', ')" }
 
 # --- Start the router, or reuse the one already running ---
 $needStart = -not (Test-RouterRunning $settings)
+if ($needStart -and $PresetsOnly) {
+    Write-Host "The local model router is stopped. The presets file is written; it applies when the router starts."
+    exit 0
+}
+$ownedRouter = $null
+if (-not $needStart) { $ownedRouter = Get-OwnedRouterProcess $settings }
+if ($ownedRouter) {
+    # --models-max and --metrics are fixed when the router starts. A router this repo started with other values (the
+    # model modes changed, or an older version started it) restarts, so an always-on model gets its own slot.
+    $restartWhy = Get-RouterRestartReason ([string]$ownedRouter.CommandLine) $modelsMax
+    if ($restartWhy) {
+        Write-Host "Restarting the local model router: $restartWhy." -ForegroundColor Yellow
+        & (Join-Path $PSScriptRoot 'Stop-Local-Models.ps1') | Out-Host
+        $needStart = $true
+    }
+}
 if (-not $needStart) {
     # The router reads the presets file when it starts, and again when GET /models?reload=1 asks it to. Ask, so a
     # model downloaded or changed since it started is listed now. The loaded model stays loaded unless its preset changed.
     $listed = @()
     try { $listed = @((Invoke-RestMethod "$base/models?reload=1" -TimeoutSec 60).data | ForEach-Object { [string]$_.id }) } catch {}
     $missing = @($ready | Where-Object { $listed -notcontains $_ })
-    if ($missing.Count -eq 0) { Write-Host "The local model router is already running at $base/v1. It reloaded the presets file." }
+    if ($missing.Count -eq 0) {
+        Write-Host "The local model router is already running at $base/v1. It reloaded the presets file."
+        if (-not $ownedRouter -and $alwaysIds.Count) {
+            Write-Host "This router was not started by these scripts, so it keeps its own limit on loaded models. Restart it from Super Ultra for always-on models to keep their own slots." -ForegroundColor Yellow
+        }
+    }
     else {
         # An engine without reload support: restart the router, but only one this repo started (Stop-Local-Models.ps1
         # checks the saved PID runs this repo's presets file). Never stop someone else's server.
-        $owned = $false
-        $savedPid = 0
-        if ((Test-Path -LiteralPath $settings.PidPath) -and [int]::TryParse((Get-Content $settings.PidPath -TotalCount 1).Trim(), [ref]$savedPid)) {
-            $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
-            $owned = $info -and $info.Name -eq 'llama-server.exe' -and (Test-CommandOwnsPreset ([string]$info.CommandLine) $settings.PresetPath)
-        }
-        if ($owned) {
+        if ($ownedRouter) {
             Write-Host "The running router does not list $($missing -join ', ') after reloading, so it is being restarted." -ForegroundColor Yellow
             & (Join-Path $PSScriptRoot 'Stop-Local-Models.ps1') | Out-Host
             $needStart = $true
@@ -97,10 +113,12 @@ if ($needStart) {
     (Invoke-RestMethod "$base/models").data | Where-Object { $_.id -notmatch '/' } | ForEach-Object { Write-Host "  $($_.id)" }
 }
 
-# Always-on models load now and stay loaded: --models-max above leaves them their own slots, so a swap load
-# never pushes one out. Before one loads, a model that needs more than the free GPU memory asks the AI services
-# to unload their idle models first (the GPU and NPU share one memory pool on this PC, and the services' models
-# reload on their next request).
+# Always-on models load now (a new router already started loading them: load-on-startup) and stay loaded:
+# --models-max leaves them their own slots, and the engine never unloads a load-on-startup model to make room, so a
+# swap load replaces the swap model. An engine without that rule (before engine revision 4) can still unload one.
+# Before one loads, a model that needs more than the free dedicated GPU memory asks the AI services to unload their
+# idle models (the GPU and NPU share one memory pool on this PC; the services' models reload on their next request).
+# Free dedicated memory is the cautious reading: a model can also use shared memory, so this can ask a little early.
 $budget = $null
 if ($settings.AutoFit) { $budget = Get-GpuMemoryBudget $settings }
 foreach ($id in $alwaysIds) {
