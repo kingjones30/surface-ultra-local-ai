@@ -4,7 +4,7 @@
 import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { powershellCommand, windowsCommand } from '../mxc/command-line.js';
+import { powershellCommand, quoteWindowsArg, windowsCommand } from '../mxc/command-line.js';
 import { scriptEnv, toolPath } from './system-tools.js';
 import { loadSettings } from '../settings.js';
 
@@ -70,11 +70,15 @@ export function runProcess(command: string, args: string[], timeoutMs: number, q
     const argv = verbatim
       ? [quote === 'powershell' ? powershellCommand(args) : windowsCommand(args)]
       : args;
-    const child = spawn(toolPath(command), argv, {
+    const exe = toolPath(command);
+    const child = spawn(exe, argv, {
       windowsHide: true,
       cwd,
       env: scriptEnv(),
       windowsVerbatimArguments: verbatim,
+      // Verbatim arguments also leave the program's own path unquoted on the command line, so a program in a folder
+      // with a space (the engine's default, %LOCALAPPDATA%\Super Ultra\engine) read the rest of its path as an argument.
+      ...(verbatim ? { argv0: quoteWindowsArg(exe) } : {}),
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
