@@ -6,7 +6,7 @@ import { Card, Chip, PageFooter, SectionHeader } from '../../components/Card';
 import { ProgressBar } from '../../components/Feedback';
 import { Icon, Spinner } from '../../components/Icon';
 import type { RunFn } from '../../types';
-import { engineProgressText, useEngine } from './useEngine';
+import { engineProgressText, engineUpdateWords, useEngine } from './useEngine';
 
 export function Engine({ brand, run, go }: { brand: Brand; run: RunFn; go: () => void }) {
   const engine = useEngine();
@@ -20,6 +20,11 @@ export function Engine({ brand, run, go }: { brand: Brand; run: RunFn; go: () =>
   const download = () => run('engine', async () => {
     setMsg('');
     if (await engine.download()) setMsg(engineCopy.downloaded);
+  });
+  const update = () => run('engine', async () => {
+    setMsg('');
+    const r = await engine.update();
+    if (r?.ok) setMsg(engineUpdateWords(r));
   });
   const useRecommended = () => run('engine', async () => {
     setMsg('');
@@ -38,7 +43,17 @@ export function Engine({ brand, run, go }: { brand: Brand; run: RunFn; go: () =>
         {st?.present ? (
           <>
             <h3 className="row"><span className="ok-icon"><Icon name="checkmark" size={18} strokeWidth={2.5} /></span>{engineCopy.ready}</h3>
-            <p className="muted">{engineCopy.readyBody(st.engineDir)}</p>
+            <p className="muted">{engineCopy.readyBody(st.engineDir)}{st.installedTag ? ` ${engineCopy.installedTag(st.installedTag)}` : ''}</p>
+            {st.update && (
+              <>
+                <h3 className="row">{engineCopy.updateTitle(st.update.tag)}<Chip tone="ok">{engineCopy.recommended}</Chip></h3>
+                <p>{engineCopy.updateBody}</p>
+                <Button variant="primary" size="big" loading={engine.installing} disabled={engine.installing || preview} onClick={() => void update()}>
+                  <Icon name="download" size={18} />{engineCopy.update}
+                </Button>
+              </>
+            )}
+            {published && st.installedByApp === false && <p className="muted">{engineCopy.notOurs}</p>}
           </>
         ) : (
           <>

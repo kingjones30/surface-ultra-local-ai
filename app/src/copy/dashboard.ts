@@ -12,6 +12,8 @@ export const dashboardCopy = {
   versionUnknown: 'The engine version could not be read.',
   startEngine: 'Start engine',
   stopEngine: 'Stop engine',
+  engineUpdate: (tag: string | null) => `A newer engine is ready${tag ? `: ${tag}` : ''}. Updating stops the engine for a few seconds; loaded models load again on their next request.`,
+  updateEngine: 'Update engine',
   gpu: 'GPU memory now',
   gpuUnavailable: 'The graphics card could not be read.',
   used: (used: string, total: string) => `${used} of ${total} used`,
