@@ -1,6 +1,6 @@
 import {
   Activity, ArrowLeft, ArrowRight, ArrowUpRight, AudioWaveform, BookOpen, Bot, Boxes, Check, ChevronDown, ChevronRight,
-  ChevronsLeft, ChevronsRight, Circle, CircleCheck, Clock, Compass, Copy, Cpu, Download, ExternalLink, Eye, FileSearch,
+  ChevronsLeft, ChevronsRight, Circle, CircleCheck, Clock, Compass, Copy, Cpu, Download, ExternalLink, Eye, Feather, FileSearch,
   FileText, FlaskConical, FolderOpen, Gauge, Hammer, HardDrive, Home, Info, LayoutGrid, Library, ListChecks, Loader2, Lock,
   MemoryStick, MessagesSquare, Mic, Minus, MonitorCheck, MoreHorizontal, Package, PanelLeftClose, PanelLeftOpen, Pause,
   Play, Plug, Puzzle, Rocket, RotateCcw, ScrollText, Search, Send, Settings, ShieldCheck, SlidersHorizontal, Sparkles,
@@ -21,7 +21,7 @@ const ICONS = {
   copy: Copy, terminal: Terminal, bot: Bot, compass: Compass, library: Library, activity: Activity, back: ArrowLeft,
   info: Info, sliders: SlidersHorizontal, clock: Clock, lock: Lock, arrowUpRight: ArrowUpRight, list: ListChecks,
   boxes: Boxes, fileSearch: FileSearch, flask: FlaskConical, puzzle: Puzzle, stethoscope: Stethoscope,
-  rocket: Rocket, wrench: Wrench, foldLeft: ChevronsLeft, foldRight: ChevronsRight,
+  rocket: Rocket, wrench: Wrench, foldLeft: ChevronsLeft, foldRight: ChevronsRight, hermes: Feather,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

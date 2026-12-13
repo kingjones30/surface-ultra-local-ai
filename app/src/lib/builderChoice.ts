@@ -9,3 +9,20 @@ export function keptBuilderChoice(current: string, choices: readonly { id: strin
   if (current === BUILDER_AUTO) return current;
   return choices.some((choice) => choice.id === current) ? current : BUILDER_AUTO;
 }
+
+/** Who does the building: set by the setup wizard's local-model path, so Build and Deploy start on the local model. */
+export type BuildWith = 'copilot' | 'local';
+const BUILD_WITH_KEY = 'su.build.with';
+
+export function readBuildWith(): BuildWith | null {
+  try {
+    const value = localStorage.getItem(BUILD_WITH_KEY);
+    return value === 'local' || value === 'copilot' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveBuildWith(value: BuildWith): void {
+  try { localStorage.setItem(BUILD_WITH_KEY, value); } catch { /* convenience only */ }
+}

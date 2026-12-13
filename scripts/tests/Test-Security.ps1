@@ -573,6 +573,34 @@ try {
     Fail 'loopback-only checks' $_.Exception.Message
 }
 
+Write-Host "Hermes publish input"
+$hermesWork = New-Work
+try {
+    # The real recipe-id rule, with no Hermes on PATH: a bad id must stop the script before it looks for Hermes.
+    $scripts = Join-Path $hermesWork 'scripts'
+    New-Item -ItemType Directory -Force -Path $scripts | Out-Null
+    Copy-Item (Join-Path $repo 'scripts\Add-Hermes-Provider.ps1') (Join-Path $scripts 'Add-Hermes-Provider.ps1')
+    $common = Get-Content -LiteralPath (Join-Path $repo 'scripts\common.ps1') -Raw
+    $rule = [regex]::Match($common, '(?ms)^function Test-RecipeId\b.*?^\}').Value
+    if (-not $rule) { throw 'Test-RecipeId not found in common.ps1' }
+    Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Value $rule -Encoding ascii
+    $publish = Join-Path $scripts 'Add-Hermes-Provider.ps1'
+    $injected = Invoke-Captured $publish '-Default x;calc'
+    $upper = Invoke-Captured $publish '-Default ../models'
+    $both = Invoke-Captured $publish '-Default gemma-4-12b-fast -Remove'
+    $src = Get-Content -LiteralPath (Join-Path $repo 'scripts\Add-Hermes-Provider.ps1') -Raw
+    $ok = ($injected.Code -eq 1) -and ($injected.Out -match 'is not a recipe id') `
+        -and ($upper.Code -eq 1) -and ($upper.Out -match 'is not a recipe id') `
+        -and ($both.Code -eq 1) -and ($both.Out -match 'cannot be used together') `
+        -and ($src -notmatch 'Invoke-Expression|iex\s|api_key|key_env|config\.yaml') `
+        -and ($src -match "-CommandType Application")
+    if ($ok) { Pass 'hermes publish input' } else { Fail 'hermes publish input' "injected=$($injected.Code) $($injected.Out) upper=$($upper.Code) $($upper.Out) both=$($both.Code) $($both.Out)" }
+} catch {
+    Fail 'hermes publish input' $_.Exception.Message
+} finally {
+    Remove-Work $hermesWork
+}
+
 if ($failures.Count -gt 0) {
     Write-Host ""
     Write-Host "$($failures.Count) failed"

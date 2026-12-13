@@ -4,7 +4,7 @@ export const FEATURE_IDS = [
   'home', 'router', 'startup', 'chat', 'settings', 'updates', 'update', 'dialog',
   'script', 'shell', 'log', 'window',
   'library', 'copilot-center', 'palette', 'tour',
-  'monitor', 'bench', 'doctor', 'local', 'dashboard',
+  'monitor', 'bench', 'doctor', 'local', 'dashboard', 'hermes',
 ] as const;
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
@@ -25,6 +25,7 @@ export const UI_CHANNELS = [
   'download-progress',
   'engine:download', 'engine:open-smart-app-control', 'engine:pick', 'engine:progress', 'engine:smart-app-control', 'engine:status',
   'engine:use-recommended',
+  'hermes:open', 'hermes:status',
   'library:delete', 'library:delete-recipe', 'library:import', 'library:list', 'library:pick',
   'library:plan-delete', 'library:plan-delete-recipe', 'library:plan-repair', 'library:repair', 'library:repair-stop',
   'library:sources', 'library:verify', 'library:verify-progress',

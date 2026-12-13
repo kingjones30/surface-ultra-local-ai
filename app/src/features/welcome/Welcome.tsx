@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Brand } from '../../bridge';
 import { welcomeCopy as copy } from '../../copy/welcome';
@@ -7,17 +7,20 @@ import { Icon, type IconName } from '../../components/Icon';
 import { SETUP_STEPS } from '../../components/Stepper';
 import type { Page } from '../../types';
 import { stagger } from '../../theme/motion';
+import { LocalSetup } from './LocalSetup';
 
-type Path = 'copilot' | 'guided' | 'manual' | 'existing';
+type Path = 'copilot' | 'local' | 'guided' | 'manual' | 'existing';
 const PATHS: { id: Path; icon: IconName }[] = [
   { id: 'copilot', icon: 'bot' },
+  { id: 'local', icon: 'lock' },
   { id: 'guided', icon: 'list' },
   { id: 'manual', icon: 'terminal' },
   { id: 'existing', icon: 'library' },
 ];
+const PATH_IDS = new Set<string>(PATHS.map((p) => p.id));
 
 function readPath(): Path | null {
-  try { const v = localStorage.getItem('su.setup.path'); return v === 'copilot' || v === 'guided' || v === 'manual' || v === 'existing' ? v : null; } catch { return null; }
+  try { const v = localStorage.getItem('su.setup.path'); return v && PATH_IDS.has(v) ? v as Path : null; } catch { return null; }
 }
 function savePath(p: Path | null) {
   try { if (p) localStorage.setItem('su.setup.path', p); else localStorage.removeItem('su.setup.path'); } catch { /* convenience only */ }
@@ -41,7 +44,10 @@ function CopyLine({ cmd }: { cmd: string }) {
   );
 }
 
-export function Welcome({ brand, go, guide, done }: { brand: Brand; go: (p: Page) => void; guide: () => void; done: Record<Page, boolean> }) {
+/** What the local-model path needs from the shell; without it (tests, preview) that path says it needs the app. */
+export type LocalSetupProps = Omit<ComponentProps<typeof LocalSetup>, 'go'>;
+
+export function Welcome({ brand, go, guide, done, local }: { brand: Brand; go: (p: Page) => void; guide: () => void; done: Record<Page, boolean>; local?: LocalSetupProps }) {
   const [path, setPath] = useState<Path | null>(readPath);
   const [view, setView] = useState<'choose' | 'path'>(readPath() ? 'path' : 'choose');
   const pick = (p: Path) => { setPath(p); savePath(p); };
@@ -81,7 +87,7 @@ export function Welcome({ brand, go, guide, done }: { brand: Brand; go: (p: Page
                     onDoubleClick={() => { pick(p.id); setView('path'); }} {...stagger(i)} whileHover={{ y: -2 }}>
                     <span className="option-icon"><Icon name={p.icon} size={20} /></span>
                     <span className="option-radio" aria-hidden="true">{on && <motion.span layoutId="option-dot" className="option-dot" />}</span>
-                    <span className="option-title">{o.title}{p.id === 'copilot' && <span className="badge-soft">{copy.recommended}</span>}</span>
+                    <span className="option-title">{o.title}{p.id === 'copilot' && <span className="badge-soft">{copy.recommended}</span>}{p.id === 'local' && <span className="badge-soft">{copy.noSignIn}</span>}</span>
                     <span className="option-body">{o.body}</span>
                     <span className="option-meta">{o.meta.map((m) => <span key={m}>{m}</span>)}</span>
                   </motion.button>
@@ -126,6 +132,13 @@ export function Welcome({ brand, go, guide, done }: { brand: Brand; go: (p: Page
                   <span className="grow" />
                   <Button variant="primary" onClick={() => go('build')}><Icon name="wand" size={15} />{copy.copilotPath.start}</Button>
                 </div>
+              </div>
+            )}
+
+            {path === 'local' && (
+              <div className="path-card">
+                <div className="path-title"><span className="option-icon"><Icon name="lock" size={20} /></span><h2>{copy.localPath.title}</h2></div>
+                {local ? <LocalSetup {...local} go={go} /> : <p className="page-desc">{copy.localPath.preview}</p>}
               </div>
             )}
 

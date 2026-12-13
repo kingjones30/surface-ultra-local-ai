@@ -13,7 +13,7 @@ export interface GpuBudget { dedicatedGB: number; sharedGB: number; usableGB: nu
 export type FitStatus = 'full' | 'reduced' | 'too-big' | 'unknown';
 export interface RecipeFit { status: FitStatus; context: number; needGB: number | null }
 
-interface FitRecipe { memoryGB: number; preset?: Record<string, unknown>; fitGB?: Record<string, number | undefined> }
+export interface FitRecipe { memoryGB: number; preset?: Record<string, unknown>; fitGB?: Record<string, number | undefined> }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 

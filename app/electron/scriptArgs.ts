@@ -6,6 +6,7 @@ const SCRIPTS: Record<string, { switches: string[]; values: string[] }> = {
   'Build-LlamaCpp.ps1': { switches: [], values: [] },
   'Install-Startup.ps1': { switches: ['-Remove'], values: [] },
   'Add-Copilot-Provider.ps1': { switches: ['-Remove'], values: ['-Recipe'] },
+  'Add-Hermes-Provider.ps1': { switches: ['-Remove'], values: ['-Default'] },
   'Setup-NPU.ps1': { switches: ['-AllModels'], values: ['-TensorRtZip'] },
   'Start-AI-Services.ps1': { switches: [], values: [] },
   'Stop-AI-Services.ps1': { switches: [], values: [] },
@@ -13,7 +14,7 @@ const SCRIPTS: Record<string, { switches: string[]; values: string[] }> = {
 
 function valueOk(flag: string, value: string): string | null {
   if (!value.trim() || value.length > 1024 || /[\0\r\n]/.test(value) || value.startsWith('-')) return 'A script argument was not valid.';
-  if (flag === '-Recipe' && !/^[\w.-]+$/.test(value)) return 'That recipe id is not valid.';
+  if ((flag === '-Recipe' || flag === '-Default') && !/^[\w.-]+$/.test(value)) return 'That recipe id is not valid.';
   if (flag === '-TensorRtZip') {
     if (!value.toLowerCase().endsWith('.zip') || value.includes('..') || folderForbidden(value)) return 'That zip path is not allowed.';
   }

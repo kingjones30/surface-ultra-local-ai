@@ -12,7 +12,7 @@ import { familyGradient, monogramOf } from '../../lib/models';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
 import { BUILDER_DOWNLOAD_TITLE, buildStages, downloadIsBuilder, gateLabel, gatesSummary, measureRows, presentPhase, reduceBuildEvents, type BuildTimelineState, type TimelineEntry, type TimelineStatus } from '../../lib/buildTimeline';
 import { autoBuilderPick, gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
-import { BUILDER_AUTO, keptBuilderChoice } from '../../lib/builderChoice';
+import { BUILDER_AUTO, keptBuilderChoice, readBuildWith } from '../../lib/builderChoice';
 import { CopilotSignIn } from './SignIn';
 
 interface BuildSnapshot {
@@ -288,7 +288,8 @@ export function ProgressBars({ timeline }: { timeline: BuildTimelineState }) {
 
 export function BuildWithCopilot({ recipes, downloaded }: { recipes: Recipe[]; downloaded: Recipe[] }) {
   const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? '');
-  const [buildWith, setBuildWith] = useState<'copilot' | 'local' | 'script'>('copilot');
+  // The setup wizard's local-model path saves 'local', so a PC set up without Copilot opens on the local model.
+  const [buildWith, setBuildWith] = useState<'copilot' | 'local' | 'script'>(() => readBuildWith() ?? 'copilot');
   const [builderMode, setBuilderMode] = useState<'agent' | 'guided' | 'auto'>('auto');
   const [pcBudget, setPcBudget] = useState<GpuBudget | null>(null);
   // True once this PC's memory was read (or could not be), so Auto stops saying it is reading.

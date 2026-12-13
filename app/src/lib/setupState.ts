@@ -17,6 +17,7 @@ export function computeStepDone(inputs: SetupInputs): Record<Page, boolean> {
     welcome: false, home: false, check: false, essentials: false,
     engine: false, models: false, copilot: false, build: false, bench: false, voice: false, chat: false, docs: false, settings: false,
     library: false, 'copilot-center': false, palette: false, tour: false, monitor: false, doctor: false, dashboard: false,
+    hermes: false,
   };
   if (inputs.preview) return none;
   return {

@@ -144,6 +144,7 @@ export default function App() {
     fileState,
     freeBytes,
     refreshFiles,
+    refreshSetup,
     setDetail,
     catalogMeta,
     markCopilotConnected: () => {
@@ -152,7 +153,7 @@ export default function App() {
       if (!preview) invoke('settings:save', next).catch(() => undefined);
     },
     stepDone,
-  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, catalogMeta, stepDone]);
+  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, refreshSetup, catalogMeta, stepDone]);
 
   return (
     <ShellProvider value={shell}>
