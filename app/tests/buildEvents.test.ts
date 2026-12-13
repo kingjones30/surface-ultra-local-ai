@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  feedJsonl, finishJsonl, parseBuildEventLine, sortReports, summarizeReport,
+  feedJsonl, finishJsonl, GATE_DETAIL_CAP, parseBuildEventLine, sortReports, summarizeReport,
 } from '../electron/buildEvents';
 
 const at = '2026-01-02T03:04:05.000Z';
@@ -76,6 +76,24 @@ describe('JSONL build events', () => {
     expect(parseBuildEventLine(JSON.stringify({ type: 'progress', at, scope: 'download', done: 'half' }))).toEqual({
       type: 'progress', at, progress: { scope: 'download' },
     });
+  });
+
+  it('parses a live gate event and rejects a bad one', () => {
+    const gate = parseBuildEventLine(JSON.stringify({
+      type: 'gate', at, id: 'load', status: 'start', index: 2, total: 8, detail: 'Loading 12 s', elapsedSec: 12, extra: 'ignored',
+    }));
+    expect(gate).toEqual({ type: 'gate', at, gate: { id: 'load', status: 'start', index: 2, total: 8, detail: 'Loading 12 s', elapsedSec: 12 } });
+    const end = parseBuildEventLine(JSON.stringify({
+      type: 'gate', at, id: 'load', status: 'pass', index: 2, total: 8, durationMs: 1200, detail: 'Load passed.',
+    }));
+    expect(end).toEqual({ type: 'gate', at, gate: { id: 'load', status: 'pass', index: 2, total: 8, durationMs: 1200, detail: 'Load passed.' } });
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'load', status: 'start', index: 8, total: 8 }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'load', status: 'maybe', index: 0, total: 8 }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: '', status: 'start', index: 0, total: 8 }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'Load Gate <b>', status: 'start', index: 0, total: 8 }))).toBeNull();
+    expect(parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'x'.repeat(40), status: 'start', index: 0, total: 8 }))).toBeNull();
+    const long = parseBuildEventLine(JSON.stringify({ type: 'gate', at, id: 'speed', status: 'fail', index: 5, total: 8, detail: 'y'.repeat(5000) }));
+    expect(long?.type === 'gate' ? long.gate.detail?.length : 0).toBe(GATE_DETAIL_CAP + 1);
   });
 
   it('lists report files newest first and rejects path names', () => {    const older = summarizeReport('gemma-4-26b-a4b-fast-2026-01-01T00-00-00-000Z.json', JSON.stringify({

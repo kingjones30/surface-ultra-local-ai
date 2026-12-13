@@ -5,10 +5,11 @@ import { buildPrompt } from '../copilot/prompt.js';
 import { runGates } from '../gates/index.js';
 import { journalHead, rollback, setRollbackFloor } from '../journal.js';
 import { readPlatformSupport, runContainedCopilot } from '../mxc/runtime.js';
+import { freeDiskGB } from '../tools/check-pc.js';
 import { checkRecipeFiles, useRecipeFile } from '../tools/recipe-files.js';
 import { startHttpBroker } from '../server.js';
 import { getRecipe, loadSettings, recipeFilePath, type Settings } from '../settings.js';
-import type { GateId, GateReport, PcInfo, RecipeId } from '../types.js';
+import type { GateId, GateProgressCallback, GateReport, PcInfo, RecipeId } from '../types.js';
 
 export interface ToolResult {
   ok: boolean;
@@ -40,7 +41,7 @@ export interface LoopDeps {
   setPresetValue: (recipe: RecipeId, key: string, value: unknown) => Promise<ToolResult>;
   checkRecipeFiles: (recipe: RecipeId) => Promise<{ files: { saveAs: string; canPin: boolean; state: string }[]; summary: string }>;
   useRecipeFile: (recipe: RecipeId, saveAs: string) => Promise<ToolResult>;
-  runGates: (recipe: RecipeId, opts?: { gates?: GateId[]; strictSpeed?: boolean }) => Promise<GateReport>;
+  runGates: (recipe: RecipeId, opts?: { gates?: GateId[]; strictSpeed?: boolean; onGate?: GateProgressCallback }) => Promise<GateReport>;
   rollback: (toEntry?: number) => number;
   /** Called once when a real build starts: rollback stays above the journal entries of earlier builds. */
   beginRun?: () => void;
@@ -51,6 +52,8 @@ export interface LoopDeps {
    * inject runAgent, which are treated as supported so they keep calling it.
    */
   mxcSupported?: () => boolean;
+  /** Free space on the models drive in GB (GiB), or null when unknown. Omitted in tests: no disk check. */
+  freeDiskGB?: () => number | null;
 }
 
 type ToolModule = Record<string, unknown>;
@@ -133,6 +136,7 @@ export async function createLoopDeps(settings: Settings = loadSettings()): Promi
     beginRun: () => setRollbackFloor(journalHead()),
     writeReport: (report, atIso) => writeGateReport(settings, report, atIso),
     mxcSupported: () => readPlatformSupport().isSupported,
+    freeDiskGB: () => freeDiskGB(settings.modelsDir),
     runAgent: async (request) => {
       const recipe = getRecipe(request.recipe, settings);
       const cwd = path.join(settings.stateDir, 'agent', agentDirName(request.recipe, request.report.finishedAt));

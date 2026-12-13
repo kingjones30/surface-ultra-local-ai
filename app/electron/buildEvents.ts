@@ -39,8 +39,21 @@ export interface BuildProgress {
   state?: string;
 }
 
+export type GateProgressStatus = 'start' | GateStatus;
+
+export interface GateProgress {
+  id: string;
+  status: GateProgressStatus;
+  index: number;
+  total: number;
+  durationMs?: number;
+  detail?: string;
+  elapsedSec?: number;
+}
+
 export type BuildEvent =
   | { type: 'step'; at: string; step: string; status: 'start' | 'ok' | 'fail'; detail?: string }
+  | { type: 'gate'; at: string; gate: GateProgress }
   | { type: 'gates'; at: string; report: GateReport }
   | { type: 'agent'; at: string; attempt: number; status: 'start' | 'done' | 'error'; summary?: string; toolCalls?: number }
   | { type: 'progress'; at: string; progress: BuildProgress }
@@ -131,6 +144,27 @@ export function parseBuildProgress(value: unknown): BuildProgress | null {
   return progress;
 }
 
+/** Gate ids are short lowercase words (files, prompt-cache, long-answer); anything else is not a gate event. */
+const GATE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+/** A gate's detail is one sentence or two; a longer one is cut so a bad line cannot flood the page. */
+export const GATE_DETAIL_CAP = 600;
+
+export function parseGateProgress(value: unknown): GateProgress | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== 'string' || !GATE_ID_RE.test(value.id)) return null;
+  if (value.status !== 'start' && value.status !== 'pass' && value.status !== 'warn' && value.status !== 'fail' && value.status !== 'skip') return null;
+  if (typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) return null;
+  if (typeof value.total !== 'number' || !Number.isInteger(value.total) || value.total <= 0 || value.index >= value.total) return null;
+  const progress: GateProgress = { id: value.id, status: value.status, index: value.index, total: value.total };
+  const durationMs = optionalNumber(value.durationMs);
+  if (durationMs !== undefined) progress.durationMs = durationMs;
+  const detail = optionalString(value.detail);
+  if (detail !== undefined) progress.detail = detail.length > GATE_DETAIL_CAP ? `${detail.slice(0, GATE_DETAIL_CAP)}…` : detail;
+  const elapsedSec = optionalNumber(value.elapsedSec);
+  if (elapsedSec !== undefined) progress.elapsedSec = elapsedSec;
+  return progress;
+}
+
 export function parseBuildEvent(value: unknown): BuildEvent | null {
   if (!isRecord(value) || typeof value.type !== 'string' || typeof value.at !== 'string') return null;
   switch (value.type) {
@@ -141,6 +175,11 @@ export function parseBuildEvent(value: unknown): BuildEvent | null {
       return detail === undefined
         ? { type: 'step', at: value.at, step: value.step, status: value.status }
         : { type: 'step', at: value.at, step: value.step, status: value.status, detail };
+    }
+    case 'gate': {
+      const gate = parseGateProgress(value);
+      if (!gate) return null;
+      return { type: 'gate', at: value.at, gate };
     }
     case 'gates': {
       const report = parseGateReport(value.report);

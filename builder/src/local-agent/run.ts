@@ -70,7 +70,7 @@ function programSummary(recipe: string, report: GateReport, tried: TriedFix[], e
   return `${extra} What failed: ${what}. What was tried: ${done}.`;
 }
 
-/** The builder model must already be on disk and loadable; otherwise fail fast in plain words. */
+/** The builder model is downloaded as a build step when it is missing; a failed download refuses in plain words. */
 export async function verifyBuilderModel(
   deps: LocalAgentDeps,
   io: LocalAgentIO,
@@ -79,11 +79,22 @@ export async function verifyBuilderModel(
   runGates: (recipe: string, opts?: { gates?: ('files' | 'router' | 'load' | 'chat')[] }) => Promise<GateReport>,
 ): Promise<{ ok: boolean; summary: string; swaps: number }> {
   if (!(await deps.filesPresent(builderModel))) {
-    return {
-      ok: false,
-      swaps: 0,
-      summary: `The builder model ${builderModel} is not downloaded yet. Download it on the Models page first, then pick it as the builder. Nothing was changed.`,
-    };
+    io.log(`builder download: ${builderModel} is not on this PC yet, downloading it first`);
+    const downloaded = await deps.downloadRecipe(builderModel);
+    if (!downloaded.ok) {
+      return {
+        ok: false,
+        swaps: 0,
+        summary: `The builder model ${builderModel} could not be downloaded: ${downloaded.detail}. Nothing was changed.`,
+      };
+    }
+    if (!(await deps.filesPresent(builderModel))) {
+      return {
+        ok: false,
+        swaps: 0,
+        summary: `The builder model ${builderModel} could not be downloaded: the files are still missing after the download. Nothing was changed.`,
+      };
+    }
   }
   io.log(`builder check: ${builderModel} for ${target}`);
   const report = await runGates(builderModel, { gates: ['files', 'router', 'load', 'chat'] });
@@ -258,14 +269,18 @@ export async function runLocalAttempt(
   }
 
   if (!(await deps.filesPresent(req.builderModel))) {
-    return {
-      outcome: 'stopped',
-      summary: `The builder model ${req.builderModel} is not downloaded. Download it on the Models page first, then pick it as the builder. Nothing was changed.`,
-      tried: req.tried,
-      swaps: 0,
-      cachedTokens: null,
-      toolCalls: 0,
-    };
+    io.log(`builder download: ${req.builderModel} is not on this PC yet, downloading it first`);
+    const downloaded = await deps.downloadRecipe(req.builderModel);
+    if (!downloaded.ok || !(await deps.filesPresent(req.builderModel))) {
+      return {
+        outcome: 'stopped',
+        summary: `The builder model ${req.builderModel} could not be downloaded: ${downloaded.ok ? 'the files are still missing after the download' : downloaded.detail}. Nothing was changed.`,
+        tried: req.tried,
+        swaps: 0,
+        cachedTokens: null,
+        toolCalls: 0,
+      };
+    }
   }
   const loaded = await deps.loadModel(req.builderModel);
   if (!loaded.ok) {

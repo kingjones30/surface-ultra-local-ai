@@ -53,7 +53,7 @@ function existingPath(start: string): string {
   }
 }
 
-function freeDiskGB(modelsDir: string): number | null {
+export function freeDiskGB(modelsDir: string): number | null {
   try {
     const st = fs.statfsSync(existingPath(modelsDir));
     const bytes = Number(st.bavail) * Number(st.bsize);

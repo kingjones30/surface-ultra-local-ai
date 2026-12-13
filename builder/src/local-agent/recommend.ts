@@ -74,3 +74,8 @@ export function recommendBuilders(recipes: RecommendInput[], budget: GpuBudget |
   out.sort((a, b) => b.ratio - a.ratio || (a.mode === b.mode ? 0 : a.mode === 'agent' ? -1 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return out;
 }
+
+/** The Auto builder for a PC: the top recommended builder, never the recipe being deployed. */
+export function autoBuilderPick(recipes: RecommendInput[], budget: GpuBudget | null, excludeId?: string): Recommended | null {
+  return recommendBuilders(recipes, budget).find((pick) => pick.id !== excludeId) ?? null;
+}

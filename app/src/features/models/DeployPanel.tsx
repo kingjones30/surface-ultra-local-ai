@@ -4,7 +4,8 @@ import { deployCopy } from '../../copy/deploy';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { AUTO_MODEL, groupCopilotModels } from '../../lib/copilotModels';
-import { gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
+import { autoBuilderPick, gpuBudget, recommendBuilders, type GpuBudget } from '../../lib/fit';
+import { BUILDER_AUTO, keptBuilderChoice } from '../../lib/builderChoice';
 
 export type DeployMethod = 'script' | 'local' | 'copilot';
 
@@ -15,6 +16,14 @@ export function deployRequest(method: DeployMethod, recipeId: string, builderId:
     return { recipe: recipeId, model: builderId, builderModel: builderId, builderMode: 'auto', maxAttempts: '5', timeBudgetMin: '90', dryRun: false };
   }
   return { recipe: recipeId, model: copilotModel || AUTO_MODEL, maxAttempts: '5', timeBudgetMin: '90', dryRun: false };
+}
+
+export { BUILDER_AUTO };
+
+/** The Auto deployer for this card: the top recommended builder for this PC, never the recipe being deployed. */
+export function autoDeployer(recipe: Recipe, recipes: Recipe[], budget: GpuBudget | null): Recipe | null {
+  const pick = autoBuilderPick(recipes, budget, recipe.id);
+  return pick ? recipes.find((item) => item.id === pick.id) ?? null : null;
 }
 
 /**
@@ -46,7 +55,9 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
 }) {
   const [method, setMethod] = useState<DeployMethod>('script');
   const [budget, setBudget] = useState<GpuBudget | null>(null);
-  const [builderId, setBuilderId] = useState('');
+  // True once this PC's memory was read (or could not be), so Auto stops saying it is reading.
+  const [budgetRead, setBudgetRead] = useState(() => preview || !bridge);
+  const [builderId, setBuilderId] = useState(BUILDER_AUTO);
   const [copilotModel, setCopilotModel] = useState(AUTO_MODEL);
   const [models, setModels] = useState<{ state: 'idle' | 'reading' | 'ready' | 'failed'; list: string[]; error: string }>({ state: 'idle', list: [], error: '' });
   const [starting, setStarting] = useState<string | null>(null);
@@ -56,8 +67,8 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
     if (preview || !bridge) return;
     let cancel = false;
     invoke<{ gpuMem: string | null; totalMemGB: number | null }>('system')
-      .then((info) => { if (!cancel) setBudget(gpuBudget(info?.gpuMem, info?.totalMemGB)); })
-      .catch(() => undefined);
+      .then((info) => { if (!cancel) { setBudget(gpuBudget(info?.gpuMem, info?.totalMemGB)); setBudgetRead(true); } })
+      .catch(() => { if (!cancel) setBudgetRead(true); });
     return () => { cancel = true; };
   }, []);
 
@@ -72,15 +83,21 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
 
   const deployers = useMemo(() => localDeployers(recipe, recipes, downloaded, budget), [recipe, recipes, downloaded, budget]);
   const choices = useMemo(() => [...deployers.tested, ...deployers.other], [deployers]);
+  const autoPick = useMemo(() => autoBuilderPick(recipes, budget, recipe.id), [recipe, recipes, budget]);
+  const autoRecipe = useMemo(() => autoDeployer(recipe, recipes, budget), [recipe, recipes, budget]);
   useEffect(() => {
-    if (builderId && choices.some((item) => item.id === builderId)) return;
-    setBuilderId(choices[0]?.id ?? '');
+    const kept = keptBuilderChoice(builderId, choices);
+    if (kept !== builderId) setBuilderId(kept);
   }, [choices, builderId]);
   const groups = useMemo(() => groupCopilotModels(models.list), [models.list]);
 
+  const effectiveBuilderId = builderId === BUILDER_AUTO ? (autoRecipe?.id ?? '') : builderId;
   const deploy = async () => {
     if (preview || !bridge) { setProblem({ text: deployCopy.preview, toBuild: false }); return; }
-    if (method === 'local' && !builderId) { setProblem({ text: deployCopy.noLocal, toBuild: false }); return; }
+    if (method === 'local' && !effectiveBuilderId) {
+      setProblem({ text: !budgetRead ? deployCopy.autoBuilderReading : deployCopy.autoBuilderNoneStart, toBuild: false });
+      return;
+    }
     setProblem(null);
     setStarting('');
     let res: StartAnswer;
@@ -88,7 +105,7 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
       // The engine is installed first when it is missing; say so, because that takes a few minutes.
       const engine = await invoke<{ present: boolean }>('engine:status').catch(() => null);
       if (engine && !engine.present) setStarting(deployCopy.installingEngine);
-      res = await invoke<StartAnswer>('build:start', deployRequest(method, recipe.id, builderId, copilotModel));
+      res = await invoke<StartAnswer>('build:start', deployRequest(method, recipe.id, effectiveBuilderId, copilotModel));
     } catch {
       res = { ok: false };
     } finally {
@@ -114,8 +131,9 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
       <p className="field-note fine muted">{note}</p>
 
       {method === 'local' && (
-        <label className="deploy-pick">{choices.length > 0 && deployCopy.localPick}
-          {choices.length > 0 && <select value={builderId} onChange={(e) => setBuilderId(e.target.value)}>
+        <label className="deploy-pick">{deployCopy.localPick}
+          <select value={builderId} onChange={(e) => setBuilderId(e.target.value)}>
+            <option value={BUILDER_AUTO}>{autoRecipe ? deployCopy.autoBuilder(autoRecipe.title) : budgetRead ? deployCopy.autoBuilderNone : deployCopy.autoBuilderReading}</option>
             {deployers.tested.length > 0 && (
               <optgroup label={budget ? deployCopy.tested(String(budget.budgetGB)) : deployCopy.testedNoBudget}>
                 {deployers.tested.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
@@ -126,8 +144,8 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
                 {deployers.other.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
               </optgroup>
             )}
-          </select>}
-          <span className="field-note fine muted">{choices.length ? deployCopy.localNote : deployCopy.noLocal}</span>
+          </select>
+          <span className="field-note fine muted">{builderId === BUILDER_AUTO && autoRecipe && autoPick ? `${deployCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)} ${deployCopy.builderDownloadsWhenNeeded}` : choices.length || autoRecipe ? `${deployCopy.localNote} ${deployCopy.builderDownloadsWhenNeeded}` : deployCopy.noLocal}</span>
         </label>
       )}
 
@@ -155,7 +173,7 @@ export function DeployPanel({ recipe, recipes, downloaded, onStarted, openBuild 
       )}
       {starting && <p className="muted" role="status">{starting}</p>}
       <div className="row">
-        <Button variant="primary" type="button" onClick={() => void deploy()} disabled={starting !== null || (method === 'local' && !choices.length)} loading={starting !== null}>
+        <Button variant="primary" type="button" onClick={() => void deploy()} disabled={starting !== null} loading={starting !== null}>
           <Icon name="wand" size={16} />{deployCopy.deploy}
         </Button>
       </div>

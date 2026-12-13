@@ -2,8 +2,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 import type { Recipe } from '../src/bridge';
-import { deployRequest, localDeployers } from '../src/features/models/DeployPanel';
+import { autoDeployer, BUILDER_AUTO, deployRequest, localDeployers } from '../src/features/models/DeployPanel';
 import { AUTO_MODEL } from '../src/lib/copilotModels';
+import { keptBuilderChoice } from '../src/lib/builderChoice';
 import { gpuBudget, recommendBuilders } from '../src/lib/fit';
 import { parseSignInResult, signInValuesChanged } from '../electron/signInStart';
 
@@ -41,13 +42,45 @@ describe('Deploy from the model card', () => {
     expect(localDeployers(target, recipes, [target], budget)).toEqual({ tested: [], other: [] });
   });
 
+  it('offers Auto first on the card, as the top builder for this PC and never the target', () => {
+    const budget = gpuBudget('40960 MiB', 24.4);
+    const picks = recommendBuilders(recipes, budget);
+    const target = recipes.find((r) => r.id === picks[0].id)!;
+    expect(autoDeployer(target, recipes, budget)?.id).toBe(picks[1].id);
+    const other = recipes.find((r) => r.id === picks[1].id)!;
+    expect(autoDeployer(other, recipes, budget)?.id).toBe(picks[0].id);
+    expect(BUILDER_AUTO).toBe('auto');
+    const panel = read('src/features/models/DeployPanel.tsx');
+    expect(panel).toContain('deployCopy.autoBuilder(autoRecipe.title)');
+    expect(panel).toContain('deployCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)');
+    const build = read('src/features/build/Build.tsx');
+    expect(build).toContain('buildCopy.autoBuilder(autoRecipe.title)');
+    expect(build).toContain('buildCopy.recommendedForThisPc(autoRecipe.title, autoPick.score)');
+  });
+
+  it('keeps Auto selected while this PC is read, and falls back to Auto when a picked model goes away', () => {
+    // Before the budget arrives there is no Auto pick and only other models to offer: Auto must stay.
+    expect(keptBuilderChoice(BUILDER_AUTO, [])).toBe(BUILDER_AUTO);
+    expect(keptBuilderChoice(BUILDER_AUTO, recipes)).toBe(BUILDER_AUTO);
+    expect(keptBuilderChoice(recipes[1].id, recipes)).toBe(recipes[1].id);
+    expect(keptBuilderChoice('no-longer-offered', recipes)).toBe(BUILDER_AUTO);
+    // Both pickers start on Auto and run the same rule; neither picks a model for the user.
+    for (const file of ['src/features/models/DeployPanel.tsx', 'src/features/build/Build.tsx']) {
+      const src = read(file);
+      expect(src, file).toContain('useState(BUILDER_AUTO)');
+      expect(src, file).toContain('keptBuilderChoice(builderId,');
+      expect(src, file).not.toMatch(/setBuilderId\([^)]*\[0\]/);
+      expect(src, file).toMatch(/<option value=\{BUILDER_AUTO\}>\{autoRecipe \?/);
+    }
+  });
+
   it('is on the model card and opens the Build page once it starts', () => {
     const details = read('src/features/models/ModelDetails.tsx');
     expect(details).toContain('<DeployPanel recipe={recipe}');
     const app = read('src/App.tsx');
     expect(app).toMatch(/deploy=\{\{ recipes, downloaded, onStarted: \(\) => \{ setDetail\(null\); setPage\('build'\); \}/);
     const panel = read('src/features/models/DeployPanel.tsx');
-    expect(panel).toContain("invoke<StartAnswer>('build:start', deployRequest(method, recipe.id, builderId, copilotModel))");
+    expect(panel).toContain("invoke<StartAnswer>('build:start', deployRequest(method, recipe.id, effectiveBuilderId, copilotModel))");
     expect(panel).toContain("invoke<{ ok: boolean; models: string[]; error?: string }>('build:models')");
   });
 });
