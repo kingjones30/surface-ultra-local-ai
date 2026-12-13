@@ -6,6 +6,7 @@ export const navCopy = {
   models: 'Models',
   copilot: 'Connect to Copilot',
   build: 'Build with Copilot',
+  hermes: 'Hermes Agent',
   home: 'Home',
   voice: 'Voice & Search',
   settings: 'Settings',

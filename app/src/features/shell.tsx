@@ -20,6 +20,8 @@ export interface ShellValue {
   fileState: Record<string, { present: boolean; partBytes: number; size: number }>;
   freeBytes: number | null;
   refreshFiles: () => Promise<void>;
+  /** Re-reads the setup state (essentials, engine, catalog) without a page change. */
+  refreshSetup: () => Promise<void>;
   setDetail: (recipe: Recipe | null) => void;
   catalogMeta: CatalogMeta;
   markCopilotConnected: () => void;

@@ -26,6 +26,7 @@ export function toolPath(command: string): string {
     case 'tasklist': return path.win32.join(system32, 'tasklist.exe');
     case 'where': return path.win32.join(system32, 'where.exe');
     case 'nvidia-smi': return path.win32.join(system32, 'nvidia-smi.exe');
+    case 'explorer': return path.win32.join(systemRoot(), 'explorer.exe');
     case 'winget': {
       const local = process.env.LOCALAPPDATA;
       return local && path.win32.isAbsolute(local) ? path.win32.join(local, 'Microsoft', 'WindowsApps', 'winget.exe') : command;

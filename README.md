@@ -14,6 +14,7 @@
   <a href="#how-model-swapping-works"><b>Model swapping</b></a> ·
   <a href="#what-runs-on-it"><b>Models and speeds</b></a> ·
   <a href="docs/copilot.md"><b>Copilot wiring</b></a> ·
+  <a href="docs/hermes.md"><b>Hermes Agent</b></a> ·
   <a href="docs/npu.md"><b>NPU</b></a> ·
   <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases/latest"><b>Download the app</b></a>
 </p>
@@ -26,7 +27,7 @@ Every speed and size below was measured on this hardware (RTX Spark N1X, driver 
 
 **[Download Super Ultra (Windows 11 on Arm64)](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest)**: the newest stable release. The download link for the installer is at the top of its notes.
 
-Run the installer, then let the app set the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits your memory, and connects GitHub Copilot. You click one button per step, or let Copilot do the setup. The nightly test builds are on [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases).
+Run the installer, then let the app set the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits your memory, and connects GitHub Copilot. You click one button per step, or let Copilot do the setup. If you would rather not sign in to anything, pick **Use a local model instead of Copilot**: one button downloads a builder model that fits the PC and does that work in Copilot's place, and can list your models in [Hermes Agent](docs/hermes.md) too. The nightly test builds are on [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases).
 
 The installer is not code-signed yet, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.
 
@@ -172,6 +173,10 @@ List the recipes with `.\scripts\Get-Model.ps1 -List`. Stop the router with `.\s
 With a local provider added, Copilot's chat, edits and agent mode run on your own model: same interface, private by construction, and fast enough for agent loops because the prompt is cached between turns (turn 2 of a check reused 2,216 of 2,239 prompt tokens and answered in 0.63 s). [docs/copilot.md](docs/copilot.md) explains the router, what the setup script writes, vision and tool-call support, and how to undo it all.
 
 Local models handle tool calls too (a live `get_weather` call, correct image reading), so the recommended MCP servers, skills and plugins in [docs/copilot-tools.md](docs/copilot-tools.md) work with the local router, not only with cloud models: document conversion, browser control, desktop control and current library docs, with no accounts needed for the starter set.
+
+## Hermes Agent too
+
+The same router serves Hermes Agent, Nous Research's agent app. **Publish to Hermes** (the app's Build › Hermes Agent page, or `.\scripts\Add-Hermes-Provider.ps1`) lists every downloaded model that runs here with at least the 64K context Hermes needs, under one provider, **Super Ultra**, with no key. Measured: 31 models published in about 20 s, and Hermes' second turn reused the 11,085-token prompt from the cache. The setup wizard asks about it too, on its no-sign-in path that uses a local model instead of Copilot. Details: [docs/hermes.md](docs/hermes.md).
 
 ## Beyond the GPU: the NPU
 

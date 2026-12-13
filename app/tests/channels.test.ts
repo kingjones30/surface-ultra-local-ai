@@ -5,7 +5,7 @@ import type { Page } from '../src/types';
 
 const pages: Page[] = [
   'welcome', 'home', 'check', 'essentials', 'engine', 'models', 'copilot', 'build', 'bench',
-  'voice', 'chat', 'docs', 'settings', 'library', 'copilot-center', 'palette', 'tour', 'monitor', 'doctor', 'dashboard',
+  'voice', 'chat', 'docs', 'settings', 'library', 'copilot-center', 'palette', 'tour', 'monitor', 'doctor', 'dashboard', 'hermes',
 ];
 
 describe('feature channels', () => {
