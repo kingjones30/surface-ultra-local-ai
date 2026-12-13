@@ -349,22 +349,6 @@ export async function runBuild(options: RunOptions, deps?: LoopDeps, io: LoopIO 
       emitStep(io, resolved, 'files', 'ok', 'present');
     }
 
-    if (options.builderModel && options.builderModel !== options.recipe) {
-      const builder = options.builderModel;
-      const fitProblem = builderFitProblem(builder, budgetGB, resolved.settings);
-      if (fitProblem) return fail(fitProblem);
-      const builderPresent = await resolved.filesPresent(builder);
-      if (!builderPresent) {
-        io.log(`builder files: missing, download_recipe ${builder}`);
-        const downloadedBuilder = await step(io, resolved, 'download_recipe', () => downloadWithProgress(io, resolved, builder));
-        if (!downloadedBuilder.ok) {
-          return fail(`The builder model ${builder} could not be downloaded: ${downloadedBuilder.detail}. Nothing was changed.`);
-        }
-      } else {
-        io.log(`builder files: present (${builder})`);
-      }
-    }
-
     if (!setupFailure) {
       io.log('start_router');
       const router = await step(io, resolved, 'start_router', () => resolved.startRouter());
@@ -552,13 +536,33 @@ async function repair(
         type: 'progress', at: iso(deps.now()), scope: 'agent',
         done: attempt, total: options.maxAttempts, rate: deps.now() - startedMs, budgetMs,
       });
+      // A builder model that will be asked is downloaded here, in the download step, when it is missing.
+      const peek = matchFixes(report, local.tried);
+      const asksModel = peek.fixes.length > 0
+        && !(peek.fixes[0]?.auto && !peek.fixes[0]?.stop)
+        && peek.fixes.some((fix) => !fix.stop);
+      const needsModel = local.mode === 'agent' || asksModel;
+      if (needsModel) {
+        const fitProblem = builderFitProblem(builder, budgetGB, deps.settings);
+        if (fitProblem) {
+          io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: fitProblem });
+          io.log(`agent attempt ${attempt}: ${fitProblem}`);
+          return { report, gaveUp: true, summary: fitProblem };
+        }
+        if (!(await deps.filesPresent(builder))) {
+          io.log(`builder files: missing, download_recipe ${builder}`);
+          const downloadedBuilder = await step(io, deps, 'download_recipe', () => downloadWithProgress(io, deps, builder));
+          if (!downloadedBuilder.ok) {
+            const summary = `The builder model ${builder} could not be downloaded: ${downloadedBuilder.detail}. Nothing was changed.`;
+            io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary });
+            io.log(`agent attempt ${attempt}: ${summary}`);
+            return { report, gaveUp: true, summary };
+          }
+        }
+      }
       if (!local.builderChecked) {
         // Known single fixes and stop-only menus need no model: the program applies
         // them or stops without asking. Verify the builder only when a real question is due.
-        const peek = matchFixes(report, local.tried);
-        const asksModel = peek.fixes.length > 0
-          && !(peek.fixes[0]?.auto && !peek.fixes[0]?.stop)
-          && peek.fixes.some((fix) => !fix.stop);
         if (asksModel) {
           local.builderChecked = true;
           const checked = await verifyBuilderModel(localAgentDeps(deps), io, options.recipe, builder, deps.runGates);

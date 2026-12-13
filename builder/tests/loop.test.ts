@@ -429,63 +429,80 @@ describe('runBuild', () => {
     for (const event of gateEvents) if (event.type === 'gate') expect(typeof event.at).toBe('string');
   });
 
-  it('downloads a missing builder model as a download step and refuses when that download fails', async () => {
-    const present = new Set<string>(['gemma-4-26b-a4b-fast']);
-    const okHarness = harness([gate(true, 'chat')], true);
-    okHarness.deps.filesPresent = async (recipe) => present.has(recipe);
-    okHarness.deps.downloadRecipe = async (recipe) => {
-      okHarness.order.push(`download:${recipe}`);
-      present.add(recipe);
-      return { ok: true, detail: 'downloaded' };
+  it('downloads a missing builder model when a repair will ask it, and refuses when that download fails', async () => {
+    // The download itself is the verify step's job; the loop harness below covers the asking path.
+    const { verifyBuilderModel } = await import('../src/local-agent/run.js');
+    const settings = loadSettings();
+    const passReport: GateReport = {
+      recipe: 'lfm3-1.7b-fast', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:00:01.000Z', pass: true,
+      gates: [{ id: 'files', status: 'pass', measured: {}, threshold: {}, detail: 'passed', durationMs: 0 }],
     };
-    const okDone = await run(okHarness, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast' }));
-    expect(okDone.pass).toBe(true);
-    expect(okHarness.order).toContain('download:lfm3-1.7b-fast');
-    expect(okHarness.events.some((event) => event.type === 'progress' && event.scope === 'download')).toBe(true);
+    const baseDeps = {
+      settings, now: () => 1000,
+      startRouter: async () => ({ ok: true, detail: 'up' }),
+      loadModel: async () => ({ ok: true, detail: 'loaded' }),
+      getPreset: () => ({ catalog: {}, overrides: {} }),
+      setPresetValue: async () => ({ ok: true, detail: 'saved' }),
+      checkRecipeFiles: async () => ({ files: [], summary: 'checked' }),
+      useRecipeFile: async () => ({ ok: true, detail: 'pinned' }),
+      registerCopilot: async () => ({ ok: true, detail: 'registered' }),
+      agentDir: () => 'agent',
+      mxcSupported: () => true,
+    };
+    const present = new Set<string>();
+    const downloads: string[] = [];
+    const okResult = await verifyBuilderModel({
+      ...baseDeps,
+      filesPresent: async (recipe: string) => present.has(recipe),
+      downloadRecipe: async (recipe: string) => { downloads.push(recipe); present.add(recipe); return { ok: true, detail: 'downloaded' }; },
+    }, { log: () => undefined }, 'gemma-4-26b-a4b-fast', 'lfm3-1.7b-fast', async () => passReport);
+    expect(okResult.ok).toBe(true);
+    expect(downloads).toEqual(['lfm3-1.7b-fast']);
 
-    const failPresent = new Set<string>(['gemma-4-26b-a4b-fast']);
-    const failHarness = harness([gate(true, 'chat')], true);
-    failHarness.deps.filesPresent = async (recipe) => failPresent.has(recipe);
-    failHarness.deps.downloadRecipe = async (recipe) => {
-      failHarness.order.push(`download:${recipe}`);
+    const failResult = await verifyBuilderModel({
+      ...baseDeps,
+      filesPresent: async () => false,
+      downloadRecipe: async () => ({ ok: false, detail: 'no data arrived' }),
+    }, { log: () => undefined }, 'gemma-4-26b-a4b-fast', 'lfm3-1.7b-fast', async () => passReport);
+    expect(failResult.ok).toBe(false);
+    expect(failResult.summary).toContain('lfm3-1.7b-fast could not be downloaded');
+    expect(failResult.summary).toContain('no data arrived');
+  });
+
+  it('refuses in the loop when the builder download fails before asking it', async () => {
+    const failing = gate(false, 'load');
+    failing.gates[0].detail = 'Load failed: gemma-4-26b-a4b-fast state is failed (out of memory, cudaMalloc failed).';
+    const h = harness([failing], true);
+    const present = new Set<string>(['gemma-4-26b-a4b-fast']);
+    h.deps.filesPresent = async (recipe) => present.has(recipe);
+    h.deps.downloadRecipe = async (recipe) => {
+      h.order.push(`download:${recipe}`);
       return { ok: false, detail: 'no data arrived' };
     };
-    const failDone = await run(failHarness, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast' }));
-    expect(failDone.pass).toBe(false);
-    expect(failDone.summary).toContain('lfm3-1.7b-fast could not be downloaded');
-    expect(failDone.summary).toContain('no data arrived');
-    expect(failHarness.order.some((step) => step.startsWith('gates:'))).toBe(false);
+    const done = await run(h, options({ registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', maxAttempts: 1 }));
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain('lfm3-1.7b-fast could not be downloaded');
+    expect(done.summary).toContain('no data arrived');
+    expect(h.events.some((event) => event.type === 'progress' && event.scope === 'download')).toBe(true);
   });
 
   it('refuses a builder model that does not fit this PC without downloading it', async () => {
-    const present = new Set<string>(['gemma-4-26b-a4b-fast']);
-    const h = harness([gate(true, 'chat')], true);
+    const failing = gate(false, 'load');
+    failing.gates[0].detail = 'Load failed: gemma-4-26b-a4b-fast state is failed (out of memory, cudaMalloc failed).';
+    const h = harness([failing], true);
     h.deps.checkPc = async () => {
       h.order.push('check_pc');
       return { ...pc, modelBudgetGB: 5 };
     };
-    h.deps.filesPresent = async (recipe) => present.has(recipe);
+    h.deps.filesPresent = async () => true;
     h.deps.downloadRecipe = async (recipe) => {
       h.order.push(`download:${recipe}`);
       return { ok: true, detail: 'downloaded' };
     };
-    const done = await run(h, options({ registerCopilot: false, builderModel: 'gemma-4-26b-a4b-fast', model: 'gemma-4-26b-a4b-fast' }));
-    // gemma-4-26b is the target here, so use a different large builder below instead.
-    expect(done.pass).toBe(true);
-    const large = harness([gate(true, 'chat')], true);
-    large.deps.checkPc = async () => {
-      large.order.push('check_pc');
-      return { ...pc, modelBudgetGB: 5 };
-    };
-    large.deps.filesPresent = async (recipe) => present.has(recipe);
-    large.deps.downloadRecipe = async (recipe) => {
-      large.order.push(`download:${recipe}`);
-      return { ok: true, detail: 'downloaded' };
-    };
-    const refused = await run(large, options({ registerCopilot: false, recipe: 'lfm3-1.7b-fast', builderModel: 'gemma-4-26b-a4b-fast', model: 'gemma-4-26b-a4b-fast' }));
+    const refused = await run(h, options({ registerCopilot: false, recipe: 'lfm3-1.7b-fast', builderModel: 'gemma-4-26b-a4b-fast', model: 'gemma-4-26b-a4b-fast', maxAttempts: 1 }));
     expect(refused.pass).toBe(false);
     expect(refused.summary).toContain('does not fit this PC');
-    expect(large.order).not.toContain('download:gemma-4-26b-a4b-fast');
+    expect(h.order).not.toContain('download:gemma-4-26b-a4b-fast');
   });
 
   it('passes localAgent through to the Copilot request', async () => {

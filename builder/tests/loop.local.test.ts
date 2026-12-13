@@ -225,6 +225,33 @@ describe('runBuild local menu round trip (unsandboxed, fake router)', () => {
     expect(typeof agent[0]?.budgetMs).toBe('number');
   }, 30_000);
 
+  it('downloads a missing builder model with progress before it asks it', async () => {
+    const port = await fakeRouter('{"choice": 1, "why": "halve the context"}');
+    process.env.SURFACE_ULTRA_ROUTERPORT = String(port);
+    const h = localHarness([
+      gate(false, 'load', 'Load failed: gemma-4-26b-a4b-fast state is failed (out of memory, cudaMalloc failed).'),
+      gate(true, 'chat', 'Chat passed: the completion returned non-empty text.', 'lfm3-1.7b-fast'),
+      gate(true, 'chat', 'passed'),
+    ]);
+    h.deps.settings = loadSettings();
+    const present = new Set<string>(['gemma-4-26b-a4b-fast']);
+    h.deps.filesPresent = async (recipe) => present.has(recipe);
+    const baseDownload = h.deps.downloadRecipe;
+    h.deps.downloadRecipe = async (recipe) => {
+      const result = await baseDownload(recipe);
+      present.add(recipe);
+      return result;
+    };
+    const done = await runBuild({ ...options(), allowUnsandboxed: true }, h.deps, {
+      emit: (event) => h.events.push(event),
+      log: (line) => h.logs.push(line),
+    });
+    expect(done.pass).toBe(true);
+    expect(h.calls).toContain('download:lfm3-1.7b-fast');
+    expect(h.calls).toContain('load:lfm3-1.7b-fast');
+    expect(h.events.some((event) => event.type === 'progress' && event.scope === 'download')).toBe(true);
+  }, 30_000);
+
   it('asks an always-thinking builder model with room for its short think', async () => {
     const port = await fakeRouter('{"choice": 1, "why": "halve the context"}');
     process.env.SURFACE_ULTRA_ROUTERPORT = String(port);
