@@ -1105,14 +1105,16 @@ describe('runGates', () => {
     });
 
     let polls = 0;
-    const started = Date.now();
+    // The model "loads" for 2.5 s from the load request, not from the test start: on a slow runner the fixture
+    // server and the router gate alone can take over a second, and the gate would never see it loading.
+    let loadRequestedAt = 0;
     await session({
       handler: (req, _body, res) => {
         if (req.url === '/health') return send(res, 200, { status: 'ok' });
-        if (req.url === '/models/load') return send(res, 200, { ok: true });
+        if (req.url === '/models/load') { loadRequestedAt = Date.now(); return send(res, 200, { ok: true }); }
         if (req.url === '/models') {
           polls += 1;
-          const loaded = Date.now() - started > 1200;
+          const loaded = loadRequestedAt > 0 && Date.now() - loadRequestedAt > 2500;
           return send(res, 200, { data: [{ id: 'fixture', status: { value: loaded ? 'loaded' : 'loading' } }] });
         }
         send(res, 404, { error: req.url });
