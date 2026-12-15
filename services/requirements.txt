@@ -13,7 +13,7 @@ dlinfo==2.0.0
 espeakng-loader==0.2.4
 fastapi==0.165.2
 filelock==4.3.3
-flatbuffers==25.12.19
+flatbuffers==26.12.11
 fsspec==2026.9.0
 h11==0.16.0
 hf-xet==1.8.0
