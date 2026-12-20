@@ -4,15 +4,17 @@ The driver exports cudlaDrv* functions; their arguments are assumed to match the
   cudlaGetVersion(uint64_t*), cudlaDeviceGetCount(uint64_t*), cudlaCreateDevice(uint64_t, cudlaDevHandle*, uint32_t),
   cudlaDeviceGetAttribute(cudlaDevHandle, int, cudlaDevAttribute*), cudlaDestroyDevice(cudlaDevHandle).
 Each call returns cudlaStatus (0 = success). Pass the nvcudla.dll path as the first argument to override the
-driver-store search. Needs a CUDA runtime DLL (cudart64_*.dll from a CUDA toolkit install, found on PATH or
-via CUDA_PATH) because hybrid mode submits through CUDA.
+driver-store search. Needs a CUDA runtime DLL (cudart64_*.dll from a CUDA toolkit install) because hybrid mode
+submits through CUDA; npu.cuda_find looks in CUDA_PATH (bin\\arm64 first), on PATH and in the usual install places.
     python npu\\cudla_probe.py
 """
 import ctypes
 import glob
 import os
-import shutil
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from npu.cuda_find import explain_missing, find_cudart  # noqa: E402
 
 STORE = r"C:\Windows\System32\DriverStore\FileRepository"
 cands = sorted(glob.glob(os.path.join(STORE, "nv_*", "nvcudla.dll")), key=os.path.getmtime)
@@ -29,16 +31,33 @@ dla = ctypes.CDLL(dll_path)
 u64, u32, vp = ctypes.c_uint64, ctypes.c_uint32, ctypes.c_void_p
 
 # Hybrid mode (CUDLA_CUDA_DLA) submits through CUDA streams, so the process needs a CUDA context first.
-_cudart = shutil.which("cudart64_13.dll") or shutil.which("cudart64_12.dll")
-if not _cudart and os.environ.get("CUDA_PATH"):
-    _hits = glob.glob(os.path.join(os.environ["CUDA_PATH"], "bin", "cudart64_*.dll"))
-    _cudart = _hits[-1] if _hits else None
-if not _cudart:
-    sys.exit("cudart64_*.dll not found (looked on PATH and in CUDA_PATH); install the CUDA toolkit or add its bin folder to PATH")
-cuda = ctypes.CDLL(_cudart)
-cuda.cudaSetDevice.restype = ctypes.c_int
-cuda.cudaFree.restype = ctypes.c_int
-print("cudaSetDevice(0) ->", cuda.cudaSetDevice(0), " cudaFree(0) ->", cuda.cudaFree(vp(0)))
+# The display driver's nvcuda.dll is used first, exactly as the services do (npu.dla.Cuda): no CUDA toolkit needed.
+# A toolkit runtime (cudart64_*.dll, found by npu.cuda_find) is only the fallback when the driver call fails.
+def _driver_context() -> bool:
+    try:
+        drv = ctypes.CDLL("nvcuda.dll")
+    except OSError as e:
+        print("nvcuda.dll (NVIDIA display driver) would not load:", e)
+        return False
+    for fn in ("cuInit", "cuDeviceGet", "cuDevicePrimaryCtxRetain", "cuCtxSetCurrent"):
+        getattr(drv, fn).restype = ctypes.c_int
+    dev, ctx = ctypes.c_int(), vp(0)
+    rcs = [drv.cuInit(0), drv.cuDeviceGet(ctypes.byref(dev), 0)]
+    if rcs == [0, 0]:
+        rcs += [drv.cuDevicePrimaryCtxRetain(ctypes.byref(ctx), dev), drv.cuCtxSetCurrent(ctx)]
+    print("CUDA driver context (nvcuda.dll):", "ok" if rcs == [0, 0, 0, 0] else f"failed {rcs}")
+    return rcs == [0, 0, 0, 0]
+
+
+if not _driver_context():
+    _cudart, _tried = find_cudart()
+    if not _cudart:
+        sys.exit(explain_missing(_tried))
+    print("CUDA runtime:", _cudart)
+    cuda = ctypes.CDLL(_cudart)
+    cuda.cudaSetDevice.restype = ctypes.c_int
+    cuda.cudaFree.restype = ctypes.c_int
+    print("cudaSetDevice(0) ->", cuda.cudaSetDevice(0), " cudaFree(0) ->", cuda.cudaFree(vp(0)))
 
 
 def call(name, *args):
