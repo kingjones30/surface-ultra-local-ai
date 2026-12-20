@@ -10,7 +10,8 @@
 param(
     [string]$TensorRtZip,
     [switch]$AllModels,
-    [string]$CudaVersion = '13.5.25'
+    # Empty = the newest CUDA 13.5.x redistributable release NVIDIA lists (for example 13.5.1). A full x.y.z picks one.
+    [string]$CudaVersion = ''
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -98,7 +99,7 @@ try {
 if ($probeCode -eq 0 -and $probeOut -match 'DLA devices:\s*([1-9])') {
     Write-Host "  NVIDIA NPU: ok ($($Matches[0].Trim()))"
 } else {
-    Write-Host "  NVIDIA NPU: the probe did not report a DLA device. The services can still run on the CPU. Check the NVIDIA driver and that a CUDA runtime (cudart64_*.dll) is on PATH, then run this again. Probe said:" -ForegroundColor Yellow
+    Write-Host "  NVIDIA NPU: the probe did not report a DLA device. The services can still run on the CPU. Check that the NVIDIA display driver is installed and up to date, then run this again. Probe said:" -ForegroundColor Yellow
     Write-Host ($probeOut -split "`n" | Select-Object -Last 6 | Out-String)
 }
 
@@ -110,8 +111,20 @@ Write-Host "   Windows 11 on Arm64 (CUDA 13.5)' from https://developer.nvidia.co
 Write-Host "   sign in with an NVIDIA developer account and accept NVIDIA's licence there. Then re-run:"
 Write-Host "     .\scripts\Setup-NPU.ps1 -TensorRtZip <path to the downloaded zip>"
 $compilerDll = Join-Path $tensorRtDir 'nvdla_compiler.dll'
-$wheel = Get-ChildItem $tensorRtDir -Filter '*.whl' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ((Test-Path $compilerDll) -and $wheel) {
+# The compiler needs the TensorRT wheel WITH the builder: the full 'tensorrt-<ver>-cp313' wheel (TensorRT Enterprise
+# zips) or 'tensorrt_cu13_bindings-...-cp313' (other zips). The dispatch and lean wheels have no builder.
+$wantDll = @('nvdla_compiler.dll', 'nvinfer_11.dll', 'nvonnxparser_11.dll', 'nvinfer_plugin_11.dll')
+function Select-TensorRtWheel([string[]]$names) {
+    $full = @($names | Where-Object { $_ -match '^tensorrt-[0-9][0-9.]*-cp313-none-win_arm64\.whl$' })
+    if ($full.Count -gt 0) { return $full[0] }
+    $bind = @($names | Where-Object { $_ -match '^tensorrt[_-]cu\d+[_-]bindings-[0-9][0-9.]*-cp313-none-win_arm64\.whl$' })
+    if ($bind.Count -gt 0) { return $bind[0] }
+    return $null
+}
+$wheelName = Select-TensorRtWheel @(Get-ChildItem $tensorRtDir -Filter '*.whl' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+$wheel = if ($wheelName) { Get-Item (Join-Path $tensorRtDir $wheelName) } else { $null }
+$dllsPresent = @($wantDll | Where-Object { -not (Test-Path (Join-Path $tensorRtDir $_)) }).Count -eq 0
+if ($dllsPresent -and $wheel) {
     Write-Host "  Already unpacked in bin\tensorrt\ ($($wheel.Name)); skipping."
 } elseif (-not $TensorRtZip) {
     if ($PSCmdlet.ShouldProcess('https://developer.nvidia.com/tensorrt/download', 'open in the browser')) {
@@ -132,12 +145,14 @@ if ((Test-Path $compilerDll) -and $wheel) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $TensorRtZip).Path)
         try {
-            $wantDll = @('nvdla_compiler.dll', 'nvinfer_11.dll', 'nvonnxparser_11.dll')
-            $dllEntries = $zip.Entries | Where-Object { $wantDll -contains $_.Name }
-            $wheelEntry = $zip.Entries | Where-Object { $_.Name -like '*bindings*.whl' -and $_.Name -match 'cp313' } | Select-Object -First 1
-            if (-not $wheelEntry) { $wheelEntry = $zip.Entries | Where-Object { $_.Name -like '*.whl' } | Select-Object -First 1 }
-            if ($dllEntries.Count -eq 0 -or -not $wheelEntry) {
-                Write-Host "  This zip does not look like TensorRT for Windows on Arm64 (compiler DLLs or Python wheel not found inside)." -ForegroundColor Red
+            $dllEntries = @($zip.Entries | Where-Object { $wantDll -contains $_.Name })
+            $pickName = Select-TensorRtWheel @($zip.Entries | ForEach-Object { $_.Name })
+            $wheelEntry = if ($pickName) { $zip.Entries | Where-Object { $_.Name -eq $pickName } | Select-Object -First 1 } else { $null }
+            $missingDll = @($wantDll | Where-Object { @($dllEntries | ForEach-Object { $_.Name }) -notcontains $_ })
+            if ($missingDll.Count -gt 0 -or -not $wheelEntry) {
+                Write-Host "  This zip does not look like TensorRT for Windows on Arm64 (CUDA 13.5)." -ForegroundColor Red
+                if ($missingDll.Count -gt 0) { Write-Host "  Missing inside: $($missingDll -join ', ')" -ForegroundColor Red }
+                if (-not $wheelEntry) { Write-Host "  No TensorRT Python wheel with the builder for Python 3.13 Arm64 (tensorrt-*-cp313-none-win_arm64.whl) inside." -ForegroundColor Red }
                 exit 1
             }
             $names = @($dllEntries | ForEach-Object { $_.Name }) + @($wheelEntry.Name)
@@ -164,9 +179,18 @@ Write-Host ""
 Write-Host "4. cuDLA runtime (from NVIDIA's public CUDA redistributables) ..."
 if (Test-Path $cudlaDll) {
     Write-Host "  bin\cudla\bin\arm64\cudla.dll already present; skipping."
-} elseif ($PSCmdlet.ShouldProcess("cuDLA $CudaVersion", 'download, SHA-256 check and unpack into bin\cudla\')) {
+} elseif ($PSCmdlet.ShouldProcess("cuDLA $(if ($CudaVersion) { $CudaVersion } else { '(newest CUDA 13.5.x release)' })", 'download, SHA-256 check and unpack into bin\cudla\')) {
+    if (-not $CudaVersion) {
+        # NVIDIA's redist folder lists redistrib_<x.y.z>.json files; take the newest 13.5.x.
+        $index = (Invoke-WebRequest "$redistBase/" -UseBasicParsing -TimeoutSec 120).Content
+        $releases = @([regex]::Matches($index, 'redistrib_(13\.5\.\d+)\.json') | ForEach-Object { $_.Groups[1].Value } |
+            Sort-Object -Unique { [version]$_ })
+        if ($releases.Count -eq 0) { Write-Host "  NVIDIA's redist list has no CUDA 13.5.x release. Pass -CudaVersion 13.5.1 (or newer) to pick one." -ForegroundColor Red; exit 1 }
+        $CudaVersion = $releases[-1]
+        Write-Host "  Newest CUDA 13.5 redistributable release: $CudaVersion"
+    }
     if ($CudaVersion -notmatch '^\d+\.\d+\.\d+$') {
-        Write-Host "  Refusing CUDA version '$CudaVersion'. Expected a version like 13.5.25." -ForegroundColor Red
+        Write-Host "  Refusing CUDA version '$CudaVersion'. Expected a release like 13.5.1 (see $redistBase/)." -ForegroundColor Red
         exit 1
     }
     $manifestUrl = "$redistBase/redistrib_$CudaVersion.json"
@@ -176,7 +200,11 @@ if (Test-Path $cudlaDll) {
         exit 1
     }
     Write-Host "  Reading $manifestUrl ..."
-    $manifest = Invoke-RestMethod $manifestUrl -TimeoutSec 120
+    try { $manifest = Invoke-RestMethod $manifestUrl -TimeoutSec 120 }
+    catch {
+        Write-Host "  NVIDIA has no CUDA redistributable release '$CudaVersion' ($($_.Exception.Message)). The releases are listed at $redistBase/ - pass one like -CudaVersion 13.5.1, or leave -CudaVersion out to take the newest 13.5.x." -ForegroundColor Red
+        exit 1
+    }
     $entry = $manifest.libcudla.'windows-arm64'
     if (-not $entry) { Write-Host "  libcudla for windows-arm64 not found in NVIDIA's manifest for CUDA $CudaVersion." -ForegroundColor Red; exit 1 }
     $relative = [string]$entry.relative_path
@@ -228,13 +256,22 @@ if (Test-Path $cudlaDll) {
 # --- 5. Python environment + requirements (TensorRT wheel from the zip, not PyPI) ---
 Write-Host ""
 Write-Host "5. Python environment (services\.venv) and packages ..."
-$wheelNow = Get-ChildItem $tensorRtDir -Filter '*.whl' -ErrorAction SilentlyContinue | Select-Object -First 1
-$envReady = $false
-if (Test-Path $venvPython) {
-    try { & $venvPython -c "import tensorrt_bindings" > $null 2>&1; if ($LASTEXITCODE -eq 0) { $envReady = $true } } catch {}
+$wheelNow = $wheel
+if (-not $wheelNow -and (Test-Path $tensorRtDir)) {
+    $wheelNow = Get-ChildItem $tensorRtDir -Filter '*.whl' -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq (Select-TensorRtWheel @($_.Name)) } | Select-Object -First 1
 }
-if ($envReady) {
-    Write-Host "  services\.venv already has the TensorRT bindings; skipping."
+# The check imports TensorRT the way the compiler does (npu.dla.tensorrt: DLLs from bin\tensorrt\ for this process
+# only, no PATH change) and creates a Builder and an ONNX parser, so a dispatch-only or half-installed wheel fails here.
+$trtCheck = "import sys; sys.path.insert(0, sys.argv[1]); from npu.dla import tensorrt; t = tensorrt(); l = t.Logger(t.Logger.WARNING); b = t.Builder(l); n = b.create_network(0); t.OnnxParser(n, l); print('TensorRT', t.__version__, 'builder ok')"
+function Test-TensorRtBuilder {
+    if (-not (Test-Path $venvPython)) { return $false }
+    $env:NPU_TRT_BIN = $tensorRtDir
+    $out = & $venvPython -c $trtCheck $root 2>&1 | Out-String
+    $script:trtCheckOut = $out.Trim()
+    return ($LASTEXITCODE -eq 0)
+}
+if (Test-TensorRtBuilder) {
+    Write-Host "  services\.venv already has TensorRT with the builder ($trtCheckOut); skipping."
 } elseif ($PSCmdlet.ShouldProcess('services\.venv', 'create environment and install services\requirements.txt + the TensorRT wheel')) {
     $venvDir = Split-Path $venvPython -Parent | Split-Path -Parent
     if (-not (Test-Path $venvPython)) {
@@ -244,26 +281,27 @@ if ($envReady) {
         if (-not (Test-Path $venvPython)) { Write-Host "  Could not create services\.venv." -ForegroundColor Red; exit 1 }
     }
     $req = Join-Path $root 'services\requirements.txt'
+    if (-not $wheelNow) { Write-Host "  No TensorRT wheel with the builder in bin\tensorrt\. Re-run with -TensorRtZip <the TensorRT zip>." -ForegroundColor Red; exit 1 }
+    if (-not (Test-ZipEntrySafeName $wheelNow.Name) -or $wheelNow.Name -notmatch '\.whl$') {
+        Write-Host "  Refusing to install '$($wheelNow.Name)'. Only the TensorRT wheel name is installed, and it is not run as a program." -ForegroundColor Red
+        exit 1
+    }
     if ($uv) {
         & uv pip install --python $venvPython -r $req
-        if ($wheelNow) {
-            if (-not (Test-ZipEntrySafeName $wheelNow.Name) -or $wheelNow.Name -notmatch '\.whl$') {
-                Write-Host "  Refusing to install '$($wheelNow.Name)'. Only the TensorRT wheel name is installed, and it is not run as a program." -ForegroundColor Red
-                exit 1
-            }
-            & uv pip install --python $venvPython $wheelNow.FullName
-        }
+        if ($LASTEXITCODE -ne 0) { Write-Host "  Installing services\requirements.txt failed (see above)." -ForegroundColor Red; exit 1 }
+        & uv pip install --python $venvPython $wheelNow.FullName
     } else {
         & $venvPython -m pip install -r $req
-        if ($wheelNow) {
-            if (-not (Test-ZipEntrySafeName $wheelNow.Name) -or $wheelNow.Name -notmatch '\.whl$') {
-                Write-Host "  Refusing to install '$($wheelNow.Name)'. Only the TensorRT wheel name is installed, and it is not run as a program." -ForegroundColor Red
-                exit 1
-            }
-            & $venvPython -m pip install $wheelNow.FullName
-        }
+        if ($LASTEXITCODE -ne 0) { Write-Host "  Installing services\requirements.txt failed (see above)." -ForegroundColor Red; exit 1 }
+        & $venvPython -m pip install $wheelNow.FullName
     }
-    Write-Host "  Installed services\requirements.txt plus the TensorRT wheel from bin\tensorrt\."
+    if ($LASTEXITCODE -ne 0) { Write-Host "  Installing $($wheelNow.Name) failed (see above)." -ForegroundColor Red; exit 1 }
+    if (-not (Test-TensorRtBuilder)) {
+        Write-Host "  TensorRT is installed but its builder does not work, so the NPU files cannot be compiled:" -ForegroundColor Red
+        Write-Host $trtCheckOut
+        exit 1
+    }
+    Write-Host "  Installed services\requirements.txt plus $($wheelNow.Name) from bin\tensorrt\ ($trtCheckOut)."
 }
 
 # --- 6. Model weights from Hugging Face (resumed by huggingface-hub) ---
@@ -309,18 +347,23 @@ foreach ($w in $weightRepos) {
 Write-Host ""
 Write-Host "7. Compiling the NPU files (npu\build_service_models.py) ..."
 Write-Host "   This can take a while (each length bucket is compiled separately). Speech loadables compile on first use."
-$manifestFile = Join-Path $servicesDir 'cache\services.json'
-if (Test-Path $manifestFile) {
-    Write-Host "  cache\services.json already exists; skipping (delete the cache folder to force a rebuild)."
+$buildArgs = @('npu\build_service_models.py') + $(if ($AllModels) { @('--all') } else { @() })
+$env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
+$env:NPU_TRT_BIN = $tensorRtDir
+$env:NPU_CUDLA_BIN = Join-Path $root 'bin\cudla\bin\arm64'
+$compiled = $false
+if (Test-Path $venvPython) {
+    Push-Location $root
+    try { & $venvPython @buildArgs --check > $null 2>&1; $compiled = ($LASTEXITCODE -eq 0) } finally { Pop-Location }
+}
+if ($compiled) {
+    Write-Host "  Every selected model is compiled and listed in cache\services.json; skipping."
 } elseif ($PSCmdlet.ShouldProcess('NPU loadables', "compile into $servicesDir\cache")) {
     if (-not (Test-Path $venvPython)) { Write-Host "  services\.venv is missing, so the NPU files cannot be compiled yet (see step 5)." -ForegroundColor Red; exit 1 }
-    $env:SURFACE_ULTRA_SERVICESDIR = $servicesDir
-    $env:NPU_TRT_BIN = $tensorRtDir
-    $env:NPU_CUDLA_BIN = Join-Path $root 'bin\cudla\bin\arm64'
     Push-Location $root
     try {
-        & $venvPython 'npu\build_service_models.py'
-        if (-not $?) { Write-Host "  Compiling did not finish. Check the messages above, then run this command again (finished buckets are kept)." -ForegroundColor Red; exit 1 }
+        & $venvPython @buildArgs
+        if ($LASTEXITCODE -ne 0) { Write-Host "  Compiling did not finish. Check the messages above, then run this command again (finished buckets and registered models are kept)." -ForegroundColor Red; exit 1 }
     } finally { Pop-Location }
 }
 

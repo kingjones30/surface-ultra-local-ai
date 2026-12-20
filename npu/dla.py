@@ -114,11 +114,25 @@ _trt = None
 
 
 def tensorrt():
+    """The TensorRT Python module with the builder. TensorRT zips ship it as the full `tensorrt` wheel (Enterprise
+    11.5) or as `tensorrt_bindings` (tensorrt-cu13-bindings); the dispatch and lean wheels have no builder."""
     global _trt
     if _trt is None:
         _dll_dirs()
-        import tensorrt_bindings as trt  # noqa: PLC0415
-        _trt = trt
+        errors = []
+        for name in ("tensorrt", "tensorrt_bindings"):
+            try:
+                trt = __import__(name)
+            except ImportError as e:
+                errors.append(f"{name}: {e}")
+                continue
+            if all(hasattr(trt, a) for a in ("Builder", "Logger", "OnnxParser")):
+                _trt = trt
+                break
+            errors.append(f"{name}: no Builder/OnnxParser (a dispatch or lean wheel)")
+        if _trt is None:
+            raise ImportError("TensorRT with the builder is not installed in this Python (" + "; ".join(errors)
+                              + "). Run scripts\\Setup-NPU.ps1 -TensorRtZip <zip> to install the full TensorRT wheel.")
     return _trt
 
 

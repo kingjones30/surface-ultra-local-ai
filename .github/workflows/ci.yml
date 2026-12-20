@@ -97,6 +97,9 @@ jobs:
       - name: Script security tests (injection, quoting, downloads, zip-slip)
         shell: powershell
         run: ./scripts/tests/Test-Security.ps1
+      - name: NPU setup checks (TensorRT wheel choice, cuDLA version; no zip or network)
+        shell: powershell
+        run: ./scripts/tests/Test-NpuSetup.ps1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -135,3 +138,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m unittest -v test_http_security test_server_errors
+      - name: NPU install tests (CUDA runtime search, model selection, services.json; no NPU or TensorRT needed)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest -v npu.test_install
