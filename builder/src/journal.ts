@@ -170,18 +170,33 @@ function writeEntries(entries: JournalEntry[]): void {
   writeFileAtomic(file, body);
 }
 
-/** Overwrites a small state file so a crash never leaves a half-written copy: write aside, then rename over it.
- * On Windows a rename onto an existing file fails, so the old file is removed first. */
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RENAME_WAITS_MS = [20, 50, 100, 200];
+
+/**
+ * Overwrites a small state file so a crash never leaves a half-written copy: write aside, then rename over it.
+ * Node's rename replaces an existing file on Windows too; it fails only while another program (antivirus, the
+ * indexer, a reader) briefly holds the file, so it is retried. The old file is never removed first: a second
+ * failure would then lose it. The temp name carries the pid so two processes never share one.
+ */
 export function writeFileAtomic(file: string, text: string): void {
   const dest = fsPath(file);
   fs.mkdirSync(fsPath(path.dirname(file)), { recursive: true });
   const tmp = `${dest}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, text, 'utf8');
-  try {
-    fs.renameSync(tmp, dest);
-  } catch {
-    fs.rmSync(dest, { force: true });
-    fs.renameSync(tmp, dest);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, dest);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code ?? '';
+      if (!RENAME_RETRY_CODES.has(code) || attempt >= RENAME_WAITS_MS.length) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      // A synchronous wait: callers are synchronous, and the wait is at most a few hundred milliseconds in all.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAITS_MS[attempt]);
+    }
   }
 }
 

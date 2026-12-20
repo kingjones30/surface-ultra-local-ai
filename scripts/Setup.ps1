@@ -16,7 +16,7 @@ if (-not (Test-WindowsArm64)) {
 
 $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
 if ($smi) {
-    $gpu = (& nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>$null) -join '; '
+    $gpu = (Invoke-Native -DropErrors { & nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader }) -join '; '
     Write-Host "  NVIDIA driver: ok ($gpu)"
 } else {
     Write-Host "  NVIDIA driver: nvidia-smi not found. Install the current NVIDIA driver for this PC, then run this again." -ForegroundColor Yellow

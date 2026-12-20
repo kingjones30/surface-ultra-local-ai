@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { bridge, invoke, preview, type Brand, type CatalogMeta, type Progress, type Recipe, type Settings, type UpdateState } from './bridge';
+import { SETTINGS_CHANGED, bridge, invoke, preview, type Brand, type CatalogMeta, type Progress, type Recipe, type Settings, type UpdateState } from './bridge';
 import { busyLabel, shellCopy } from './copy/shell';
 import { computeStepDone } from './lib/setupState';
 import catalogData from '../../recipes/catalog.json';
@@ -98,6 +98,10 @@ export default function App() {
     if (preview) { setRecipes((catalogData as { recipes: Recipe[] }).recipes ?? []); return; }
     invoke<Brand>('brand').then(setBrand).catch(() => undefined);
     invoke<Settings>('settings:get').then(setSettings).catch(() => undefined);
+    // The main process changes settings too (engine folder picked or reset): re-read them so a later save from this
+    // window never writes an older copy back.
+    const reloadSettings = () => { invoke<Settings>('settings:get').then(setSettings).catch(() => undefined); };
+    window.addEventListener(SETTINGS_CHANGED, reloadSettings);
     invoke<unknown>('catalog').then((rows) => setRecipes(Array.isArray(rows) ? rows as Recipe[] : [])).catch(() => setRecipes([]));
     invoke<CatalogMeta>('catalog:meta').then(setCatalogMeta).catch(() => undefined);
     invoke<UpdateState>('updates:get').then(setUpdateState).catch(() => undefined);
@@ -107,7 +111,7 @@ export default function App() {
     const offP = bridge!.onProgress((p) => { setProgress((x) => ({ ...x, [`${p.recipeId}:${p.saveAs}`]: p })); if (p.state === 'done') refreshFiles(); });
     const offU = bridge!.onUpdate((s) => { setUpdateState(s); if (s.status === 'downloaded') setToastDismissed(false); });
     const offC = bridge!.onCatalog((m) => { setCatalogMeta(m); invoke<unknown>('catalog').then((rows) => setRecipes(Array.isArray(rows) ? rows as Recipe[] : [])).catch(() => undefined); });
-    return () => { offLog(); offP(); offU(); offC(); };
+    return () => { offLog(); offP(); offU(); offC(); window.removeEventListener(SETTINGS_CHANGED, reloadSettings); };
   }, [refreshFiles, refreshSetup]);
 
   useEffect(() => { if (!preview) refreshSetup(); }, [page, refreshSetup]);
@@ -148,9 +152,12 @@ export default function App() {
     setDetail,
     catalogMeta,
     markCopilotConnected: () => {
-      const next = { ...settings, copilotConnected: true };
-      setSettings(next);
-      if (!preview) invoke('settings:save', next).catch(() => undefined);
+      if (preview) { setSettings({ ...settings, copilotConnected: true }); return; }
+      // Start from the saved settings, not this window's copy, which may predate an engine folder change.
+      invoke<Settings>('settings:get')
+        .then((fresh) => invoke<Settings>('settings:save', { ...fresh, copilotConnected: true }))
+        .then((saved) => { if (saved && typeof saved === 'object' && !('ok' in saved)) setSettings(saved as Settings); })
+        .catch(() => undefined);
     },
     stepDone,
   }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, refreshSetup, catalogMeta, stepDone]);

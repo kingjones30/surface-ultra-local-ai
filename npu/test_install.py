@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from npu import build_service_models as bsm  # noqa: E402
 from npu.cuda_find import candidate_dirs, dll_arch, find_cudart  # noqa: E402
+from npu.dla import weights_dir  # noqa: E402
 
 
 def fake_dll(path: Path, machine: int) -> Path:
@@ -130,16 +131,24 @@ class ModelSelectionAndManifest(unittest.TestCase):
         self.assertEqual(bsm.missing_weights(m), ["model.safetensors"])
 
     def model(self, name, kind="embedder"):
-        return {"kind": kind, "arch": "llama", "name": name, "weights": self.tmp / name, "buckets": (128,)}
+        return {"kind": kind, "arch": "llama", "name": name, "weights": self.tmp / "weights" / name, "buckets": (128,)}
 
     def dla(self, *names):
         for n in names:
             (self.cache / n).write_bytes(b"x")
 
+    def weights(self, *names):
+        for n in names:
+            d = self.tmp / "weights" / n
+            d.mkdir(parents=True, exist_ok=True)
+            for f in bsm.RUNTIME_FILES:
+                (d / f).write_bytes(b"x")
+
     def test_sequential_only_runs_keep_earlier_models(self):
         # issue #42 step 5: compile one model, then another with --only; both must stay registered
         path = self.cache / "services.json"
         self.dla("a_T128_L0-4.dla", "b_T128_L0-4.dla")
+        self.weights("a", "b")
         m1 = bsm.register(bsm.load_manifest(path), self.model("a", "reranker"), {128: ["a_T128_L0-4.dla"]}, self.cache)
         bsm.save_manifest(path, m1)
         m2 = bsm.register(bsm.load_manifest(path), self.model("b"), {128: ["b_T128_L0-4.dla"]}, self.cache)
@@ -150,16 +159,60 @@ class ModelSelectionAndManifest(unittest.TestCase):
         self.assertFalse((self.cache / "services.json.tmp").exists())
 
     def test_a_model_with_a_missing_dla_file_is_not_registered(self):
+        self.weights("a")
         with self.assertRaises(RuntimeError):
             bsm.register({}, self.model("a"), {128: ["gone.dla"]}, self.cache)
 
+    def test_a_model_with_missing_weights_is_not_registered(self):
+        self.dla("a1.dla")
+        with self.assertRaises(RuntimeError):
+            bsm.register({}, self.model("a"), {128: ["a1.dla"]}, self.cache)
+
     def test_check_needs_every_file(self):
         self.dla("a1.dla")
-        manifest = {"embedders": {"a": {"buckets": {"128": ["a1.dla", "a2.dla"]}}}}
+        self.weights("a")
+        manifest = {"embedders": {"a": {"weights": "weights/a", "buckets": {"128": ["a1.dla", "a2.dla"]}}}}
         self.assertFalse(bsm.registered(manifest, self.model("a"), self.cache))
         self.dla("a2.dla")
         self.assertTrue(bsm.registered(manifest, self.model("a"), self.cache))
         self.assertFalse(bsm.registered(manifest, self.model("other"), self.cache))
+
+    def test_check_needs_the_weights(self):
+        # --check said "complete" with the weights gone; the service then had nothing to open
+        self.dla("a1.dla")
+        manifest = {"embedders": {"a": {"weights": "weights/a", "buckets": {"128": ["a1.dla"]}}}}
+        self.assertFalse(bsm.registered(manifest, self.model("a"), self.cache))
+        self.weights("a")
+        self.assertTrue(bsm.registered(manifest, self.model("a"), self.cache))
+        (self.tmp / "weights" / "a" / "tokenizer.json").unlink()
+        self.assertFalse(bsm.registered(manifest, self.model("a"), self.cache))
+        no_weights_key = {"embedders": {"a": {"buckets": {"128": ["a1.dla"]}}}}
+        self.assertFalse(bsm.registered(no_weights_key, self.model("a"), self.cache))
+        escaping = {"embedders": {"a": {"weights": "../a", "buckets": {"128": ["a1.dla"]}}}}
+        self.assertFalse(bsm.registered(escaping, self.model("a"), self.cache))
+
+    def test_weights_are_stored_relative_to_the_services_folder(self):
+        self.dla("a1.dla")
+        self.weights("a")
+        entry = bsm.register({}, self.model("a"), {128: ["a1.dla"]}, self.cache)["embedders"]["a"]
+        self.assertEqual(entry["weights"], "weights/a")
+        self.assertFalse(Path(entry["weights"]).is_absolute())
+
+    def test_a_moved_services_folder_keeps_working(self):
+        # an old manifest written in another services folder: absolute weights paths that no longer exist
+        old = Path(tempfile.mkdtemp()) / "old-services" / "weights" / "a"
+        path = self.cache / "services.json"
+        path.write_text(json.dumps({"embedders": {"a": {"weights": str(old), "buckets": {"128": ["a1.dla"]}}}}))
+        self.dla("a1.dla")
+        self.weights("a")
+        manifest = bsm.load_manifest(path)
+        self.assertEqual(manifest["embedders"]["a"]["weights"], "weights/a")
+        self.assertTrue(bsm.registered(manifest, self.model("a"), self.cache))
+        # the service side maps an old absolute entry the same way, under its own services folder
+        self.assertEqual(weights_dir(self.tmp, str(old)), (self.tmp / "weights" / "a").resolve())
+        self.assertEqual(weights_dir(self.tmp, "weights/a"), (self.tmp / "weights" / "a").resolve())
+        with self.assertRaises(ValueError):
+            weights_dir(self.tmp, "../elsewhere")
 
     def test_an_unreadable_manifest_starts_fresh(self):
         path = self.cache / "services.json"

@@ -4,6 +4,18 @@
 #   . .\scripts\common.ps1; $s = Get-SurfaceUltraSettings
 $ErrorActionPreference = 'Stop'
 
+# Windows PowerShell 5.1 (which the app and the sign-in shortcut run) turns any stderr line of a native command into a
+# terminating error under 'Stop' once stderr is redirected (2>&1, 2>$null). Run native commands whose stderr is
+# captured through this, so a warning does not abort the script and success is judged by $LASTEXITCODE, as in
+# PowerShell 7. -DropErrors discards stderr; otherwise stderr lines come back as plain strings with the output.
+function Invoke-Native([scriptblock]$Command, [switch]$DropErrors) {
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($DropErrors) { & $Command 2>$null } else { & $Command 2>&1 | ForEach-Object { "$_" } }
+    } finally { $ErrorActionPreference = $eap }
+}
+
 function Get-RepoRoot {
     # scripts\common.ps1 lives one level below the repo root.
     Split-Path $PSScriptRoot -Parent
@@ -48,7 +60,7 @@ function Get-CatalogPath([string]$Root) {
     $live = Join-Path $Root 'config\live-catalog.json'
     if (Test-Path -LiteralPath $live) {
         try {
-            $doc = Get-Content -LiteralPath $live -Raw | ConvertFrom-Json
+            $doc = Get-Content -LiteralPath $live -Raw -Encoding UTF8 | ConvertFrom-Json
             if (Test-CatalogShape $doc) { return $live }
             Write-Warning "config\live-catalog.json is not a valid recipe list, so recipes\catalog.json is used."
         } catch { Write-Warning "config\live-catalog.json could not be read, so recipes\catalog.json is used. $($_.Exception.Message)" }
@@ -77,7 +89,7 @@ function Get-SurfaceUltraSettings {
     foreach ($name in 'settings.example.json', 'settings.json') {
         $file = Join-Path $root "config\$name"
         if (Test-Path $file) {
-            $json = Get-Content $file -Raw | ConvertFrom-Json
+            $json = Get-Content $file -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($prop in $json.PSObject.Properties) {
                 if ($defaults.Contains($prop.Name)) { $values[$prop.Name] = $prop.Value }
             }
@@ -149,7 +161,7 @@ function Get-CustomRecipes($Settings) {
     $path = Get-CustomRecipesPath $Settings
     if (-not (Test-Path -LiteralPath $path)) { return @() }
     try {
-        $raw = Get-Content -LiteralPath $path -Raw
+        $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
         if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
         if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
         $doc = $raw | ConvertFrom-Json
@@ -163,7 +175,7 @@ function Get-CustomRecipes($Settings) {
 
 function Get-RecipeCatalog($Settings) {
     if (-not (Test-Path $Settings.CatalogPath)) { throw "Catalog not found: $($Settings.CatalogPath)" }
-    $catalog = Get-Content $Settings.CatalogPath -Raw | ConvertFrom-Json
+    $catalog = Get-Content $Settings.CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $known = @{}
     foreach ($r in @($catalog.recipes)) { if ($r.id) { $known[[string]$r.id] = $true } }
     $extra = @()
@@ -327,7 +339,7 @@ function Test-TcpPortOpen([string]$HostName, [int]$Port) {
 function Test-SavedServicesOwned($Settings) {
     if (-not (Test-Path -LiteralPath $Settings.ServicesPidPath)) { return $false }
     $servicesPid = 0
-    if (-not [int]::TryParse((Get-Content -LiteralPath $Settings.ServicesPidPath -TotalCount 1).Trim(), [ref]$servicesPid)) { return $false }
+    if (-not [int]::TryParse(([string](Get-Content -LiteralPath $Settings.ServicesPidPath -TotalCount 1)).Trim(), [ref]$servicesPid)) { return $false }
     $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$servicesPid" -ErrorAction SilentlyContinue
     if (-not $procInfo) { return $false }
     $serverPy = Join-Path $Settings.RepoRoot 'services\server.py'
@@ -364,7 +376,7 @@ function Get-LoadedModelState($Settings, [string]$Id) {
 function Get-OwnedRouterProcess($Settings) {
     $savedPid = 0
     if (-not (Test-Path -LiteralPath $Settings.PidPath)) { return $null }
-    if (-not [int]::TryParse((Get-Content $Settings.PidPath -TotalCount 1).Trim(), [ref]$savedPid)) { return $null }
+    if (-not [int]::TryParse(([string](Get-Content $Settings.PidPath -TotalCount 1)).Trim(), [ref]$savedPid)) { return $null }
     $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
     if ($info -and $info.Name -eq 'llama-server.exe' -and (Test-CommandOwnsPreset ([string]$info.CommandLine) $Settings.PresetPath)) { return $info }
     return $null
@@ -397,7 +409,7 @@ function ConvertTo-IniValue($Value) {
 function Get-PresetOverrides($Settings) {
     $path = Join-Path $Settings.ConfigDir 'overrides.json'
     if (-not (Test-Path $path)) { return $null }
-    $raw = Get-Content $path -Raw
+    $raw = Get-Content $path -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
     if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
     $raw | ConvertFrom-Json
@@ -583,7 +595,7 @@ function Get-ModelModes($Settings) {
     $path = Join-Path $Settings.ConfigDir 'model-modes.json'
     if (-not (Test-Path -LiteralPath $path)) { return $modes }
     try {
-        $raw = Get-Content -LiteralPath $path -Raw
+        $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
         if ([string]::IsNullOrWhiteSpace($raw)) { return $modes }
         if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
         $doc = $raw | ConvertFrom-Json
@@ -674,7 +686,9 @@ function Write-LocalModelsIni($Settings, $Catalog) {
         # Always on: the router loads it when it starts, and the engine never unloads it to make room for another model.
         if ($modes[[string]$recipe.id] -eq 'always') { $lines += 'load-on-startup = true' }
     }
-    Set-Content -Path $Settings.PresetPath -Value $lines -Encoding ascii
+    # UTF-8 without a BOM: the engine opens model paths as UTF-8, and ascii turned every non-ASCII character of a path
+    # (a profile folder such as C:\Users\Jos<e-acute>) into '?', so no model loaded.
+    [IO.File]::WriteAllLines($Settings.PresetPath, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
     foreach ($id in $ready) { Write-Output $id }
 }
 
@@ -870,7 +884,8 @@ function Format-CmdExeArg([string]$Value) {
     $text = $Value
     while ($text.Length -gt 3 -and $text.EndsWith('\')) { $text = $text.Substring(0, $text.Length - 1) }
     if ($text.EndsWith('\')) { $text += '.' }
-    $escaped = $text.Replace('%', '%%').Replace('!', '^!')
+    # build-run.cmd turns delayed expansion off, so ! is literal: escaping it as ^! left the caret in the path.
+    $escaped = $text.Replace('%', '%%')
     return '"' + $escaped + '"'
 }
 
@@ -882,7 +897,7 @@ function Format-CmdSet([string]$Name, [string]$Value, [string]$ExpandName) {
     if ($null -eq $Value) { $Value = '' }
     if ($Value -match '[\r\n"]') { throw 'A build path contains a new line or a quote, so it was refused.' }
     if ($ExpandName -and $ExpandName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw 'A build variable name is not valid.' }
-    $escaped = $Value.Replace('%', '%%').Replace('!', '^!')
+    $escaped = $Value.Replace('%', '%%')
     $tail = ''
     if ($ExpandName) { $tail = '%' + $ExpandName + '%' }
     return "set `"$Name=$escaped$tail`""

@@ -126,6 +126,24 @@ class HttpGuardTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn(b"bad content-length", raw)
 
+    def test_body_limit_uses_the_media_type_itself(self) -> None:
+        audio, json_cap = http_guard.MAX_AUDIO_BYTES, http_guard.MAX_JSON_BYTES
+        self.assertEqual(http_guard.body_limit("multipart/form-data; boundary=x"), audio)
+        self.assertEqual(http_guard.body_limit(" Multipart/Form-Data ;boundary=x"), audio)
+        self.assertEqual(http_guard.body_limit("multipart/form-data"), audio)
+        # a parameter or a longer type that only contains the words used to get the 25 MiB audio cap
+        self.assertEqual(http_guard.body_limit("application/json; x=multipart/form-data"), json_cap)
+        self.assertEqual(http_guard.body_limit("application/json;multipart/form-data"), json_cap)
+        self.assertEqual(http_guard.body_limit("multipart/form-data-x"), json_cap)
+        self.assertEqual(http_guard.body_limit("text/plain, multipart/form-data"), json_cap)
+        self.assertEqual(http_guard.body_limit(None), json_cap)
+        self.assertEqual(http_guard.body_limit(""), json_cap)
+        status, _, _, app = _run([(b"host", b"127.0.0.1:9940"),
+                                  (b"content-type", b"application/json; x=multipart/form-data")],
+                                 b"x" * (json_cap + 1))
+        self.assertEqual(status, 413)
+        self.assertFalse(app.called)
+
     def test_limits_and_error_text(self) -> None:
         self.assertIsNone(http_guard.texts_problem(["hello"]))
         self.assertIsNotNone(http_guard.texts_problem(["x"] * (http_guard.MAX_TEXTS + 1)))

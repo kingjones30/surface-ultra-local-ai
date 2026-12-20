@@ -35,5 +35,19 @@ $text = Get-Content -Raw $setup
 Check 'plugin DLL is unpacked' ($text -match "'nvinfer_plugin_11\.dll'") $true
 Check 'compile step passes --all for -AllModels' ($text -match "'--all'") $true
 
+# Windows PowerShell 5.1 under 'Stop' turned a native command's stderr line into a terminating error, so a probe
+# warning aborted Setup-NPU instead of printing the CPU fallback. Invoke-Native judges by the exit code instead.
+. (Join-Path $PSScriptRoot '..\common.ps1')
+$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+$survived = $false; $out = ''
+try { $out = Invoke-Native { & $cmdExe /d /c 'echo out& echo warn 1>&2& exit /b 3' } | Out-String; $survived = $true } catch {}
+Check 'stderr from a native command does not abort the script' $survived $true
+Check 'its exit code is kept' $LASTEXITCODE 3
+Check 'stderr comes back as text' (($out -replace '\s+', ' ').Trim()) 'out warn'
+$dropped = Invoke-Native -DropErrors { & $cmdExe /d /c 'echo out& echo warn 1>&2' } | Out-String
+Check '-DropErrors keeps only stdout' $dropped.Trim() 'out'
+Check 'Setup-NPU captures no native stderr outside Invoke-Native or try/catch' ($text -match '(?m)^\s*(\$\w+ = )?& \$venvPython[^\r\n]*2>') $false
+$ErrorActionPreference = 'Stop'
+
 if ($failed) { throw "$failed NPU setup check(s) failed" }
 Write-Host "All NPU setup checks passed"

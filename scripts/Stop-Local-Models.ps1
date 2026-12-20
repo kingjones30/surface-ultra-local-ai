@@ -23,7 +23,7 @@ if (-not (Test-Path -LiteralPath $settings.PidPath)) {
     exit 0
 }
 $routerPid = 0
-if (-not [int]::TryParse((Get-Content $settings.PidPath -TotalCount 1).Trim(), [ref]$routerPid)) {
+if (-not [int]::TryParse(([string](Get-Content $settings.PidPath -TotalCount 1)).Trim(), [ref]$routerPid)) {
     Write-Host "The saved router PID is not a number, so nothing was stopped." -ForegroundColor Yellow
     exit 1
 }

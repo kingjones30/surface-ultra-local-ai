@@ -178,7 +178,9 @@ function stopProcess(child: ChildProcess): void {
   const pid = child.pid;
   if (pid === undefined) return;
   if (process.platform === 'win32') {
-    spawn(toolPath('taskkill'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    // Without a listener a failed taskkill spawn is an uncaught exception that ends the build.
+    const killer = spawn(toolPath('taskkill'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    killer.on('error', () => undefined);
     return;
   }
   child.kill('SIGTERM');
@@ -209,10 +211,12 @@ export async function runCopilot(request: CopilotRunRequest): Promise<CopilotRun
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    let drain: ReturnType<typeof setTimeout> | undefined;
     const finish = (exitCode: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (drain) clearTimeout(drain);
       const error = spawnError;
       resolve({
         commandLine: prepared.commandLine,
@@ -237,6 +241,16 @@ export async function runCopilot(request: CopilotRunRequest): Promise<CopilotRun
     child.on('error', (err) => {
       spawnError = err.message;
       finish(null);
+    });
+    // A program Copilot started (an MCP server, a shell tool) can outlive it and keep the inherited pipes open, so
+    // 'close' would never fire. Settle on Copilot's own exit after a short grace period to drain its output, as
+    // runProcess in run-script.ts does.
+    child.on('exit', (code) => {
+      drain = setTimeout(() => {
+        finish(code);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 1500);
     });
     child.on('close', (code) => finish(code));
   });

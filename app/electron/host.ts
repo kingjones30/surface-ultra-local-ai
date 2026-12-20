@@ -309,8 +309,14 @@ function runScript(name: string, args: string[] = []): Promise<number> {
 const downloader = new Downloader((p) => win?.webContents.send('download-progress', p));
 const activeRecipes = new Set<string>();
 
-function httpGet(url: string): Promise<any> {
-  return new Promise((resolve, reject) => { http.get(url, (res) => { let d = ''; res.on('data', (c) => d += c); res.on('end', () => { try { resolve(JSON.parse(d)); } catch { reject(new Error('bad json')); } }); }).on('error', reject); });
+// A router that accepts the connection but never answers (hung or suspended) must not leave status polls and the
+// engine update waiting forever: no answer in 5 s is a failure.
+function httpGet(url: string, timeoutMs = 5000): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, (res) => { let d = ''; res.on('data', (c) => d += c); res.on('end', () => { try { resolve(JSON.parse(d)); } catch { reject(new Error('bad json')); } }); res.on('error', reject); });
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`no answer from ${url} in ${timeoutMs / 1000} s`)));
+    req.on('error', reject);
+  });
 }
 
 /* ---- Voice & Search (NPU) services: same paths/settings as scripts/common.ps1 ---- */
@@ -351,8 +357,15 @@ const NPU_WEIGHTS = [
 ];
 function npuFileState() {
   const s = servicesSettings();
+  // Same rules as Setup-NPU.ps1: the wheel WITH the builder (full tensorrt cp313, or tensorrt_cu13_bindings cp313 -
+  // never dispatch or lean) and the four DLLs, so a TensorRT folder unpacked before issue #42 asks for the zip again.
   let wheel: string | null;
-  try { wheel = fs.readdirSync(s.tensorRtDir).find((f) => f.toLowerCase().endsWith('.whl')) ?? null; } catch { wheel = null; }
+  try {
+    const names = fs.readdirSync(s.tensorRtDir);
+    wheel = names.find((f) => /^tensorrt-[0-9][0-9.]*-cp313-none-win_arm64\.whl$/i.test(f))
+      ?? names.find((f) => /^tensorrt[_-]cu\d+[_-]bindings-[0-9][0-9.]*-cp313-none-win_arm64\.whl$/i.test(f)) ?? null;
+  } catch { wheel = null; }
+  const trtDlls = ['nvdla_compiler.dll', 'nvinfer_11.dll', 'nvonnxparser_11.dll', 'nvinfer_plugin_11.dll'];
   const weights = NPU_WEIGHTS.map((w) => ({
     label: w.repo,
     present: fs.existsSync(path.join(s.servicesDir, 'weights', w.slug, w.marker)),
@@ -361,7 +374,7 @@ function npuFileState() {
     servicesDir: s.servicesDir,
     servicesPort: s.servicesPort,
     tensorRtDir: s.tensorRtDir,
-    tensorRtUnpacked: fs.existsSync(path.join(s.tensorRtDir, 'nvdla_compiler.dll')) && wheel !== null,
+    tensorRtUnpacked: trtDlls.every((d) => fs.existsSync(path.join(s.tensorRtDir, d))) && wheel !== null,
     tensorRtWheel: wheel,
     cudlaPresent: fs.existsSync(s.cudlaDll),
     venvPresent: fs.existsSync(s.servicesPython),
@@ -654,6 +667,7 @@ async function engineUpdate() {
   const source = brandEngine();
   if (!source) return { ok: false, error: 'not-published' };
   if (trackedPid('build')) return { ok: false, error: 'A build is running and uses the engine. Update the engine when it finishes.' };
+  if (trackedPid('bench')) return { ok: false, error: 'A benchmark is running and uses the engine. Update the engine when it finishes.' };
   if (trackedPid('script:Start-Local-Models.ps1') || trackedPid('script:Stop-Local-Models.ps1')) {
     return { ok: false, error: 'The engine is starting or stopping. Try again when that finishes.' };
   }
@@ -764,7 +778,13 @@ async function modelsDownload(recipeId: string) {
   const bytes = needed.reduce((a: number, f: CatalogFile) => a + Math.max(0, f.size - (fileSizeOrNull(path.join(s.modelsDir, f.saveAs + '.part')) ?? 0)), 0);
   try { const st = await fs.promises.statfs(path.parse(s.modelsDir).root); if (st.bavail * st.bsize < bytes) return { ok: false, error: 'Not enough free space for this download. Free some space, then try again.' }; } catch { /* unknown free space: continue */ }
   activeRecipes.add(recipeId);
-  try { for (const f of recipe.files as CatalogFile[]) await downloader.downloadFile(recipeId, f, s.modelsDir); return { ok: true }; }
+  try {
+    for (const f of recipe.files as CatalogFile[]) {
+      const end = await downloader.downloadFile(recipeId, f, s.modelsDir);
+      if (end !== 'done') return { ok: false, error: end };  // Pause or Cancel stops the whole recipe, not just this file
+    }
+    return { ok: true };
+  }
   catch (e) { log(String(e)); return { ok: false, error: String(e) }; }
   finally { activeRecipes.delete(recipeId); }
 }
@@ -894,7 +914,8 @@ async function modelSettingsSet(recipeId: unknown, preset: unknown, key: unknown
     {
       repoRoot: root,
       rewritePresets: async () => {
-        const code = await runScript('Start-Local-Models.ps1');
+        // -PresetsOnly rewrites the presets without starting a stopped engine (the setting applies when the model loads).
+        const code = await runScript('Start-Local-Models.ps1', ['-PresetsOnly']);
         return code === 0 ? { ok: true, detail: '' } : { ok: false, detail: `Start-Local-Models.ps1 exited with code ${code}` };
       },
       routerModels: () => routerModels(base),

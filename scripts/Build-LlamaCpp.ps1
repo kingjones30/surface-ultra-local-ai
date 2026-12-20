@@ -49,7 +49,7 @@ $vswhereCandidates = @(
 )
 foreach ($vswhere in $vswhereCandidates) {
     if (Test-Path $vswhere) {
-        $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath 2>$null | Select-Object -First 1
+        $installPath = Invoke-Native -DropErrors { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath } | Select-Object -First 1
         if ($installPath) {
             $candidate = Join-Path $installPath 'VC\Auxiliary\Build\vcvarsall.bat'
             if (Test-Path $candidate) { $vcvars = $candidate }
@@ -172,10 +172,12 @@ try {
             '-DGGML_MACHINE_SUPPORTS_sve=0', '-DGGML_MACHINE_SUPPORTS_nosve=1', '-DGGML_MACHINE_SUPPORTS_sme=0', '-DGGML_MACHINE_SUPPORTS_nosme=1')
     }
     $buildScript = Join-Path $SourceDir 'build-run.cmd'
-    # cmd.exe reads this file. Every path is quoted, and % and ! are escaped, so a path cannot start another command.
+    # cmd.exe reads this file. Every path is quoted and % is escaped, so a path cannot start another command; delayed
+    # expansion is off (also when the registry turns it on), so ! in a path is literal.
     $quotedConfigure = ($configureArgs | ForEach-Object { Format-CmdExeArg $_ }) -join ' '
     $lines = @(
         '@echo off',
+        'setlocal DisableDelayedExpansion',
         "call $(Format-CmdExeArg $vcvars) arm64",
         (Format-CmdSet 'CUDA_PATH' $CudaRoot),
         (Format-CmdSet 'PATH' "$CudaRoot\bin;$CudaRoot\bin\arm64;" 'PATH'),
@@ -186,7 +188,7 @@ try {
         'exit /b %errorlevel%'
     )
     Set-Content -Path $buildScript -Value $lines -Encoding ascii
-    & cmd.exe /c (Format-CmdExeArg $buildScript)
+    & cmd.exe /v:off /c (Format-CmdExeArg $buildScript)
     if ($LASTEXITCODE -ne 0) { Write-Host "Build failed. See the output above." -ForegroundColor Red; exit 1 }
 
     # --- Copy the binaries next to where the scripts expect them ---

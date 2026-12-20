@@ -388,6 +388,17 @@ describe('loop sandbox gate', () => {
     expect(done.pass).toBe(false);
   });
 
+  it('gives up at the first refused Copilot attempt instead of measuring again every attempt', async () => {
+    const harness = deps([gate(false)], false);
+    const events: BuildEvent[] = [];
+    const done = await runBuild(options({ maxAttempts: 3 }), harness.deps, { emit: (event) => events.push(event), log: () => undefined });
+    expect(harness.requests).toHaveLength(0);
+    expect(events.filter((event) => event.type === 'gates')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'agent' && event.status === 'error')).toHaveLength(1);
+    expect(done.pass).toBe(false);
+    expect(done.summary).toContain(UNSUPPORTED_AGENT_SUMMARY);
+  });
+
   it('runs the agent on the host when the flag is set and MXC is unsupported', async () => {
     const harness = deps([gate(false), gate(true)], false);
     const done = await runBuild(options({ allowUnsandboxed: true }), harness.deps, {

@@ -12,9 +12,9 @@ export interface PathGrant {
 export interface IsolationPolicyInput {
   agentDir: string;
   copilotInstallDir: string;
-  /** Result of getAvailableToolsPolicy. */
+  /** Not granted (see buildIsolationPolicy); runtime.ts passes none rather than run the SDK's slow discovery. */
   toolPaths: PathGrant;
-  /** Result of getTemporaryFilesPolicy. */
+  /** Not granted (see buildIsolationPolicy). */
   tempPaths: PathGrant;
   /** Extra read-only paths, such as the Node install that runs a smoke command. */
   extraReadonly?: string[];

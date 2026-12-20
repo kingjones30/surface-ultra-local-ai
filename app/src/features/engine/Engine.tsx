@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { invoke, preview, type Brand } from '../../bridge';
+import { invoke, preview, settingsChanged, type Brand } from '../../bridge';
 import { engineCopy } from '../../copy/engine';
 import { Button } from '../../components/Button';
 import { Card, Chip, PageFooter, SectionHeader } from '../../components/Card';
@@ -33,6 +33,7 @@ export function Engine({ brand, run, go }: { brand: Brand; run: RunFn; go: () =>
   const pick = () => run('pick', async () => {
     const r = await invoke<{ ok: boolean; engineDir?: string; error?: string }>('engine:pick');
     setMsg(r.ok && r.engineDir ? engineCopy.using(r.engineDir) : r.error ?? engineCopy.noFolder);
+    if (r.ok) settingsChanged();
     await engine.refresh();
   });
 

@@ -74,6 +74,29 @@ if (-not $needStart) {
     }
 }
 if ($needStart) {
+    # A router these scripts started that does not answer yet (a cold start that outlasted an earlier run's 60 s wait;
+    # Start-At-SignIn retries) is waited for, never started twice: a second one fails on the busy port, and its PID
+    # would replace the first one's in the PID file, so the first could no longer be stopped.
+    $loading = Get-OwnedRouterProcess $settings
+    if ($loading) {
+        Write-Host "The local model router (PID $($loading.ProcessId)) is still starting; waiting for it ..."
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        while ($sw.Elapsed.TotalSeconds -lt 120 -and (Get-Process -Id $loading.ProcessId -ErrorAction SilentlyContinue) -and -not (Test-RouterRunning $settings)) {
+            Start-Sleep -Seconds 1
+        }
+        if (Test-RouterRunning $settings) {
+            try { $null = Invoke-RestMethod "$base/models?reload=1" -TimeoutSec 60 } catch {}
+            Write-Host "Router ready: $base/v1 (PID $($loading.ProcessId))." -ForegroundColor Green
+            $needStart = $false
+        }
+        elseif (Get-Process -Id $loading.ProcessId -ErrorAction SilentlyContinue) {
+            Write-Host "The local model router (PID $($loading.ProcessId)) is running but does not answer at $base. Stop it from Super Ultra (or .\scripts\Stop-Local-Models.ps1), then start it again. Last log lines ($log):" -ForegroundColor Red
+            if (Test-Path $log) { Get-Content $log -Tail 25 }
+            exit 1
+        }
+    }
+}
+if ($needStart) {
     foreach ($f in $settings.LlamaServer, $settings.PresetPath) {
         if (-not (Test-Path $f)) { Write-Host "Missing file: $f" -ForegroundColor Red; exit 1 }
     }

@@ -6,23 +6,28 @@ import { runProcess } from '../src/tools/run-script.js';
 
 describe('runProcess', () => {
   it('returns when the script exits even if a program it started keeps the output pipe open', async () => {
-    // The script starts a child that inherits stdout and keeps running for 20 s, then the script itself exits.
+    // The script starts a child that inherits stdout and keeps running for 60 s, then the script itself exits.
     // Waiting for 'close' alone hung until the timeout here, and the timeout then killed the whole tree.
+    // Proof it returned on the script's exit: the child still runs when runProcess returns. (A wall-clock bound
+    // failed on a loaded machine, where PowerShell alone took seconds to start.)
     const script = [
-      "$c = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 20' -NoNewWindow -PassThru",
+      "$c = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 60' -NoNewWindow -PassThru",
       "Write-Output \"started $($c.Id)\"",
       'exit 0',
     ].join('; ');
-    const started = Date.now();
-    const result = await runProcess('powershell.exe', ['-NoProfile', '-Command', script], 15_000);
-    const elapsed = Date.now() - started;
-    expect(result.timedOut).toBe(false);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toMatch(/started \d+/);
-    expect(elapsed).toBeLessThan(12_000);
+    const result = await runProcess('powershell.exe', ['-NoProfile', '-Command', script], 45_000);
     const pid = Number(/started (\d+)/.exec(result.stdout)?.[1]);
-    if (pid) { try { process.kill(pid); } catch { /* already gone */ } }
-  }, 30_000);
+    let childRunning = false;
+    if (pid) { try { process.kill(pid, 0); childRunning = true; } catch { /* already gone */ } }
+    try {
+      expect(result.timedOut).toBe(false);
+      expect(result.code).toBe(0);
+      expect(pid).toBeGreaterThan(0);
+      expect(childRunning).toBe(true);
+    } finally {
+      if (pid) { try { process.kill(pid); } catch { /* already gone */ } }
+    }
+  }, 60_000);
 
   it.skipIf(process.platform !== 'win32')('runs a program from a folder with a space and passes it only its own arguments', async () => {
     // check_pc runs `llama-server.exe --version` from %LOCALAPPDATA%\Super Ultra\engine. Unquoted, the engine read

@@ -23,7 +23,7 @@ try {
     Write-Host "Sign-in start $(Get-Date -Format s)"
     $saved = Join-Path $root 'config\sign-in.json'
     if (Test-Path -LiteralPath $saved) {
-        $values = Get-Content -LiteralPath $saved -Raw | ConvertFrom-Json
+        $values = Get-Content -LiteralPath $saved -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($name in 'ModelsDir', 'LlamaServer', 'RouterPort', 'ServicesDir', 'ServicesPort') {
             $value = [string]$values.$name
             if (-not [string]::IsNullOrWhiteSpace($value)) {

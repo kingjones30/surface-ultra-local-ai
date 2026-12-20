@@ -64,6 +64,31 @@ describe('journal', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('{"newer":true}\n');
   });
 
+  it('retries a rename another program briefly blocks, and never deletes the old file when it keeps failing', () => {
+    // EPERM is what Windows answers while antivirus or a reader holds the destination open.
+    const busy = () => { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); };
+    const file = path.join(root, 'config', 'journal-like.jsonl');
+    fs.writeFileSync(file, 'old\n', 'utf8');
+    const realRename = fs.renameSync;
+    let blocked = 2;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (blocked-- > 0) busy();
+      realRename(from, to);
+    });
+    try {
+      writeFileAtomic(file, 'new\n');
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(fs.readFileSync(file, 'utf8')).toBe('new\n');
+
+      spy.mockImplementation(busy);
+      expect(() => writeFileAtomic(file, 'lost?\n')).toThrow(/EPERM/);
+      expect(fs.readFileSync(file, 'utf8')).toBe('new\n');
+      expect(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('restores files newest first and appends a note', () => {
     const first = path.join(root, 'config', 'first.txt');
     const second = path.join(root, 'config', 'second.txt');

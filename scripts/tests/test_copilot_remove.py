@@ -130,6 +130,19 @@ class CopilotRemoveTests(unittest.TestCase):
             self.assertEqual(self.mod.router_base_url(), ROUTER)
         self.assertFalse(self.mod.valid_base_url("http://127.0.0.1:abc/v1"))
 
+    def test_add_leaves_a_same_named_provider_for_another_server_alone(self) -> None:
+        con = sqlite3.connect(self.db)
+        add_provider(con, "theirs", "Super Ultra", "https://example.invalid/v1", ["their-model"])
+        con.commit(); con.close()
+        self.assertEqual(self.run_main("--name", "Super Ultra", "--model", "qwen", "--display", "Super Ultra"), 1)
+        self.assertEqual(models_of(self.db), {"theirs": ["their-model"]})
+
+    def test_add_updates_its_own_registration_after_a_port_change(self) -> None:
+        pid = self.register("Super Ultra", "qwen")
+        with mock.patch.dict(os.environ, {"SURFACE_ULTRA_ROUTERPORT": "9931"}):
+            self.assertEqual(self.run_main("--name", "Super Ultra", "--model", "gemma", "--display", "Super Ultra"), 0)
+        self.assertEqual(models_of(self.db), {pid: ["gemma"]})
+
 
 if __name__ == "__main__":
     unittest.main()
