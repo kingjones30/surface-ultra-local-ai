@@ -8,9 +8,9 @@ repo (cuDLA + precompiled TensorRT DLA loadables; see docs/npu.md). Models (pick
 The default embedder never silently falls back to a different model: without the NPU it returns 503.
   speech-to-text  granite-speech-5.0-470m-turboctc (default with the NPU: IBM, CTC, whole network on the NPU;
                   en fr de es pt it ja) | parakeet-tdt-0.6b-v3 (CPU INT8; 25 European languages; default without NPU)
-  text-to-speech  supertonic-3 (default: Supertone, 31 languages, voices M1-M5/F1-F5, 44.1 kHz; flow-matching vector
-                  estimator + vocoder on the NPU) | kokoro-82m (CPU INT8, 24 kHz; also used when a request names a
-                  Kokoro voice such as af_heart without a model)
+  text-to-speech  supertonic-3 (default: Supertone, 31 languages, voices M1-M5/F1-F5 and OpenAI's alloy ... verse
+                  mapped onto them, 44.1 kHz; flow-matching vector estimator + vocoder on the NPU) | kokoro-82m
+                  (CPU INT8, 24 kHz; also used when a request names a Kokoro voice such as af_heart without a model)
 Set AI_SERVICES_NPU=0 to use the CPU for everything.
 
 OpenAI-style endpoints (default http://127.0.0.1:9940):
@@ -29,6 +29,7 @@ OpenAI-style endpoints (default http://127.0.0.1:9940):
 import contextlib
 import io
 import os
+import re
 import sys
 import threading
 import time
@@ -36,7 +37,7 @@ import time
 _SERVICES_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SERVICES_DIR not in sys.path:
     sys.path.insert(0, _SERVICES_DIR)
-from audio_check import audio_problem, speech_problem
+from audio_check import MIN_SAMPLES_16K, audio_length_problem, audio_problem, speech_problem
 from http_guard import (
     MAX_AUDIO_BYTES,
     MAX_INSTRUCTION_CHARS,
@@ -196,22 +197,36 @@ EMBED = Lazy(_load_embed)
 
 
 # ---------- NPU back ends (this repo's npu package): FP16 embeddings and re-ranking on the DLA ----------
+# A failed open is not retried on every request: opening takes seconds and would stall each one. Until this many
+# seconds have passed the services answer from the CPU (or 503 for NPU-only models).
+NPU_RETRY_SECONDS = 60.0
+_npu_failed_at: float | None = None
+
+
+def _open_npu():
+    if REPO_ROOT not in sys.path:
+        sys.path.insert(0, REPO_ROOT)
+    from npu.services import NpuServices  # noqa: PLC0415
+    return NpuServices()
+
+
 def _load_npu():
-    global NPU_ERROR
+    global NPU_ERROR, _npu_failed_at
     if not NPU_ENABLED:
         return None
+    if _npu_failed_at is not None and time.monotonic() - _npu_failed_at < NPU_RETRY_SECONDS:
+        return None
     try:
-        import sys  # noqa: PLC0415
-        if REPO_ROOT not in sys.path:
-            sys.path.insert(0, REPO_ROOT)
-        from npu.services import NpuServices  # noqa: PLC0415
-        return NpuServices()
+        npu = _open_npu()
     except Exception as e:  # noqa: BLE001
         # The HTTP API reports "unavailable" only. The exception text can contain a filesystem path,
         # so it stays on this process's log and is not returned to the client.
         NPU_ERROR = "unavailable"
-        print(f"NPU unavailable, using the CPU ({type(e).__name__})", flush=True)
+        _npu_failed_at = time.monotonic()
+        print(f"NPU unavailable, using the CPU; next try in {NPU_RETRY_SECONDS:.0f}s ({type(e).__name__})", flush=True)
         return None
+    NPU_ERROR, _npu_failed_at = None, None
+    return npu
 
 
 NPU = Lazy(_load_npu)
@@ -376,6 +391,25 @@ SUPERTONIC_DIR = os.path.join(ROOT, "weights", "Supertone--supertonic-3")
 TTS_DEFAULT = os.environ.get("AI_SERVICES_TTS_DEFAULT", SUPERTONIC_MODEL)
 SUPERTONIC_VOICES = {f"{g}{i}" for g in "MF" for i in range(1, 6)}
 SUPERTONIC_LANGS = {"en-us": "en", "en-gb": "en", "pt-br": "pt", "es-419": "es"}
+# OpenAI's voice names, so OpenAI clients work unchanged: each speaks with a fixed Supertonic voice of the same gender.
+OPENAI_VOICES = {"alloy": "F1", "ash": "M2", "ballad": "M3", "coral": "F2", "echo": "M1", "fable": "M4",
+                 "nova": "F3", "onyx": "M5", "sage": "F4", "shimmer": "F5", "verse": "M2"}
+# Kokoro voice names: language letter, f/m, underscore, name (af_heart, am_adam, bf_emma, zm_yunjian).
+KOKORO_VOICE = re.compile(r"[a-z][fm]_[a-z0-9]+")
+
+
+def tts_model_for(model: str | None, voice: str | None) -> str:
+    """The text-to-speech model of a request. Without a model (or with OpenAI's tts-1 names) the voice decides: a Kokoro
+    voice name goes to Kokoro, a Supertonic or OpenAI voice name to Supertonic, and anything else to the default
+    model, which answers 400 for a voice it doesn't have. Before, every other voice went to Kokoro, which a default
+    NPU install doesn't have (503)."""
+    if model not in (None, "", "tts-1", "tts-1-hd"):
+        return model
+    if voice and KOKORO_VOICE.fullmatch(voice):
+        return CPU_TTS_MODEL
+    if voice in SUPERTONIC_VOICES or voice in OPENAI_VOICES:
+        return SUPERTONIC_MODEL
+    return TTS_DEFAULT
 
 
 NPU_IDLE_UNLOAD_SECONDS = float(os.environ.get("NPU_IDLE_UNLOAD_SECONDS", "600"))
@@ -681,7 +715,15 @@ async def transcriptions(file: UploadFile = File(...), model: str | None = Form(
     # The filename is never used as a path. The bytes stay in memory and the spool is closed.
     raw = await _read_upload(file, MAX_AUDIO_BYTES)
     try:
-        data, sr = sf.read(io.BytesIO(raw), always_2d=False)
+        # The header first: a small compressed upload can decode to hours of audio.
+        info = sf.info(io.BytesIO(raw))
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "could not read audio; send wav, flac, ogg or mp3")
+    problem = audio_length_problem(int(info.frames), int(info.samplerate or 0), int(info.channels or 1))
+    if problem:
+        raise HTTPException(400, problem)
+    try:
+        data, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=False)
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "could not read audio; send wav, flac, ogg or mp3")
     arr = np.asarray(data)
@@ -692,6 +734,8 @@ async def transcriptions(file: UploadFile = File(...), model: str | None = Form(
         audio = to_16k_mono(arr, int(sr))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    if len(audio) < MIN_SAMPLES_16K:
+        raise HTTPException(400, "audio is shorter than 10 ms")
     t = time.perf_counter()
     text, used, backend = transcribe(audio, model)
     elapsed = time.perf_counter() - t
@@ -703,11 +747,11 @@ async def transcriptions(file: UploadFile = File(...), model: str | None = Form(
 
 class SpeechRequest(BaseModel):
     input: str
-    model: str | None = None     # default: AI_SERVICES_TTS_DEFAULT (kokoro-82m); also supertonic-3
-    voice: str | None = None     # kokoro: af_heart ...; supertonic-3: M1-M5, F1-F5
-    speed: float | None = None   # kokoro default 1.0; supertonic default 1.05 (0.7-2.0)
+    model: str | None = None     # default: AI_SERVICES_TTS_DEFAULT (supertonic-3); also kokoro-82m
+    voice: str | None = None     # kokoro: af_heart ...; supertonic-3: M1-M5, F1-F5 or an OpenAI name (alloy ...)
+    speed: float | None = None   # kokoro default 1.0 (0.5-2.0); supertonic default 1.05 (0.7-2.0)
     lang: str | None = None      # kokoro: en-us ...; supertonic-3: en, ko, ja, de, fr, es, ... (31 languages)
-    steps: int | None = None     # supertonic-3 flow-matching steps (default 8; fewer is faster)
+    steps: int | None = None     # supertonic-3 flow-matching steps (default 8, at most 100; fewer is faster)
     response_format: str | None = "wav"
 
 
@@ -722,14 +766,17 @@ def speech(req: SpeechRequest):
     problem = speech_problem(req.speed, req.steps)
     if problem:
         raise HTTPException(400, problem)
-    model = req.model
-    if model in (None, "", "tts-1", "tts-1-hd"):
-        # no model named: a Kokoro voice name (af_heart, bm_george, ...) keeps working as before
-        model = CPU_TTS_MODEL if (req.voice and req.voice not in SUPERTONIC_VOICES) else TTS_DEFAULT
+    fmt = (req.response_format or "wav").lower()
+    if fmt not in ("wav", "flac"):  # before synthesis: a bad format used to cost the whole synthesis first
+        raise HTTPException(400, "response_format must be wav or flac")
+    model = tts_model_for(req.model, req.voice)
     t = time.perf_counter()
     if model == SUPERTONIC_MODEL:
+        speed = req.speed or 1.05
+        if not 0.7 <= speed <= 2.0:
+            raise HTTPException(400, "speed must be between 0.7 and 2.0 for supertonic-3")
+        voice = OPENAI_VOICES.get(req.voice or "", req.voice or "M1")
         with TTS_ST.use() as tts:
-            voice = req.voice or "M1"
             if voice not in tts.a.voices():
                 raise HTTPException(400, f"unknown voice {voice!r} for {model}; see /v1/audio/voices?model={model}")
             lang = (req.lang or "en").lower()
@@ -737,23 +784,24 @@ def speech(req: SpeechRequest):
             from supertonic.config import AVAILABLE_LANGUAGES  # noqa: PLC0415
             if lang not in AVAILABLE_LANGUAGES:
                 raise HTTPException(400, f"unsupported language {lang!r} for {model}: {', '.join(AVAILABLE_LANGUAGES)}")
-            speed = req.speed or 1.05
-            if not 0.7 <= speed <= 2.0:
-                raise HTTPException(400, "speed must be between 0.7 and 2.0 for supertonic-3")
             samples, sr = tts.synthesize(req.input, voice=voice, lang=lang, steps=req.steps or 8, speed=speed), tts.a.sr
             backend = "npu+cpu" if tts.voc_npu is not None else "cpu"
     elif model == CPU_TTS_MODEL:
+        speed = req.speed or 1.0
+        if not 0.5 <= speed <= 2.0:  # kokoro-onnx raises ValueError outside this range
+            raise HTTPException(400, "speed must be between 0.5 and 2.0 for kokoro-82m")
         with TTS.use() as tts:
             voice = req.voice or "af_heart"
             if voice not in tts.get_voices():
-                raise HTTPException(400, f"unknown voice {voice!r}; see /v1/audio/voices")
-            samples, sr = tts.create(req.input, voice=voice, speed=req.speed or 1.0, lang=req.lang or "en-us")
+                raise HTTPException(400, f"unknown voice {voice!r}; see /v1/audio/voices?model={model}")
+            try:
+                samples, sr = tts.create(req.input, voice=voice, speed=speed, lang=req.lang or "en-us")
+            except ValueError as e:  # e.g. text that yields no phonemes: the input's fault, not the server's
+                raise HTTPException(400, f"{model} could not speak this input: {e}" if len(str(e)) < 200
+                                    else f"{model} could not speak this input") from e
             backend = "cpu"
     else:
         raise HTTPException(400, f"unknown text-to-speech model {model!r}; use {CPU_TTS_MODEL} or {SUPERTONIC_MODEL}")
-    fmt = (req.response_format or "wav").lower()
-    if fmt not in ("wav", "flac"):
-        raise HTTPException(400, "response_format must be wav or flac")
     buf = io.BytesIO()
     sf.write(buf, samples, sr, format=fmt.upper())
     return Response(buf.getvalue(), media_type=f"audio/{fmt}",
@@ -763,9 +811,12 @@ def speech(req: SpeechRequest):
 
 @app.get("/v1/audio/voices")
 def voices(model: str | None = None):
-    if (model or TTS_DEFAULT) == SUPERTONIC_MODEL:
+    model = TTS_DEFAULT if model in (None, "", "tts-1", "tts-1-hd") else model
+    if model == SUPERTONIC_MODEL:
         return {"model": SUPERTONIC_MODEL, "voices": TTS_ST.get().a.voices()}
-    return {"model": CPU_TTS_MODEL, "voices": sorted(TTS.get().get_voices())}
+    if model == CPU_TTS_MODEL:
+        return {"model": CPU_TTS_MODEL, "voices": sorted(TTS.get().get_voices())}
+    raise HTTPException(400, f"unknown text-to-speech model; use {CPU_TTS_MODEL} or {SUPERTONIC_MODEL}")
 
 
 if __name__ == "__main__":

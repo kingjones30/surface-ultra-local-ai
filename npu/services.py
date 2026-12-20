@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .dla import LAB, DlaChain, DlaDevice, confine, keep_awake
+from .dla import LAB, DlaChain, DlaDevice, confine, keep_awake, weights_dir
 
 MANIFEST = LAB / "cache" / "services.json"
 
@@ -50,12 +50,19 @@ class _Buckets:
             return sorted(self.chains)
 
     def chain(self, T: int) -> DlaChain:
+        """Loads the bucket outside _mu: status() reads loaded_keys() under _mu and must not wait the minutes a load
+        can take. Callers hold the NPU lock, so no other thread loads or frees a bucket meanwhile."""
         with self._mu:
-            if T not in self.chains:
-                blobs = [confine(LAB / "cache", f).read_bytes() for f in self.files[T]]
-                self.chains[T] = DlaChain(self.dev, blobs, chain_input="x", shared=("mask",))
+            chain = self.chains.get(T)
+            if chain is not None:
+                self.last_used[T] = time.monotonic()
+                return chain
+        blobs = [confine(LAB / "cache", f).read_bytes() for f in self.files[T]]
+        chain = DlaChain(self.dev, blobs, chain_input="x", shared=("mask",))
+        with self._mu:
+            self.chains[T] = chain
             self.last_used[T] = time.monotonic()
-            return self.chains[T]
+        return chain
 
     def unload_all(self) -> list[int]:
         """Frees every loaded bucket that no request has pinned. Buckets reload on next use."""
@@ -91,7 +98,7 @@ class _LlamaCore:
         from tokenizers import Tokenizer  # noqa: PLC0415
         from .llama_family import MASK_NEG, LlamaWeights, _rms  # noqa: PLC0415
         self.entry, self.lock, self._rms, self.neg = entry, lock, _rms, MASK_NEG
-        weights = confine(LAB, entry["weights"])
+        weights = weights_dir(LAB, entry["weights"])
         self.w = LlamaWeights(weights)
         self.res_scale = entry["res_scale"]
         self.pooling = entry.get("pooling") or ("last" if self.w.causal else "mean")
@@ -174,7 +181,7 @@ class NpuXlmrReranker:
         from tokenizers import Tokenizer  # noqa: PLC0415
         from .xlmr import CpuParts, XlmrWeights, additive_mask  # noqa: PLC0415
         self.entry, self.lock = entry, lock
-        weights = confine(LAB, entry["weights"])
+        weights = weights_dir(LAB, entry["weights"])
         self.w = XlmrWeights(weights)
         self.cpu, self.additive_mask = CpuParts(self.w), additive_mask
         self.b = _Buckets(dev, entry["buckets"])
@@ -215,9 +222,13 @@ class NpuServices:
     def __init__(self, manifest: Path = MANIFEST) -> None:
         cfg = json.loads(Path(manifest).read_text())
         self.dev, self.lock = DlaDevice(), threading.Lock()
-        self.embedders = {n: NpuEmbedder(e, self.dev, self.lock) for n, e in cfg.get("embedders", {}).items()}
-        self.rerankers = {n: (NpuXlmrReranker if e["arch"] == "xlmr" else NpuLlamaReranker)(e, self.dev, self.lock)
-                          for n, e in cfg.get("rerankers", {}).items()}
+        try:
+            self.embedders = {n: NpuEmbedder(e, self.dev, self.lock) for n, e in cfg.get("embedders", {}).items()}
+            self.rerankers = {n: (NpuXlmrReranker if e["arch"] == "xlmr" else NpuLlamaReranker)(e, self.dev, self.lock)
+                              for n, e in cfg.get("rerankers", {}).items()}
+        except BaseException:
+            self.dev.close()  # nothing else holds the device: without this every failed open leaked one
+            raise
         pick = lambda d: next((n for n, m in d.items() if m.entry.get("default")), next(iter(d), None))  # noqa: E731
         self.default_embedder, self.default_reranker = pick(self.embedders), pick(self.rerankers)
         self.info = {kind: {n: {"buckets": m.b.sizes, "default": n == dflt, "cpu_fallback": bool(m.entry.get("cpu_fallback")),
@@ -257,13 +268,14 @@ class NpuServices:
         return out
 
     def status(self) -> dict:
-        """Copy bucket keys under the locks. Iterating the live dict races the idle-unload thread."""
-        with self.lock:
-            snapshot: dict = {}
-            for kind, models in (("embedders", self.embedders), ("rerankers", self.rerankers)):
-                snapshot[kind] = {}
-                for n, m in models.items():
-                    info = dict(self.info[kind][n])
-                    info["loaded_buckets"] = m.b.loaded_keys()
-                    snapshot[kind][n] = info
-            return snapshot
+        """Copies bucket keys under each model's _mu (iterating the live dict races the idle-unload thread). Not
+        under the NPU lock: /health and /v1/models would then wait for a whole transcription or bucket load, and the
+        app's few-second health check would call the services unreachable. self.info never changes after __init__."""
+        snapshot: dict = {}
+        for kind, models in (("embedders", self.embedders), ("rerankers", self.rerankers)):
+            snapshot[kind] = {}
+            for n, m in models.items():
+                info = dict(self.info[kind][n])
+                info["loaded_buckets"] = m.b.loaded_keys()
+                snapshot[kind][n] = info
+        return snapshot

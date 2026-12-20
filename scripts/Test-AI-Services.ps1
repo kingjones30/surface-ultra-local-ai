@@ -60,9 +60,12 @@ $rows += Invoke-Timed 'speech round trip' {
     } catch {
         Invoke-WebRequest "$base/v1/audio/speech" -Method Post -ContentType 'application/json' -Body (@{ input = $sentence; voice = 'af_heart' } | ConvertTo-Json) -OutFile $wav -TimeoutSec 300 | Out-Null
     }
-    $json = & curl.exe -s -F "file=@$wav" "$base/v1/audio/transcriptions"
-    $back = $json | ConvertFrom-Json
+    $json = & curl.exe -s --fail-with-body -F "file=@$wav" "$base/v1/audio/transcriptions"
+    $curlCode = $LASTEXITCODE
     Remove-Item $wav -ErrorAction SilentlyContinue
+    if ($curlCode -ne 0) { throw "transcription failed (curl exit $curlCode): $json" }
+    $back = $json | ConvertFrom-Json
+    if (-not "$($back.text)".Trim()) { throw "transcription returned no text: $json" }
     Assert-Npu 'transcription' $back.backend
     "spoken with the default voice (F1), transcribed by $($back.model) ($($back.backend)): '$($back.text)'"
 }

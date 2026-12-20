@@ -23,6 +23,9 @@ interface Api {
 declare global { interface Window { superUltra?: Api } }
 export const bridge: Api | undefined = typeof window !== 'undefined' ? window.superUltra : undefined;
 export const preview = !bridge;
+/** Window event: the main process changed the saved settings (engine folder picked or reset); App re-reads them. */
+export const SETTINGS_CHANGED = 'superultra:settings-changed';
+export function settingsChanged(): void { if (typeof window !== 'undefined') window.dispatchEvent(new Event(SETTINGS_CHANGED)); }
 export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   if (!bridge) throw new Error('Preview mode');
   return bridge.invoke(channel, ...args) as Promise<T>;

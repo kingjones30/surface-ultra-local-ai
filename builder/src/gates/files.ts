@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { CatalogRecipe, Settings } from '../settings.js';
 import { recipeFilePath } from '../settings.js';
+import { writeFileAtomic } from '../journal.js';
 import type { GateResult } from '../types.js';
 import { errorText, gateResult } from './util.js';
 
@@ -35,16 +36,9 @@ function readCache(file: string): HashCache {
 
 function writeCache(file: string, cache: HashCache): void {
   // The cache only skips a repeat hash. A blocked state path must not fail a file that already matched.
+  // writeFileAtomic: a pid-unique temp name and a retried rename, never a delete of the old cache first.
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cache, null, 2));
-    try {
-      fs.renameSync(tmp, file);
-    } catch {
-      fs.rmSync(file, { force: true });
-      fs.renameSync(tmp, file);
-    }
+    writeFileAtomic(file, JSON.stringify(cache, null, 2));
   } catch {
     // Leave the measurement as it is. The next run hashes again.
   }

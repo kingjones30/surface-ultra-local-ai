@@ -19,6 +19,7 @@ DLA version of the same code.
 """
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 import numpy as np
@@ -163,12 +164,11 @@ def _rot(z, cos, sin):  # z [..., T, 64]
 class BranchContext:
     """Per-utterance, per-branch inputs of the latent path (text/style keys and values, masks, rotary tables)."""
 
-    _serial = 0
+    _serial = itertools.count(1)  # next() is atomic under the GIL; "+= 1" on a class attribute is not
 
     def __init__(self, w: VEWeights, text_emb: np.ndarray, n_text: int, style_ttl: np.ndarray, n_lat: int, T: int,
                  Tt: int, cond: bool) -> None:
-        BranchContext._serial += 1
-        self.serial = BranchContext._serial   # unique per utterance (id() can be reused once an old context is freed)
+        self.serial = next(BranchContext._serial)   # unique per utterance (id() can be reused once an old context is freed)
         self.T, self.Tt, self.n_lat, self.n_text = T, Tt, n_lat, n_text
         te = np.zeros((Tt, 256), np.float32)
         if cond:

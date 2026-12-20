@@ -439,7 +439,17 @@ def main():
         {"baseUrl": base_url, "wireApi": "completions", "authKind": "none", "headersJson": "{}"},
         separators=(",", ":"),
     )
-    row = cur.execute("select id from model_providers where name=?", (a.name,)).fetchone()
+    # Only this app's own registration is updated: a custom provider pointing at a router on this PC (any port, so a
+    # changed router port still updates it). A provider the user added for another server under the same name keeps
+    # its URL and models.
+    same_name = cur.execute("select id, type, settings_json from model_providers where name=?", (a.name,)).fetchall()
+    ours = [r for r in same_name if r[1] == "custom" and _provider_port(r[2]) is not None]
+    if same_name and not ours:
+        con.close()
+        print(f"A provider named {a.name!r} already exists for another server, so it was left alone. "
+              "Rename that provider in Copilot, or register this one under another name.", file=sys.stderr)
+        return 1
+    row = ours[0] if ours else None
     pid = row[0] if row else str(uuid.uuid4())
     if row:
         cur.execute("update model_providers set settings_json=?, updated_at=? where id=?",

@@ -19,11 +19,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from npu.dla import SERVICES_DIR  # noqa: E402
+from npu.dla import SERVICES_DIR, weights_dir, weights_value  # noqa: E402
 
 W = SERVICES_DIR / "weights"
 CACHE = SERVICES_DIR / "cache"
 WEIGHT_FILES = ("config.json", "model.safetensors")
+RUNTIME_FILES = WEIGHT_FILES + ("tokenizer.json",)  # what npu.services opens for every registered model
 MODELS = [
     {"kind": "reranker", "arch": "xlmr", "name": "bge-reranker-v2-m3", "weights": W / "BAAI--bge-reranker-v2-m3",
      "buckets": (128, 256, 512), "max_length": 1024, "default": True, "cpu_fallback": True},
@@ -63,12 +64,25 @@ def load_manifest(path: Path) -> dict:
     except (OSError, ValueError) as e:
         print(f"{path} could not be read ({e}); starting a new one (compiled files are kept)", flush=True)
         manifest = {}
-    return {k: v for k, v in manifest.items() if k in ("embedders", "rerankers")}  # drop the old one-model format
+    manifest = {k: v for k, v in manifest.items() if k in ("embedders", "rerankers")}  # drop the old one-model format
+    for entries in manifest.values():  # older manifests stored absolute weights paths; the next save makes them relative
+        for e in entries.values() if isinstance(entries, dict) else ():
+            if isinstance(e, dict) and e.get("weights") and Path(e["weights"]).is_absolute():
+                e["weights"] = weights_value(e["weights"])
+    return manifest
 
 
 def entry_complete(entry: dict | None, cache: Path) -> bool:
-    """True when a manifest entry lists buckets and every .dla file it names exists in the cache folder."""
-    if not entry or not entry.get("buckets"):
+    """True when a manifest entry lists buckets, every .dla file it names exists in the cache folder, and its weights
+    folder (under the services folder, the cache's parent) has the files the service opens. Without the weights the
+    service cannot open the model, so --check must not call it complete."""
+    if not entry or not entry.get("buckets") or not entry.get("weights"):
+        return False
+    try:
+        weights = weights_dir(cache.parent, entry["weights"])
+    except ValueError:
+        return False
+    if not all((weights / f).is_file() for f in RUNTIME_FILES):
         return False
     return all(files and all((cache / f).is_file() for f in files) for files in entry["buckets"].values())
 
@@ -87,9 +101,10 @@ def save_manifest(path: Path, manifest: dict) -> None:
 
 def register(manifest: dict, m: dict, files: dict, cache: Path) -> dict:
     entry = {k: (str(v) if isinstance(v, Path) else v) for k, v in m.items() if k not in ("buckets", "kind")}
+    entry["weights"] = weights_value(m["weights"])  # relative: moving the services folder must not break the manifest
     entry["buckets"] = files
     if not entry_complete(entry, cache):
-        raise RuntimeError(f"{m['name']}: a compiled .dla file is missing from {cache}; not registered")
+        raise RuntimeError(f"{m['name']}: a compiled .dla file or a weights file is missing; not registered")
     manifest.setdefault(m["kind"] + "s", {})[m["name"]] = entry
     return manifest
 

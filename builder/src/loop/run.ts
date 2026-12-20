@@ -95,19 +95,22 @@ export function builderFitProblem(builderModel: string, budgetGB: number | null,
   }
 }
 
+/**
+ * Bytes of one catalog file already on disk, counted as Get-Model.ps1 and recipeFilesPresent count them: the full
+ * file only at the exact catalog size (any other size is downloaded again), else the .part file it resumes (a .part
+ * larger than the catalog size is discarded, so it counts 0).
+ */
+function bytesOnDisk(full: string, size: number): number {
+  try { const st = fs.statSync(full); if (st.isFile() && st.size === size) return size; } catch { /* missing */ }
+  try { const pst = fs.statSync(`${full}.part`); if (pst.isFile() && pst.size <= size) return pst.size; } catch { /* no part file */ }
+  return 0;
+}
+
 /** Bytes of a recipe's files still to download: the catalog sizes minus what is on disk (full files and .part files). */
 export function bytesToDownload(recipe: RecipeId, settings: ReturnType<typeof loadSettings>): number {
   const entry = getRecipe(recipe, settings);
   let missing = 0;
-  for (const file of entry.files) {
-    const full = path.join(settings.modelsDir, file.saveAs);
-    let have = 0;
-    try { const st = fs.statSync(full); if (st.isFile()) have = Math.min(st.size, file.size); } catch { /* missing */ }
-    if (have < file.size) {
-      try { const pst = fs.statSync(`${full}.part`); if (pst.isFile()) have = Math.max(have, Math.min(pst.size, file.size)); } catch { /* no part file */ }
-    }
-    missing += file.size - have;
-  }
+  for (const file of entry.files) missing += file.size - bytesOnDisk(path.join(settings.modelsDir, file.saveAs), file.size);
   return missing;
 }
 
@@ -270,23 +273,14 @@ async function downloadWithProgress(io: LoopIO, deps: LoopDeps, recipe: RecipeId
     let received = 0;
     let label = recipe;
     for (const file of entry.files) {
-      const full = path.join(deps.settings.modelsDir, file.saveAs);
-      let have = 0;
-      try {
-        const st = fs.statSync(full);
-        if (st.isFile()) have = Math.min(st.size, file.size);
-      } catch { /* missing */ }
-      if (have < file.size) {
-        try {
-          const pst = fs.statSync(`${full}.part`);
-          if (pst.isFile()) have = Math.max(have, Math.min(pst.size, file.size));
-        } catch { /* no part file */ }
-      }
+      const have = bytesOnDisk(path.join(deps.settings.modelsDir, file.saveAs), file.size);
       received += have;
       if (have > 0 && have < file.size) label = file.saveAs;
     }
     return { received, label };
   };
+  // A resumed download starts with bytes already on disk; only what arrives from here on is a speed.
+  const initial = snapshot().received;
   const send = (state: string) => {
     const { received, label } = snapshot();
     const elapsedMs = Math.max(1, deps.now() - started);
@@ -297,7 +291,7 @@ async function downloadWithProgress(io: LoopIO, deps: LoopDeps, recipe: RecipeId
       label,
       done: received,
       total,
-      rate: Math.round((received * 1000) / elapsedMs),
+      rate: Math.round((Math.max(0, received - initial) * 1000) / elapsedMs),
       state,
     });
   };
@@ -687,8 +681,10 @@ async function repair(
     const supported = deps.mxcSupported ? deps.mxcSupported() : true;
     const launch = decideAgentLaunch(supported, options.allowUnsandboxed === true);
     if (launch === 'refuse') {
+      // Support does not change within a build: measuring again each attempt only spends the time budget.
       io.emit({ type: 'agent', at: iso(deps.now()), attempt, status: 'error', summary: UNSUPPORTED_AGENT_SUMMARY });
       io.log(`agent attempt ${attempt}: ${UNSUPPORTED_AGENT_SUMMARY}`);
+      return { report, gaveUp: true, summary: UNSUPPORTED_AGENT_SUMMARY };
     } else {
       try {
         const result = await deps.runAgent({

@@ -5,7 +5,8 @@ import type { ChildProcess } from 'child_process';
 import { spawn } from 'child_process';
 import type { IpcMain } from 'electron';
 import type { Host } from '../../host';
-import { builderChildEnv, validRecipeId } from '../../buildLaunch';
+import { scriptChildEnv, validRecipeId } from '../../buildLaunch';
+import { forgetPid, rememberPid } from '../../tracked';
 import { toolPath } from '../../childProcess';
 import { parseBenchOutput, parseExpectedTokS, runId, type BenchKind, type BenchRun } from './parse';
 import { listRuns, runsToCsv, runsToMarkdown, saveRun } from './store';
@@ -92,8 +93,8 @@ function startBench(ctx: Host, recipe: string): { ok: boolean; error?: string } 
     cwd: ctx.repoRoot(),
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: builderChildEnv(process.env, {
-      repoRoot: ctx.repoRoot(),
+    // A script like any other: no token reaches it (builderChildEnv would pass the Copilot sign-in).
+    env: scriptChildEnv(process.env, {
       modelsDir: settings.modelsDir,
       llamaServer: path.join(settings.engineDir, 'llama-server.exe'),
       routerPort: settings.routerPort,
@@ -102,6 +103,8 @@ function startBench(ctx: Host, recipe: string): { ok: boolean; error?: string } 
     }) as NodeJS.ProcessEnv,
   });
   child = proc;
+  // Tracked like the router and builds: quitting the app stops it, and an engine update waits for it.
+  rememberPid('bench', proc.pid);
   let stdout = '';
   let stderr = '';
   let settled = false;
@@ -119,6 +122,7 @@ function startBench(ctx: Host, recipe: string): { ok: boolean; error?: string } 
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    forgetPid('bench', proc.pid);
     if (child === proc) child = null;
     void (async () => {
       const [engine, driver] = await meta;

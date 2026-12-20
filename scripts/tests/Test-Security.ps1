@@ -218,7 +218,7 @@ try {
     $cmdPath = Join-Path $batchWork 'run.cmd'
     @(
         '@echo off',
-        'setlocal EnableDelayedExpansion',
+        'setlocal DisableDelayedExpansion',  # as build-run.cmd: ! must stay literal
         'set "MARKER=kept"',
         $cudaLine,
         $pathLine,

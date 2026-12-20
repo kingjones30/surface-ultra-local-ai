@@ -87,10 +87,10 @@ try {
         $probeOut = "Probe script not found: $probe"
         $probeCode = 1
     } elseif ($pythonCmd -eq 'py -3.13') {
-        $probeOut = & py -3.13 $probe 2>&1 | Out-String
+        $probeOut = Invoke-Native { & py -3.13 $probe } | Out-String
         $probeCode = $LASTEXITCODE
     } else {
-        $probeOut = & python $probe 2>&1 | Out-String
+        $probeOut = Invoke-Native { & python $probe } | Out-String
         $probeCode = $LASTEXITCODE
     }
 } finally {
@@ -245,8 +245,9 @@ if (Test-Path $cudlaDll) {
         if ($found.Count -ne 1) { Write-Host "  Expected exactly one cudla.dll inside the downloaded archive, found $($found.Count)." -ForegroundColor Red; exit 1 }
         $binDir = Split-Path (Split-Path $found[0].FullName -Parent) -Parent
         $destBin = Join-Path $root 'bin\cudla\bin'
-        New-Item -ItemType Directory -Force (Split-Path $destBin -Parent) | Out-Null
-        Copy-Item -Recurse -Force $binDir $destBin
+        # Copy the folder's contents: copying the folder itself into an existing bin\cudla\bin nested it as bin\bin.
+        New-Item -ItemType Directory -Force $destBin | Out-Null
+        Copy-Item -Recurse -Force (Join-Path $binDir '*') $destBin
         Write-Host "  cuDLA unpacked to bin\cudla\ (SHA-256 verified)."
     } finally {
         if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -266,7 +267,7 @@ $trtCheck = "import sys; sys.path.insert(0, sys.argv[1]); from npu.dla import te
 function Test-TensorRtBuilder {
     if (-not (Test-Path $venvPython)) { return $false }
     $env:NPU_TRT_BIN = $tensorRtDir
-    $out = & $venvPython -c $trtCheck $root 2>&1 | Out-String
+    $out = Invoke-Native { & $venvPython -c $trtCheck $root } | Out-String
     $script:trtCheckOut = $out.Trim()
     return ($LASTEXITCODE -eq 0)
 }
@@ -354,7 +355,7 @@ $env:NPU_CUDLA_BIN = Join-Path $root 'bin\cudla\bin\arm64'
 $compiled = $false
 if (Test-Path $venvPython) {
     Push-Location $root
-    try { & $venvPython @buildArgs --check > $null 2>&1; $compiled = ($LASTEXITCODE -eq 0) } finally { Pop-Location }
+    try { Invoke-Native { & $venvPython @buildArgs --check } | Out-Null; $compiled = ($LASTEXITCODE -eq 0) } finally { Pop-Location }
 }
 if ($compiled) {
     Write-Host "  Every selected model is compiled and listed in cache\services.json; skipping."

@@ -191,10 +191,14 @@ class VocoderNPU:
             self.mods[L] = DlaModule(self.dev, blob)
         return self.mods[L]
 
+    def pick(self, L: int) -> int | None:
+        """The bucket for a latent of length L, or None when it is longer than the largest (ONNX Runtime runs it)."""
+        return next((b for b in self.buckets if b >= L), None)
+
     def __call__(self, latent: np.ndarray) -> np.ndarray:
         """latent [144, L] -> waveform [6 L * 512] float32."""
         L = latent.shape[1]
-        Lb = next((b for b in self.buckets if b >= L), None)
+        Lb = self.pick(L)
         if Lb is None:
             raise ValueError(f"latent length {L} > {self.buckets[-1]}")
         frames = latent_to_frames(self.vw, latent)                         # [24, 6 L]
@@ -227,10 +231,12 @@ class SupertonicTTS:
     def __init__(self, model_dir: str | Path, dev=None, vocoder: str = "npu", threads: int = 8, log=print, lock=None) -> None:
         import onnxruntime as ort  # noqa: PLC0415
         from supertonic.core import UnicodeProcessor  # noqa: PLC0415
+        import threading  # noqa: PLC0415
         self.a = SupertonicAssets(model_dir)
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads
         sess = lambda f: ort.InferenceSession(str(self.a.onnx_dir / f), so, providers=["CPUExecutionProvider"])  # noqa: E731
+        self._sess, self._voc_mu = sess, threading.Lock()
         self.dp, self.te, self.ve = sess("duration_predictor.onnx"), sess("text_encoder.onnx"), sess("vector_estimator.onnx")
         self.voc_cpu = sess("vocoder.onnx") if vocoder == "cpu" else None
         self.voc_npu = VocoderNPU(self.a, dev, log=log, lock=lock) if vocoder == "npu" else None
@@ -283,13 +289,25 @@ class SupertonicTTS:
         t0 = time.perf_counter()
         lat, wav_len = self.latent(text, voice, lang, steps, speed, seed)
         t1 = time.perf_counter()
-        if self.voc_npu is not None:
-            wav = self.voc_npu(lat)
-        else:
-            wav = self.voc_cpu.run(None, {"latent": lat[None]})[0][0]
+        wav = self.vocode(lat)
         t2 = time.perf_counter()
         self.timings.update({"latent_s": round(t1 - t0, 3), "vocoder_s": round(t2 - t1, 3)})
         return wav[:wav_len]
+
+    def vocode(self, lat: np.ndarray) -> np.ndarray:
+        """latent [144, L] -> waveform. The NPU vocoder when L fits its largest bucket, otherwise ONNX Runtime: a long
+        chunk (L > 320, about 22 s) used to end in a ValueError and an HTTP 500."""
+        if self.voc_npu is not None and self.voc_npu.pick(lat.shape[1]) is not None:
+            return self.voc_npu(lat)
+        return self.vocoder_cpu().run(None, {"latent": lat[None]})[0][0]
+
+    def vocoder_cpu(self):
+        """The ONNX Runtime vocoder, created on first use when the NPU vocoder is the default (most requests never
+        need it)."""
+        with self._voc_mu:
+            if self.voc_cpu is None:
+                self.voc_cpu = self._sess("vocoder.onnx")
+            return self.voc_cpu
 
     def close(self) -> None:
         """Frees the NPU vector-estimator and vocoder modules. They reload on the next request. Call it with the NPU

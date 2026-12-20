@@ -13,7 +13,7 @@ import { startHttpBroker } from '../server.js';
 import { startFilterProxy } from '../mxc/filter-proxy.js';
 import { cleanupCopilotDirs, containerEnvironment, prepareCopilotDirs } from '../mxc/home.js';
 import { executeContained } from '../mxc/runtime.js';
-import { agentCommand, AGENT_SCRIPT, parseAgentOutput, type AgentScriptInput } from './agentScript.js';
+import { agentCommand, AGENT_SCRIPT, parseAgentOutput, type AgentScriptInput, type AgentScriptOutput } from './agentScript.js';
 import { openAiTools } from './agentTools.js';
 import { buildAgentSystem, buildAgentUser } from './agentPrompt.js';
 import { builderContext, fitsTogether, needAt, unloadModel } from './modelSwap.js';
@@ -79,6 +79,17 @@ export interface AgentRunResult {
   cachedTokens: number | null;
   toolCalls: number;
   reachedGates: boolean;
+}
+
+/**
+ * Whether the loop measures again. A run that called tools may have fixed something even when the model then
+ * stopped talking or hit the turn cap, so the gates decide; only a run that called nothing, or ran out of the
+ * build's time, ends the repair.
+ */
+export function agentOutcome(out: Pick<AgentScriptOutput, 'stop' | 'toolCalls'>): AgentRunResult['outcome'] {
+  if (out.stop === 'pass') return 'acted';
+  if (out.stop === 'timeout') return 'stopped';
+  return out.toolCalls > 0 ? 'acted' : 'stopped';
 }
 
 function clip(text: string, n: number): string {
@@ -183,10 +194,14 @@ export async function runAgentAttempt(
       return stopped(clip(tail || 'The builder model gave no usable answer.', 200), { swaps });
     }
     if (parsed.stop === 'pass') return { outcome: 'acted', summary: parsed.summary, swaps: swaps + 1, cachedTokens: cached ?? null, toolCalls: parsed.toolCalls, reachedGates: true };
-    if (parsed.stop === 'done' || parsed.stop === 'capped' || parsed.stop === 'timeout') {
-      return stopped(clip(parsed.summary, 200), { swaps: swaps + 1, cachedTokens: cached ?? null, toolCalls: parsed.toolCalls, reachedGates: parsed.reachedGates });
-    }
-    return stopped(clip(parsed.summary, 200), { swaps: swaps + 1, cachedTokens: cached ?? null, toolCalls: parsed.toolCalls });
+    return {
+      outcome: agentOutcome(parsed),
+      summary: clip(parsed.summary, 200),
+      swaps: swaps + 1,
+      cachedTokens: cached ?? null,
+      toolCalls: parsed.toolCalls,
+      reachedGates: parsed.reachedGates,
+    };
   };
 
   if (req.unsandboxed) {

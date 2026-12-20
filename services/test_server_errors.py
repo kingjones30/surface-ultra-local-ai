@@ -124,6 +124,108 @@ class ServerErrorTests(unittest.TestCase):
         self.assertIsNot(second, first)
         self.assertEqual(len(made), 2)
 
+    def test_voice_decides_the_tts_model(self) -> None:
+        pick = server.tts_model_for
+        for voice in ("af_heart", "am_adam", "bf_emma", "bm_george", "zm_yunjian"):
+            self.assertEqual(pick(None, voice), "kokoro-82m", voice)
+        for voice in ("M1", "F5", *server.OPENAI_VOICES):
+            self.assertEqual(pick(None, voice), "supertonic-3", voice)
+            self.assertEqual(pick("tts-1", voice), "supertonic-3", voice)
+        self.assertEqual(pick(None, None), server.TTS_DEFAULT)
+        self.assertEqual(pick(None, "nobody"), server.TTS_DEFAULT)
+        self.assertEqual(pick("kokoro-82m", "alloy"), "kokoro-82m")  # a named model is never overridden
+        self.assertEqual(set(server.OPENAI_VOICES), {"alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx",
+                                                      "sage", "shimmer", "verse"})
+        self.assertTrue(set(server.OPENAI_VOICES.values()) <= server.SUPERTONIC_VOICES)
+
+    def test_openai_voice_goes_to_supertonic_not_kokoro(self) -> None:
+        # a default NPU install has no Kokoro: "alloy" used to end in "kokoro-82m is not downloaded"
+        for body in ({"input": "hi", "voice": "alloy"}, {"input": "hi", "model": "tts-1", "voice": "nova"},
+                     {"input": "hi", "voice": "F2"}):
+            self.assert_answer(self.answer("POST", "/v1/audio/speech", json=body), 503, "supertonic-3 is not downloaded")
+
+    def test_voices_rejects_an_unknown_model(self) -> None:
+        self.assert_answer(self.answer("GET", "/v1/audio/voices?model=nope"), 400, "unknown text-to-speech model")
+        self.assert_answer(self.answer("GET", "/v1/audio/voices?model=tts-1"), 503, "is not downloaded")
+
+    def test_speech_options_are_checked_before_any_model_work(self) -> None:
+        # each would otherwise reach a model load (503 here, with nothing downloaded) or a 500 inside the model
+        cases = [({"input": "hi", "steps": 1000}, "steps must be at most 100"),
+                 ({"input": "hi", "voice": "af_heart", "speed": 3.0}, "between 0.5 and 2.0"),
+                 ({"input": "hi", "voice": "af_heart", "speed": 0.3}, "between 0.5 and 2.0"),
+                 ({"input": "hi", "voice": "M1", "speed": 0.6}, "between 0.7 and 2.0"),
+                 ({"input": "hi", "response_format": "mp3"}, "response_format must be wav or flac"),
+                 ({"input": "hi", "voice": "af_heart", "response_format": "ogg"}, "response_format must be wav or flac")]
+        for body, words in cases:
+            self.assert_answer(self.answer("POST", "/v1/audio/speech", json=body), 400, words)
+        self.assert_answer(self.answer("POST", "/v1/audio/speech", json={"input": "hi", "steps": 100}),
+                           503, "supertonic-3 is not downloaded")
+        self.assert_answer(self.answer("POST", "/v1/audio/speech", json={"input": "hi", "voice": "af_heart", "speed": 0.6}),
+                           503, "kokoro-82m is not downloaded")
+
+    def test_kokoro_input_errors_are_400(self) -> None:
+        class Kokoro:  # stands in for kokoro_onnx.Kokoro, which raises ValueError for text with no phonemes
+            def get_voices(self) -> list[str]:
+                return ["af_heart"]
+
+            def create(self, text, voice, speed, lang):
+                raise ValueError(f"Nothing to synthesize, {text!r} produced no phonemes")
+
+        saved = server.TTS
+        server.TTS = server.Lazy(Kokoro)
+        try:
+            self.assert_answer(self.answer("POST", "/v1/audio/speech", json={"input": "...", "voice": "af_heart"}),
+                               400, "kokoro-82m could not speak this input", "no phonemes")
+            self.assert_answer(self.answer("POST", "/v1/audio/speech", json={"input": "." * 300, "voice": "af_heart"}),
+                               400, "kokoro-82m could not speak this input")
+        finally:
+            server.TTS = saved
+
+    def test_too_short_audio_is_400(self) -> None:
+        def wav(n: int, sr: int) -> bytes:
+            buf = io.BytesIO()
+            sf.write(buf, np.zeros(n, np.float32), sr, format="WAV")
+            return buf.getvalue()
+        # under 10 ms at 16 kHz: Granite took the maximum of an empty log-mel and crashed (500)
+        self.assert_answer(self.answer("POST", "/v1/audio/transcriptions", files={"file": ("a.wav", wav(100, 16000), "audio/wav")}),
+                           400, "shorter than 10 ms")
+        # 100 samples at 8 kHz is 12.5 ms: allowed (the model is what's missing here)
+        self.assert_answer(self.answer("POST", "/v1/audio/transcriptions", files={"file": ("a.wav", wav(100, 8000), "audio/wav")}),
+                           503, "parakeet-tdt-0.6b-v3 is not downloaded")
+
+    def test_too_long_audio_is_400_before_decoding(self) -> None:
+        from audio_check import MAX_AUDIO_SECONDS, audio_length_problem
+        buf = io.BytesIO()  # 8-bit 1 kHz: just over two hours in about 7 MB, under the 25 MiB upload cap
+        sf.write(buf, np.zeros((MAX_AUDIO_SECONDS + 1) * 1000, np.float32), 1000, format="WAV", subtype="PCM_U8")
+        self.assert_answer(self.answer("POST", "/v1/audio/transcriptions", files={"file": ("a.wav", buf.getvalue(), "audio/wav")}),
+                           400, "longer than 2 hours")
+        self.assertIsNone(audio_length_problem(MAX_AUDIO_SECONDS * 48000, 48000, 2))
+        self.assertIsNotNone(audio_length_problem(MAX_AUDIO_SECONDS * 48000, 48000, 8))  # too many channels
+        self.assertIsNotNone(audio_length_problem(MAX_AUDIO_SECONDS * 48000 + 48000, 48000, 1))
+
+    def test_failed_npu_open_waits_before_retrying(self) -> None:
+        calls: list[str] = []
+
+        def fail():
+            calls.append("fail")
+            raise RuntimeError("no device")
+
+        saved = (server.NPU_ENABLED, server._open_npu, server.NPU_ERROR, server._npu_failed_at)
+        try:
+            server.NPU_ENABLED, server._open_npu = True, fail
+            self.assertIsNone(server._load_npu())
+            self.assertIsNone(server._load_npu())  # within the retry time: not opened again
+            self.assertEqual(calls, ["fail"])
+            self.assertEqual(server.NPU_ERROR, "unavailable")
+            server._npu_failed_at -= server.NPU_RETRY_SECONDS + 1
+            opened = object()
+            server._open_npu = lambda: (calls.append("ok"), opened)[1]
+            self.assertIs(server._load_npu(), opened)
+            self.assertEqual(calls, ["fail", "ok"])
+            self.assertIsNone(server.NPU_ERROR)  # the retry worked: /health must not still say unavailable
+        finally:
+            server.NPU_ENABLED, server._open_npu, server.NPU_ERROR, server._npu_failed_at = saved
+
     def test_npu_model_lists_match_the_npu_build_script(self) -> None:
         text = (ROOT / "npu" / "build_service_models.py").read_text(encoding="utf-8")
         found = re.findall(r'"kind": "(embedder|reranker)", "arch": "\w+", "name": "([^"]+)"', text)

@@ -45,6 +45,18 @@ def confine(root: Path, candidate: str | Path) -> Path:
     return full_r
 
 
+def weights_value(weights: str | Path) -> str:
+    """What services.json stores for a weights folder: weights/<folder name>, relative to the services folder, so the
+    manifest keeps working when the services folder moves. Older manifests stored the absolute path; those map to
+    the same folder name under the current services folder."""
+    return f"weights/{Path(weights).name}"
+
+
+def weights_dir(root: Path, value: str | Path) -> Path:
+    """A manifest's weights entry (relative, or an old absolute path) resolved under root."""
+    return confine(root, weights_value(value) if Path(value).is_absolute() else value)
+
+
 def _first_existing(*candidates):
     for c in candidates:
         if c is not None and Path(c).exists():
@@ -269,6 +281,9 @@ class Cuda:
         self.check(self.lib.cuStreamCreate(C.byref(s), 0), "cuStreamCreate")
         return s
 
+    def destroy_stream(self, stream) -> None:
+        self.lib.cuStreamDestroy_v2(stream)
+
     def sync(self, stream=None) -> None:
         self.check(self.lib.cuStreamSynchronize(stream) if stream else self.lib.cuCtxSynchronize(), "synchronize")
 
@@ -317,6 +332,7 @@ class DlaModule:
         self._out = (C.c_void_p * len(self.outputs))(*[t.reg for t in self.outputs])
         self.task = Task(self.handle, C.cast(self._out, C.POINTER(C.c_void_p)), len(self.outputs), len(self.inputs),
                          C.cast(self._in, C.POINTER(C.c_void_p)), None, None)
+        self._own_stream = not stream  # a stream passed in belongs to the caller (a chain or bucket), which destroys it
         self.stream = stream or dev.cuda.stream()
 
     def _tensors(self, count_attr: int, desc_attr: int, share: dict) -> list[Tensor]:
@@ -375,6 +391,8 @@ class DlaModule:
                 self.dev.cudla.cudlaMemUnregister(self.dev.handle, t.ptr)
                 self.dev.cuda.free(t.ptr)
         self.dev.cudla.cudlaModuleUnload(self.handle, 0)
+        if self._own_stream:  # every reload of a bucket used to leak its stream
+            self.dev.cuda.destroy_stream(self.stream)
 
 
 class DlaChain:
@@ -406,6 +424,7 @@ class DlaChain:
     def close(self) -> None:
         for m in reversed(self.modules):
             m.close()
+        self.dev.cuda.destroy_stream(self.stream)  # created in __init__; the modules only borrowed it
 
 
 class DlaDevice:

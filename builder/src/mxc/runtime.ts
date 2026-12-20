@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn as spawnContainer, policy as mxcPolicy, getPlatformSupport, type ContainerRequest } from '@microsoft/mxc-sdk/v1';
+import { spawn as spawnContainer, getPlatformSupport, type ContainerRequest } from '@microsoft/mxc-sdk/v1';
 import {
   buildCopilotArgs,
   buildHttpMcpConfig,
@@ -106,21 +106,13 @@ export function findCopilotCli(
   return findOnPath('copilot', env, exists, isCopilotShimDir);
 }
 
-let filesystemCache: { tools: PathGrant; temp: PathGrant } | undefined;
-
-export function discoverFilesystem(): { tools: PathGrant; temp: PathGrant } {
-  if (filesystemCache) return filesystemCache;
-  // containerType processcontainer drops directories the SDK says an AppContainer
-  // can already read. This host's tier is reported separately by readPlatformSupport.
-  const tools = mxcPolicy.filesystem.getAvailableToolsPolicy(undefined, { containerType: 'processcontainer' });
-  const temp = mxcPolicy.filesystem.getTemporaryFilesPolicy();
-  filesystemCache = { tools, temp };
-  return filesystemCache;
-}
+// The SDK's tool and temp policies are not asked for: buildIsolationPolicy grants neither (the agent has no shell,
+// and a host-temp grant allowed a write outside the agent folder). getAvailableToolsPolicy also runs icacls.exe
+// once per PATH folder, measured at about 3 s here and over 30 s on a GitHub ARM runner, for a result never used.
+const NO_GRANT: PathGrant = { readonlyPaths: [], readwritePaths: [] };
 
 export function previewIsolation(input: { agentDir: string; timeBudgetMin: number; localRouterPort?: number }): string {
   const exe = findCopilotCli();
-  const discovered = discoverFilesystem();
   const support = readPlatformSupport();
   const platform = support.isSupported
     ? `platform: supported (${support.availableMethods.join(', ') || 'none'}; tier ${support.isolationTier ?? 'unknown'})`
@@ -128,8 +120,8 @@ export function previewIsolation(input: { agentDir: string; timeBudgetMin: numbe
   const body = describeDryRunIsolation({
     agentDir: input.agentDir,
     copilotInstallDir: exe ? path.dirname(exe) : input.agentDir,
-    toolPaths: discovered.tools,
-    tempPaths: discovered.temp,
+    toolPaths: NO_GRANT,
+    tempPaths: NO_GRANT,
     extraReadonly: [path.dirname(process.execPath)],
     timeBudgetMin: input.timeBudgetMin,
     localRouterPort: input.localRouterPort,
@@ -219,7 +211,6 @@ export async function executeContained(input: ContainedCommand, spawn: Container
   const agentDir = path.resolve(input.agentDir);
   fs.mkdirSync(agentDir, { recursive: true });
   const exe = findCopilotCli();
-  const discovered = discoverFilesystem();
   const ownedProxy = !input.filterProxy;
   const resolved = ownedProxy ? await resolveEgressCidrs(COPILOT_EGRESS_HOSTS) : { cidrs: [], pins: {}, errors: [] as string[] };
   const proxy = input.filterProxy ?? await startFilterProxy({
@@ -230,8 +221,8 @@ export async function executeContained(input: ContainedCommand, spawn: Container
   let isolation = buildIsolationPolicy({
     agentDir,
     copilotInstallDir: exe ? path.dirname(exe) : agentDir,
-    toolPaths: discovered.tools,
-    tempPaths: discovered.temp,
+    toolPaths: NO_GRANT,
+    tempPaths: NO_GRANT,
     extraReadonly: [path.dirname(process.execPath)],
     brokerPort: input.brokerPort,
     proxyUrl: proxy.url,

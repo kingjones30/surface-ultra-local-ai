@@ -70,7 +70,8 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
     if (freeBytes !== null && freeBytes < bytes) { setErrs((x) => ({ ...x, [r.id]: modelsCopy.space })); return; }
     if (preview) { setErrs((x) => ({ ...x, [r.id]: modelsCopy.preview })); return; }
     const res = await invoke<{ ok: boolean; error?: string }>('models:download', r.id);
-    if (!res.ok && res.error) setErrs((x) => ({ ...x, [r.id]: res.error! })); refresh();
+    // Pause and Cancel end the download on purpose: the card shows that state, not an error.
+    if (!res.ok && res.error && res.error !== 'paused' && res.error !== 'cancelled') setErrs((x) => ({ ...x, [r.id]: res.error! })); refresh();
   };
 
   const downloadedCount = recipes.filter(isDone).length;

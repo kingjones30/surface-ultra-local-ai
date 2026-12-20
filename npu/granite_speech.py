@@ -85,6 +85,8 @@ def features(audio: np.ndarray, n_mels: int = 80) -> tuple[np.ndarray, int]:
     power 2), log10 floored 8 dB below the clip maximum, /4 + 1, deltas (window 3, replicate edges), pairs stacked."""
     audio = np.asarray(audio, np.float32)
     mel_frames = len(audio) // HOP
+    if mel_frames == 0:  # no frame: the log-mel maximum below would be taken over an empty array
+        raise ValueError("audio is shorter than 10 ms")
     n_frames = 2 * -(-mel_frames // 2)
     need = (n_frames - 1) * HOP + 1
     if len(audio) < need:
@@ -293,6 +295,7 @@ class _Bucket:
         self.dev.cuda.sync(self.stream)
         for m in reversed(self.first + [self.head_a, self.mid] + self.second + [self.head_b]):
             m.close()
+        self.dev.cuda.destroy_stream(self.stream)  # created in __init__; the modules only borrowed it
 
 
 def ctc_collapse(ids: np.ndarray, blank: int) -> list[int]:
@@ -347,13 +350,19 @@ class GraniteSpeechNPU:
         return out
 
     def bucket(self, T0: int) -> _Bucket:
+        """Compiles/loads outside _mu: /health reads loaded_keys() under _mu and must not wait the seconds to minutes
+        a bucket takes. Callers hold the NPU lock, so no other thread loads or frees a bucket meanwhile."""
         import time  # noqa: PLC0415
         with self._mu:
-            if T0 not in self.loaded:
-                created = _Bucket(self.dev, self.w, T0, self.blobs(T0))
-                self.loaded[T0] = created
+            bk = self.loaded.get(T0)
+            if bk is not None:
+                self.last_used[T0] = time.monotonic()
+                return bk
+        bk = _Bucket(self.dev, self.w, T0, self.blobs(T0))
+        with self._mu:
+            self.loaded[T0] = bk
             self.last_used[T0] = time.monotonic()
-            return self.loaded[T0]
+        return bk
 
     def pin(self, T0: int) -> None:
         with self._mu:

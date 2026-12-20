@@ -52,8 +52,12 @@ export const AGENT_SCRIPT = [
   "function toolCallsOf(json){",
   "try{const m=(json.choices||[])[0].message||{};const calls=m.tool_calls||[];if(!Array.isArray(calls))return[];return calls.map((c)=>({id:String(c.id||''),name:String((c.function||{}).name||''),args:String((c.function||{}).arguments||'{}')}));}catch(e){return[]}}",
   "async function mcp(url,token,session,method,params,id){",
-  'const r=await post(url,{\'content-type\':\'application/json\',\'accept\':\'application/json, text/event-stream\',\'authorization\':\'Bearer \'+token,...(session?{\'mcp-session-id\':session}:{})},JSON.stringify({jsonrpc:\'2.0\',id,method,params}),60000);',
+  // No id is a JSON-RPC notification: the broker answers 202 with no body. With an id the
+  // broker looks for a request handler and answers -32601 Method not found.
+  "const msg=id===undefined?{jsonrpc:'2.0',method,params}:{jsonrpc:'2.0',id,method,params};",
+  'const r=await post(url,{\'content-type\':\'application/json\',\'accept\':\'application/json, text/event-stream\',\'authorization\':\'Bearer \'+token,...(session?{\'mcp-session-id\':session}:{})},JSON.stringify(msg),60000);',
   "if(r.status===401||r.status===403)throw new Error('tool broker refused (HTTP '+r.status+')');",
+  "if(id===undefined){if(r.status<200||r.status>=300)throw new Error('tool broker refused '+method+' (HTTP '+r.status+')');return {json:null,session:r.sessionId||session};}",
   "if(!r.text)throw new Error('tool broker gave an empty answer');",
   'let json;',
   "try{json=JSON.parse(r.text)}catch(e){throw new Error('tool broker gave a non-JSON answer')}",
@@ -68,7 +72,7 @@ export const AGENT_SCRIPT = [
   'let session=null;',
   "const init=await mcp(s.brokerUrl,s.token,session,'initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'local-agent',version:'0.1.0'}},1);",
   'session=init.session;',
-  "await mcp(s.brokerUrl,s.token,session,'notifications/initialized',{},2);",
+  "await mcp(s.brokerUrl,s.token,session,'notifications/initialized',{});",
   "let messages=[{role:'system',content:s.system},{role:'user',content:s.user}];",
   'let turns=0,toolCalls=0,firstTool=null,reachedGates=false;const cached=[];',
   'for(let turn=1;turn<=maxTurns;turn++){',
@@ -93,7 +97,8 @@ export const AGENT_SCRIPT = [
   "messages.push({role:'tool',content:text,tool_call_id:c.id});",
   "if(c.name==='run_gates'&&ok){try{const g=JSON.parse(text);const pass=g.pass===true||(g.report&&g.report.pass===true);if(pass){reachedGates=true;return {stop:'pass',summary:'Gates passed.',turns,toolCalls,firstTool,reachedGates,cached}}}catch(e){}}",
   "if(c.name==='run_gates')reachedGates=true;",
-  '}}}',
+  // Closes the tool-call loop and the turn loop; the capped return below closes main().
+  '}}',
   "return {stop:'capped',summary:'The builder model did not finish within '+maxTurns+' tool turns.',turns,toolCalls,firstTool,reachedGates,cached};}",
 ].join('');
 

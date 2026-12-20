@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { bridge, invoke, preview } from '../../bridge';
+import { bridge, invoke, preview, settingsChanged } from '../../bridge';
 import { engineCopy } from '../../copy/engine';
 
 /**
@@ -91,6 +91,7 @@ export function useEngine() {
     setError('');
     setInstalling(true);
     const r = await invoke<{ ok: boolean; error?: string }>('engine:use-recommended').catch(() => null);
+    settingsChanged();  // the engine folder setting moved back, even when the install then failed
     return finish(r);
   }, [finish]);
 

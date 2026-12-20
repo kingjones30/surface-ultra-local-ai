@@ -10,7 +10,7 @@ if (-not (Test-Path -LiteralPath $settings.ServicesPidPath)) {
     exit 0
 }
 $servicesPid = 0
-if (-not [int]::TryParse((Get-Content $settings.ServicesPidPath -TotalCount 1).Trim(), [ref]$servicesPid)) {
+if (-not [int]::TryParse(([string](Get-Content $settings.ServicesPidPath -TotalCount 1)).Trim(), [ref]$servicesPid)) {
     Write-Host "The saved services PID is not a number, so nothing was stopped." -ForegroundColor Yellow
     exit 1
 }

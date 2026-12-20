@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFilesPresent, reportFileName, type AgentRequest, type LoopDeps, type ToolResult } from '../src/loop/deps.js';
-import { builderDiskProblem, builderFitProblem, gatesBeforeCopilot, runBuild, type RunOptions } from '../src/loop/run.js';
+import { builderDiskProblem, builderFitProblem, bytesToDownload, gatesBeforeCopilot, runBuild, type RunOptions } from '../src/loop/run.js';
 import { UNSUPPORTED_AGENT_SUMMARY } from '../src/mxc/decision.js';
 import { loadSettings, type Settings } from '../src/settings.js';
 import type { BuildEvent, GateId, GateReport, PcInfo } from '../src/types.js';
@@ -636,6 +638,45 @@ describe('runBuild', () => {
     if (step?.type === 'step') expect(step.detail).toContain('copilot -C');
     expect(h.order).toEqual([]);
   }, 30_000);
+
+  it('measures again after an agent-mode attempt that called tools and then stopped talking', async () => {
+    // The test router stands in for llama-server; the agent script, the broker and its list_recipes tool are real.
+    let chats = 0;
+    const router = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        if (!req.url?.endsWith('/chat/completions')) {
+          res.writeHead(404).end();
+          return;
+        }
+        chats += 1;
+        const message = chats === 1
+          ? { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'list_recipes', arguments: '{}' } }] }
+          : { role: 'assistant', content: 'Looked at the recipes; measure again.' };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message, finish_reason: 'stop' }] }));
+      });
+    });
+    await new Promise<void>((resolve) => router.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const port = (router.address() as AddressInfo).port;
+      // A failure with no menu fix, so the loop asks no guided question before the agent attempt.
+      const failing = gate(false, 'quality');
+      failing.gates[0].detail = 'Quality failed: get_weather was not called for Lisbon.';
+      const h = harness([failing, gate(true, 'chat')], true);
+      h.deps.settings = { ...loadSettings(), routerPort: port, routerBase: `http://127.0.0.1:${port}` };
+      h.deps.mxcSupported = () => false;
+      const done = await run(h, options({
+        registerCopilot: false, builderModel: 'lfm3-1.7b-fast', model: 'lfm3-1.7b-fast', builderMode: 'agent', allowUnsandboxed: true, maxAttempts: 2,
+      }));
+      expect(chats).toBe(2);
+      expect(h.events.find((event) => event.type === 'agent' && event.status !== 'start')).toMatchObject({ status: 'done', toolCalls: 1 });
+      expect(h.order.filter((step) => step.startsWith('gates:'))).toHaveLength(2);
+      expect(done.pass).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => router.close(() => resolve()));
+    }
+  });
 });
 
 describe('recipe files and report names', () => {
@@ -673,6 +714,60 @@ describe('recipe files and report names', () => {
     expect(recipeFilesPresent('fixture-recipe', settings)).toBe(true);
     fs.writeFileSync(path.join(models, 'a.bin'), 'abcde');
     expect(recipeFilesPresent('fixture-recipe', settings)).toBe(false);
+  });
+
+  /** A one-file temp catalog and models folder, so byte counts come from real files of a known size. */
+  function fixture(size: number): { settings: Settings; models: string } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'super-ultra-bytes-'));
+    dirs.push(root);
+    const models = path.join(root, 'models');
+    fs.mkdirSync(models);
+    const catalogPath = path.join(root, 'catalog.json');
+    fs.writeFileSync(catalogPath, JSON.stringify({
+      defaults: {},
+      recipes: [{
+        id: 'fixture-recipe', title: 'Fixture', family: 'fixture', summary: 'temp catalog for byte counts', memoryGB: 1,
+        files: [{ role: 'model', repo: 'local', path: 'a.bin', saveAs: 'a.bin', size, sha256: 'ab' }],
+        preset: {}, copilot: { name: 'Fixture', vision: false, maxPromptTokens: 8 },
+      }],
+    }));
+    return { settings: { ...loadSettings(), modelsDir: models, catalogPath }, models };
+  }
+
+  it('counts a full file only at the catalog size, as the downloader and recipeFilesPresent do', () => {
+    const { settings, models } = fixture(4);
+    const full = path.join(models, 'a.bin');
+    expect(bytesToDownload('fixture-recipe', settings)).toBe(4);
+    fs.writeFileSync(full, 'abcd');
+    expect(bytesToDownload('fixture-recipe', settings)).toBe(0);
+    // Oversized: Get-Model.ps1 downloads it again, so none of it counts.
+    fs.writeFileSync(full, 'abcde');
+    expect(recipeFilesPresent('fixture-recipe', settings)).toBe(false);
+    expect(bytesToDownload('fixture-recipe', settings)).toBe(4);
+    // ...and the .part it resumes is what counts.
+    fs.writeFileSync(`${full}.part`, 'ab');
+    expect(bytesToDownload('fixture-recipe', settings)).toBe(2);
+    // An oversized .part is discarded by the downloader.
+    fs.rmSync(full);
+    fs.writeFileSync(`${full}.part`, 'abcdef');
+    expect(bytesToDownload('fixture-recipe', settings)).toBe(4);
+  });
+
+  it('reports the download speed from what arrives, not from what a resumed download already had', async () => {
+    const { settings, models } = fixture(1000);
+    const part = path.join(models, 'a.bin.part');
+    fs.writeFileSync(part, Buffer.alloc(600));
+    const h = harness([gate(true)], false);
+    h.deps.settings = settings;
+    h.deps.downloadRecipe = async () => {
+      fs.appendFileSync(part, Buffer.alloc(100));
+      h.clock.now += 1000;
+      return { ok: true, detail: 'downloaded' };
+    };
+    await run(h, options({ recipe: 'fixture-recipe', registerCopilot: false }));
+    const progress = h.events.filter((event) => event.type === 'progress' && event.scope === 'download');
+    expect(progress[0]).toMatchObject({ done: 600, total: 1000, rate: 0, state: 'downloading' });
+    expect(progress.at(-1)).toMatchObject({ done: 700, total: 1000, rate: 100, state: 'done' });
   });
 
   it('names the report from the recipe and the measurement time', () => {

@@ -76,7 +76,7 @@ if ($proc.HasExited -or -not $ready) {
     }
     # The PID file stays while the process runs, so Stop-AI-Services.ps1 can stop it.
     if ($proc.HasExited -and (Test-Path -LiteralPath $settings.ServicesPidPath)) {
-        $savedPid = (Get-Content -LiteralPath $settings.ServicesPidPath -TotalCount 1).Trim()
+        $savedPid = ([string](Get-Content -LiteralPath $settings.ServicesPidPath -TotalCount 1)).Trim()
         if ($savedPid -eq "$($proc.Id)") { Remove-Item -LiteralPath $settings.ServicesPidPath -ErrorAction SilentlyContinue }
     }
     Write-Host "AI services did not start. Last log lines ($log.err):" -ForegroundColor Red

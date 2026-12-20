@@ -71,9 +71,10 @@ def fetch_site_allowed(value: str | None) -> bool:
 
 
 def body_limit(content_type: str | None) -> int:
-    if content_type and "multipart/form-data" in content_type.lower():
-        return MAX_AUDIO_BYTES
-    return MAX_JSON_BYTES
+    """The media type itself must be multipart/form-data: a substring match let
+    "application/json; x=multipart/form-data" send 25 MiB of JSON."""
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    return MAX_AUDIO_BYTES if media_type == "multipart/form-data" else MAX_JSON_BYTES
 
 
 def texts_problem(items: list, what: str = "input") -> str | None:

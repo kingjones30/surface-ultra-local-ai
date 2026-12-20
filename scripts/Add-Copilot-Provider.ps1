@@ -32,10 +32,11 @@ $pythonExe = $null
 foreach ($cand in @(@('python'), @('py', '-3'))) {
     $cmd = Get-Command $cand[0] -ErrorAction SilentlyContinue
     if (-not $cmd) { continue }
-    $exe = (& $cmd.Source @($cand | Select-Object -Skip 1) -c 'import sys; print(sys.executable)' 2>$null | Select-Object -Last 1)
+    # The Store stub 'python' writes 'Python was not found' to stderr: that must not abort the search before 'py -3'.
+    $exe = (Invoke-Native -DropErrors { & $cmd.Source @($cand | Select-Object -Skip 1) -c 'import sys; print(sys.executable)' } | Select-Object -Last 1)
     foreach ($try in @($exe, $cmd.Source)) {
         if (-not $try) { continue }
-        & $try -c 'import os, sys; sys.exit(0 if os.path.exists(sys.argv[1]) else 3)' $pyScript 2>$null
+        Invoke-Native -DropErrors { & $try -c 'import os, sys; sys.exit(0 if os.path.exists(sys.argv[1]) else 3)' $pyScript } | Out-Null
         if ($LASTEXITCODE -eq 0) { $pythonExe = $try; break }
     }
     if ($pythonExe) { break }
