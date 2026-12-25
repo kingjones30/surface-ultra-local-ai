@@ -75,6 +75,7 @@ function sample(): ChatRecord {
         promptTokens: 4,
         draftN: 3,
         draftAccepted: 2,
+        cachedTokens: 120,
       },
     }),
   ];

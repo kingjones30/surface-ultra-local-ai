@@ -19,6 +19,8 @@ export interface StoredTimings {
   promptTokens: number | null;
   draftN: number | null;
   draftAccepted: number | null;
+  /** Prompt tokens the router reused from its cache (llama.cpp timings.cache_n); null when it did not say. */
+  cachedTokens: number | null;
 }
 
 export interface ChatImage {
@@ -132,6 +134,7 @@ function readTimings(value: unknown): StoredTimings | null {
     promptTokens: finiteOrNull(record.promptTokens),
     draftN: finiteOrNull(record.draftN),
     draftAccepted: finiteOrNull(record.draftAccepted),
+    cachedTokens: finiteOrNull(record.cachedTokens),
   };
   if (Object.values(timings).every((item) => item === null)) return null;
   return timings;

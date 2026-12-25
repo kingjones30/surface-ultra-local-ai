@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runAgentLoop, type AgentChatResponse } from '../src/local-agent/agentLoop.js';
+import { gatePassed, runAgentLoop, type AgentChatResponse } from '../src/local-agent/agentLoop.js';
 import { openAiTools } from '../src/local-agent/agentTools.js';
 
 const tools = openAiTools();
@@ -96,5 +96,19 @@ describe('agent loop', () => {
     const outcome = await runAgentLoop(req({ deadlineMs: Date.now() - 1 }));
     expect(outcome.stop).toBe('timeout');
     expect(outcome.summary).toBe('The time budget ran out before the builder model finished.');
+  });
+});
+
+describe('gatePassed: only the target recipe with its failing gates counts', () => {
+  const report = (recipe: string, gates: [string, string][], pass = true) => JSON.stringify({ recipe, pass, gates: gates.map(([id, status]) => ({ id, status })) });
+  it('passes the target recipe when every failing gate ran and passed', () => {
+    expect(gatePassed(report('qwen', [['files', 'pass'], ['load', 'pass']]), 'qwen', ['load'])).toBe(true);
+    expect(gatePassed(JSON.stringify({ report: JSON.parse(report('qwen', [['load', 'pass']])) }), 'qwen', ['load'])).toBe(true);
+  });
+  it('does not pass another recipe, or a subset that skipped a failing gate', () => {
+    expect(gatePassed(report('builder', [['load', 'pass']]), 'qwen', ['load'])).toBe(false);
+    expect(gatePassed(report('qwen', [['files', 'pass']]), 'qwen', ['load'])).toBe(false);
+    expect(gatePassed(report('qwen', [['load', 'pass']], false), 'qwen', [])).toBe(false);
+    expect(gatePassed('not json', 'qwen')).toBe(false);
   });
 });

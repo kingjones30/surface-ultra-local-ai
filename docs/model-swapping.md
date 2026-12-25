@@ -22,7 +22,7 @@ You need a recipe's files on disk, the router running, and (for Copilot) the mod
 3. **Connect to Copilot:** press **Connect my models**. GitHub Copilot must be closed while this runs ("Close Copilot for me" asks it to close), and Copilot's database is backed up first.
 4. **In GitHub Copilot:** open the model picker at the top of a new chat and pick your local model by name. To swap, pick a different one. That is all a swap takes.
 
-You can also chat without Copilot: the app's **Chat** screen lists the router's models, and choosing one there swaps the same way. While a model loads, the chat shows "The first reply waits while this model loads."
+You can also chat without Copilot: the app's **Chat** screen lists the router's models, and choosing one there swaps the same way. Chat starts the load as soon as you pick the model, so the swap runs while you type, and its status line shows how much of each prompt the router reused from its cache. While a model loads, the chat shows "The first reply waits while this model loads."
 
 <p align="center"><img src="images/screens/copilot-swap.png" alt="GitHub Copilot chat: after an answer from Qwen3.6-35B-A3B fast, a note says the model changed to Ornith 1.5 35B fast while the next reply waits for the router." width="100%"></p>
 

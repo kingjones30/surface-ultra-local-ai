@@ -88,8 +88,8 @@ function Get-SurfaceUltraSettings {
 
     foreach ($name in 'settings.example.json', 'settings.json') {
         $file = Join-Path $root "config\$name"
-        if (Test-Path $file) {
-            $json = Get-Content $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (Test-Path -LiteralPath $file) {
+            $json = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($prop in $json.PSObject.Properties) {
                 if ($defaults.Contains($prop.Name)) { $values[$prop.Name] = $prop.Value }
             }
@@ -174,8 +174,8 @@ function Get-CustomRecipes($Settings) {
 }
 
 function Get-RecipeCatalog($Settings) {
-    if (-not (Test-Path $Settings.CatalogPath)) { throw "Catalog not found: $($Settings.CatalogPath)" }
-    $catalog = Get-Content $Settings.CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not (Test-Path -LiteralPath $Settings.CatalogPath)) { throw "Catalog not found: $($Settings.CatalogPath)" }
+    $catalog = Get-Content -LiteralPath $Settings.CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $known = @{}
     foreach ($r in @($catalog.recipes)) { if ($r.id) { $known[[string]$r.id] = $true } }
     $extra = @()
@@ -376,7 +376,7 @@ function Get-LoadedModelState($Settings, [string]$Id) {
 function Get-OwnedRouterProcess($Settings) {
     $savedPid = 0
     if (-not (Test-Path -LiteralPath $Settings.PidPath)) { return $null }
-    if (-not [int]::TryParse(([string](Get-Content $Settings.PidPath -TotalCount 1)).Trim(), [ref]$savedPid)) { return $null }
+    if (-not [int]::TryParse(([string](Get-Content -LiteralPath $Settings.PidPath -TotalCount 1)).Trim(), [ref]$savedPid)) { return $null }
     $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
     if ($info -and $info.Name -eq 'llama-server.exe' -and (Test-CommandOwnsPreset ([string]$info.CommandLine) $Settings.PresetPath)) { return $info }
     return $null
@@ -408,8 +408,8 @@ function ConvertTo-IniValue($Value) {
 # config\overrides.json is missing until a builder tool writes one. Empty means no overrides.
 function Get-PresetOverrides($Settings) {
     $path = Join-Path $Settings.ConfigDir 'overrides.json'
-    if (-not (Test-Path $path)) { return $null }
-    $raw = Get-Content $path -Raw -Encoding UTF8
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
     if ($raw.Length -gt 0 -and [int]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
     $raw | ConvertFrom-Json
