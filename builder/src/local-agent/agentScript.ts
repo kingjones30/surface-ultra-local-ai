@@ -51,11 +51,11 @@ export const AGENT_SCRIPT = [
   "return '';}",
   "function toolCallsOf(json){",
   "try{const m=(json.choices||[])[0].message||{};const calls=m.tool_calls||[];if(!Array.isArray(calls))return[];return calls.map((c)=>({id:String(c.id||''),name:String((c.function||{}).name||''),args:String((c.function||{}).arguments||'{}')}));}catch(e){return[]}}",
-  "async function mcp(url,token,session,method,params,id){",
+  "async function mcp(url,token,session,method,params,id,timeoutMs){",
   // No id is a JSON-RPC notification: the broker answers 202 with no body. With an id the
   // broker looks for a request handler and answers -32601 Method not found.
   "const msg=id===undefined?{jsonrpc:'2.0',method,params}:{jsonrpc:'2.0',id,method,params};",
-  'const r=await post(url,{\'content-type\':\'application/json\',\'accept\':\'application/json, text/event-stream\',\'authorization\':\'Bearer \'+token,...(session?{\'mcp-session-id\':session}:{})},JSON.stringify(msg),60000);',
+  'const r=await post(url,{\'content-type\':\'application/json\',\'accept\':\'application/json, text/event-stream\',\'authorization\':\'Bearer \'+token,...(session?{\'mcp-session-id\':session}:{})},JSON.stringify(msg),timeoutMs||60000);',
   "if(r.status===401||r.status===403)throw new Error('tool broker refused (HTTP '+r.status+')');",
   "if(id===undefined){if(r.status<200||r.status>=300)throw new Error('tool broker refused '+method+' (HTTP '+r.status+')');return {json:null,session:r.sessionId||session};}",
   "if(!r.text)throw new Error('tool broker gave an empty answer');",
@@ -92,7 +92,9 @@ export const AGENT_SCRIPT = [
   'toolCalls+=1;if(firstTool===null)firstTool=c.name;',
   "let args={};try{args=c.args.trim()?JSON.parse(c.args):{}}catch(e){messages.push({role:'tool',content:c.name+' was called with arguments that are not JSON.',tool_call_id:c.id});continue}",
   'let text,ok=true;',
-  "try{const out=await mcp(s.brokerUrl,s.token,session,'tools/call',{name:c.name,arguments:args},100+toolCalls);session=out.session;text=toolText(out.json.result);}",
+  // The broker sends nothing until a tool finishes (a model load or gate run can take minutes): a tool call is
+  // bounded by the run's deadline, not a 60 s idle timeout that made the model retry a download still in progress.
+  "try{const out=await mcp(s.brokerUrl,s.token,session,'tools/call',{name:c.name,arguments:args},100+toolCalls,Math.max(1000,deadline-Date.now()));session=out.session;text=toolText(out.json.result);}",
   "catch(e){ok=false;text=String(e&&e.message||e)}",
   "messages.push({role:'tool',content:text,tool_call_id:c.id});",
   "if(c.name==='run_gates'&&ok){try{const g=JSON.parse(text);const pass=g.pass===true||(g.report&&g.report.pass===true);if(pass){reachedGates=true;return {stop:'pass',summary:'Gates passed.',turns,toolCalls,firstTool,reachedGates,cached}}}catch(e){}}",

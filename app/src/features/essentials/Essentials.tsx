@@ -10,7 +10,7 @@ import { engineProgressText, useEngine } from '../engine/useEngine';
 
 const WINGET = essentialsCopy.items;
 
-export function Essentials({ run, busy, go }: { run: RunFn; busy: string; go: () => void }) {
+export function Essentials({ run, busy, go, onInstalled }: { run: RunFn; busy: string; go: () => void; onInstalled?: () => void }) {
   const [status, setStatus] = useState<Record<string, boolean>>({});
   const [failed, setFailed] = useState<string[]>([]);
   const engine = useEngine();
@@ -28,11 +28,13 @@ export function Essentials({ run, busy, go }: { run: RunFn; busy: string; go: ()
   const installOne = async (id: string) => {
     await invoke('winget:install', id);
     const next = await refresh();
+    onInstalled?.();  // the stepper and sidebar count installs too
     setFailed((list) => (next[id] ? list.filter((x) => x !== id) : [...new Set([...list, id])]));
   };
   const install = (id: string) => run(id, () => installOne(id));
   const installEngine = () => run('engine', async () => {
     const ok = await engine.download();
+    onInstalled?.();
     setFailed((list) => (ok ? list.filter((x) => x !== 'engine') : [...new Set([...list, 'engine'])]));
   });
   const installAll = () => run('all', async () => {

@@ -108,7 +108,12 @@ foreach ($file in $entry.files) {
     }
     $stuck = 0
     $lastExit = 0
-    for ($try = 1; $try -le 2000; $try++) {
+    # No cap on attempts while data keeps arriving: on a slow line (under the speed floor) every connection is cut
+    # after StallSeconds and resumed, and a 40 GB file at 300 KB/s needs more than the old 2,000 tries. MaxStuckTries
+    # still ends it when nothing arrives.
+    $floor = $MinBytesPerSec
+    $slowDrops = 0
+    for ($try = 1; ; $try++) {
         $have = Get-FileLengthLiteral $part
         if ($null -eq $have) { $have = [int64]0 }
         if ($have -gt $expectedSize) {
@@ -118,7 +123,7 @@ foreach ($file in $entry.files) {
         }
         if ($have -eq $expectedSize) { break }
         Write-Host ("{0:HH:mm:ss} {1}: attempt {2}, have {3:N0} of {4:N0} MB" -f (Get-Date), $file.saveAs, $try, ($have / 1MB), ($expectedSize / 1MB))
-        $download = Invoke-ResumableDownload $url $partLiteral $policy $MinBytesPerSec $StallSeconds
+        $download = Invoke-ResumableDownload $url $partLiteral $policy $floor $StallSeconds
         $curlExit = $download.ExitCode
         $lastExit = $curlExit
         if ($curlExit -eq 0 -and -not (Test-RedirectTarget $download.EffectiveUrl $policy)) {
@@ -150,6 +155,14 @@ foreach ($file in $entry.files) {
         }
         # A dropped, stalled or throttled connection: resume on a new one. Give up only when nothing arrives.
         if ($after -gt $have) { $stuck = 0 } else { $stuck++ }
+        # This line is slower than the floor: after three cut-but-progressing connections in a row, halve the floor
+        # (down to 64 KB/s) so the download stops reconnecting every minute.
+        if ($curlExit -eq 28 -and $after -gt $have) { $slowDrops++ } else { $slowDrops = 0 }
+        if ($slowDrops -ge 3 -and $floor -gt 65536) {
+            $floor = [int][Math]::Max(65536, $floor / 2)
+            $slowDrops = 0
+            Write-Host ("{0}: this connection is slow, so the speed floor is now {1:N0} KB/s." -f $file.saveAs, ($floor / 1KB))
+        }
         if ($stuck -ge $MaxStuckTries) {
             Write-Host "$($file.saveAs): no data arrived in $MaxStuckTries tries in a row (last curl exit $curlExit, HTTP $status). Check the internet connection, then run this command again to resume." -ForegroundColor Red
             if ($curlExit -eq 0) { exit 1 }

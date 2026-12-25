@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { SETTINGS_CHANGED, bridge, invoke, preview, type Brand, type CatalogMeta, type Progress, type Recipe, type Settings, type UpdateState } from './bridge';
 import { busyLabel, shellCopy } from './copy/shell';
-import { computeStepDone } from './lib/setupState';
+import { computeStepDone, copilotLinked, copilotStepDone, PC_CHECKED_KEY } from './lib/setupState';
 import catalogData from '../../recipes/catalog.json';
 import type { Page } from './types';
 import { Icon } from './components/Icon';
@@ -32,7 +32,9 @@ export default function App() {
   const [brand, setBrand] = useState<Brand>(FALLBACK_BRAND);
   const [page, setPage] = useState<Page>('welcome');
   const [settings, setSettings] = useState<Settings>({ modelsDir: '', routerPort: 9930, engineDir: '', theme: 'dark', updateChannel: 'stable', lastUpdateCheckAt: null, copilotConnected: false, modelModes: {}, keepInTray: true });
-  const [checkRan, setCheckRan] = useState(false);
+  const [checkRan, setCheckRan] = useState(() => { try { return localStorage.getItem(PC_CHECKED_KEY) === '1'; } catch { return false; } });
+  const [copilotLive, setCopilotLive] = useState<boolean | null>(null);
+  const copilotAskedAt = useRef(0);
   const [wingetInstalled, setWingetInstalled] = useState<Record<string, boolean>>({});
   const [enginePresent, setEnginePresent] = useState(false);
   const [catalogMeta, setCatalogMeta] = useState<CatalogMeta>({ source: 'bundled', updatedAt: null });
@@ -92,6 +94,11 @@ export default function App() {
     } catch { /* honest unknown */ }
     try { const e = await invoke<{ present: boolean }>('engine:status'); setEnginePresent(e.present); } catch { /* honest unknown */ }
     try { setCatalogMeta(await invoke<CatalogMeta>('catalog:meta')); } catch { /* honest unknown */ }
+    // Copilot's provider list (a Python read of its database): at most every 20 s, since this runs on every page change.
+    if (Date.now() - copilotAskedAt.current > 20_000) {
+      copilotAskedAt.current = Date.now();
+      try { setCopilotLive(copilotLinked(await invoke<unknown>('copilot-center:providers'))); } catch { setCopilotLive(null); }
+    }
   }, []);
 
   useEffect(() => {
@@ -117,15 +124,23 @@ export default function App() {
   useEffect(() => { if (!preview) refreshSetup(); }, [page, refreshSetup]);
   useEffect(() => { void refreshCustom(); }, [page, refreshCustom]);
 
+  const running = useRef(new Set<string>());
   const run = async (label: string, fn: () => Promise<unknown>, options?: { log?: boolean }) => {
+    // A double-click used to start the same script twice and clear the busy label early: the same action is ignored
+    // while it runs (a different one, started on purpose from inside an action, still runs).
+    if (running.current.has(label)) return;
+    running.current.add(label);
     setBusy(label);
     if (options?.log) setLogOpen(true);
     try { await fn(); }
     catch (err) { setLogs((x) => [...x.slice(-400), err instanceof Error ? err.message : String(err)]); }
-    finally { setBusy(''); }
+    finally { running.current.delete(label); setBusy((now) => (now === label ? '' : now)); }
   };
-  const downloaded = recipes.filter((r) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present));
-  const stepDone = computeStepDone({ preview, checkRan, wingetInstalled, enginePresent, modelsPresent: downloaded.length > 0, copilotConnected: settings.copilotConnected });
+  const downloaded = useMemo(() => recipes.filter((r) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present)), [recipes, fileState]);
+  const copilotDone = copilotStepDone(copilotLive, settings.copilotConnected);
+  const stepDone = useMemo(() => computeStepDone({ preview, checkRan, wingetInstalled, enginePresent, modelsPresent: downloaded.length > 0, copilotConnected: copilotDone }),
+    [checkRan, wingetInstalled, enginePresent, downloaded, copilotDone]);
+  const onChecked = useCallback(() => { setCheckRan(true); try { localStorage.setItem(PC_CHECKED_KEY, '1'); } catch { /* kept for this session only */ } }, []);
   // Once every setup step is really done, setup pages stop showing the progress strip.
   const setupComplete = SETUP_STEPS.every((s) => stepDone[s.id]);
   const showUpdateToast = updateState?.status === 'downloaded' && !toastDismissed;
@@ -141,7 +156,7 @@ export default function App() {
     customRecipes,
     go: setPage,
     openGuide: () => setGuideOpen(true),
-    onChecked: () => setCheckRan(true),
+    onChecked,
     recipes,
     downloaded,
     progress,
@@ -156,11 +171,16 @@ export default function App() {
       // Start from the saved settings, not this window's copy, which may predate an engine folder change.
       invoke<Settings>('settings:get')
         .then((fresh) => invoke<Settings>('settings:save', { ...fresh, copilotConnected: true }))
-        .then((saved) => { if (saved && typeof saved === 'object' && !('ok' in saved)) setSettings(saved as Settings); })
-        .catch(() => undefined);
+        .then((saved) => {
+          if (saved && typeof saved === 'object' && !('ok' in saved)) setSettings(saved as Settings);
+          else setLogs((x) => [...x.slice(-400), 'Could not save that Copilot is connected.']);
+        })
+        .catch((err) => setLogs((x) => [...x.slice(-400), `Could not save that Copilot is connected: ${err instanceof Error ? err.message : String(err)}`]));
+      copilotAskedAt.current = 0;
+      void refreshSetup();
     },
     stepDone,
-  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, refreshSetup, catalogMeta, stepDone]);
+  }), [brand, settings, busy, page, customRecipes, recipes, downloaded, progress, fileState, freeBytes, refreshFiles, refreshSetup, catalogMeta, stepDone, onChecked]);
 
   return (
     <ShellProvider value={shell}>

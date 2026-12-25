@@ -11,6 +11,7 @@ import { executeContained } from '../mxc/runtime.js';
 import { windowsCommand } from '../mxc/command-line.js';
 import { cleanupCopilotDirs, containerEnvironment, prepareCopilotDirs } from '../mxc/home.js';
 import { startFilterProxy } from '../mxc/filter-proxy.js';
+import { scriptEnv } from '../tools/system-tools.js';
 
 /** A local build needs no internet: the local proxy starts with no egress pins. */
 export function localProxyPins(): Record<string, readonly string[]> {
@@ -96,7 +97,8 @@ export async function runHostAsk(payload: AskPayload, routerBase: string, timeou
     let settled = false;
     let spawnError: string | undefined;
     const child = spawn(process.execPath, ['-e', ASK_SCRIPT], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      // No tokens or keys: the host script talks to the router and the broker only (scriptEnv drops *_TOKEN/*_KEY).
+      env: { ...scriptEnv(), ELECTRON_RUN_AS_NODE: '1' },
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });

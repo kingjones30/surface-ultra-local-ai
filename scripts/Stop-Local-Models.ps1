@@ -48,5 +48,10 @@ foreach ($k in $kids) {
     Wait-Process -Id $k.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
 }
 Wait-Process -Id $routerPid -Timeout 30 -ErrorAction SilentlyContinue
+if (Get-Process -Id $routerPid -ErrorAction SilentlyContinue) {
+    # Started elevated, or Windows refused: keep the PID file so a later Stop (as administrator) can still find it.
+    Write-Host "Could not stop the local model router (PID $routerPid). If it was started as administrator, run this from an administrator PowerShell." -ForegroundColor Red
+    exit 1
+}
 Remove-Item -LiteralPath $settings.PidPath -ErrorAction SilentlyContinue
 Write-Host "Stopped the local model router (PID $routerPid) and $($kids.Count) loaded model(s)."

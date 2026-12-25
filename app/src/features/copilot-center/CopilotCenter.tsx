@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { bridge, invoke, preview } from '../../bridge';
 import { Button } from '../../components/Button';
 import { Chip, EmptyState, SectionHeader } from '../../components/Card';
+import { Skeleton } from '../../components/Feedback';
 import { useShell } from '../shell';
 import { copilotCenterCopy as copy } from './copy';
 import type { DecoratedProvider } from '../../../electron/features/copilot-center/logic';
@@ -65,7 +66,7 @@ export function CopilotCenter() {
       const result = await invoke<{ ok: boolean; error?: string; reopened?: boolean }>('copilot-center:remove', id);
       setNotice(result.ok ? (result.reopened === false ? copy.reopenedFail : copy.removed) : (result.error ?? copy.closeFirst));
       await load();
-    } finally { setBusy(''); }
+    } catch (err) { setNotice(err instanceof Error ? err.message : String(err)); } finally { setBusy(''); }
   };
 
   const repairAll = () => shell.run('copilot', async () => {
@@ -81,15 +82,16 @@ export function CopilotCenter() {
       const result = await invoke<{ ok: boolean; error?: string; changed?: boolean; reopened?: boolean }>('copilot-center:mcp-add', id);
       setNotice(result.ok ? (result.reopened === false ? copy.reopenedFail : result.changed ? copy.added : copy.kept) : (result.error ?? copy.closeFirst));
       await load();
-    } finally { setBusy(''); }
+    } catch (err) { setNotice(err instanceof Error ? err.message : String(err)); } finally { setBusy(''); }
   };
 
   const install = async (id: string) => {
     setLog('');
     setBusy(`install:${id}`);
-    const result = await invoke<{ ok: boolean; error?: string }>('copilot-center:install', id);
-    if (!result.ok && result.error) setNotice(result.error);
-    setBusy('');
+    try {
+      const result = await invoke<{ ok: boolean; error?: string }>('copilot-center:install', id);
+      if (!result.ok && result.error) setNotice(result.error);
+    } catch (err) { setNotice(err instanceof Error ? err.message : String(err)); } finally { setBusy(''); }
   };
 
   if (preview) {
@@ -118,11 +120,12 @@ export function CopilotCenter() {
         </div>
       )}
       <div className="row">
-        <Button variant="primary" onClick={() => void repairAll()}>{copy.repairAll}</Button>
+        <Button variant="primary" disabled={!!busy || !!shell.busy} onClick={() => void repairAll()}>{copy.repairAll}</Button>
         <p className="fine muted">{copy.repairAllHelp}</p>
       </div>
       <h3 className="subhead">{copy.providers}</h3>
       {missing && <p className="muted">{copy.providersMissing}</p>}
+      {providers === null && !error && <div aria-busy="true"><Skeleton height={44} /><div style={{ height: 8 }} /><Skeleton height={44} /></div>}
       {providers && providers.length === 0 && !missing && !error && <p className="muted">{copy.providersEmpty}</p>}
       <div className="grid">
         {(providers ?? []).map((provider) => (
@@ -134,7 +137,7 @@ export function CopilotCenter() {
               <Chip tone={provider.recipeDownloaded ? 'ok' : 'muted'}>{!provider.knownRecipe ? copy.unknownRecipe : provider.recipeDownloaded ? copy.downloaded : copy.notDownloaded}</Chip>
               {provider.models.some((model) => model.vision) && <Chip>{copy.vision}</Chip>}
             </div>
-            <Button variant="danger" loading={busy === provider.id} onClick={() => void remove(provider.id)}>{copy.remove}</Button>
+            <Button variant="danger" loading={busy === provider.id} disabled={!!busy} onClick={() => void remove(provider.id)}>{copy.remove}</Button>
           </article>
         ))}
       </div>
@@ -155,8 +158,8 @@ export function CopilotCenter() {
               {server?.command && <p className="fine muted">{copy.command}: {server.command} {(server.args ?? []).join(' ')}</p>}
               {installCommand && <p className="fine">{copy.localNote} <span className="muted">{installCommand}</span></p>}
               <div className="row">
-                <Button variant="primary" loading={busy === id} onClick={() => void addTool(id)}>{copy.add}</Button>
-                {installCommand && <Button loading={busy === `install:${id}`} onClick={() => void install(id)}>{copy.install}</Button>}
+                <Button variant="primary" loading={busy === id} disabled={!!busy} onClick={() => void addTool(id)}>{copy.add}</Button>
+                {installCommand && <Button loading={busy === `install:${id}`} disabled={!!busy} onClick={() => void install(id)}>{copy.install}</Button>}
                 {busy === `install:${id}` && <Button onClick={() => void invoke('copilot-center:install-stop')}>{copy.stop}</Button>}
               </div>
               {added && <p className="fine muted">{copy.kept}</p>}

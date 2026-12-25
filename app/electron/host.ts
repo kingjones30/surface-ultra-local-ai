@@ -43,20 +43,36 @@ function installLimits(): FolderLimits {
   if (process.resourcesPath) installDirs.push(process.resourcesPath);
   return { installDirs };
 }
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+/** True while settings.json exists but cannot be read as JSON: the defaults are in use, and background saves (the
+ *  update check) must not write them over the user's file. A save the user asks for keeps a .bad copy first. */
+let settingsUnreadable = false;
 function loadSettings(): Settings {
   const defaults = defaultSettings();
-  try {
-    const merged = { ...defaults, ...JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')) };
-    const parsed = sanitizeSettings(merged, installLimits());
-    if (parsed.ok) return parsed.settings;
-    const fallback = sanitizeSettings({ ...merged, modelsDir: defaults.modelsDir, engineDir: defaults.engineDir }, installLimits());
-    return fallback.ok ? fallback.settings : defaults;
-  } catch { return defaults; }
+  let raw: string;
+  try { raw = fs.readFileSync(settingsFile(), 'utf8'); } catch { settingsUnreadable = false; return defaults; }
+  let stored: unknown;
+  try { stored = JSON.parse(raw); settingsUnreadable = false; } catch { settingsUnreadable = true; return defaults; }
+  const merged = { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
+  const parsed = sanitizeSettings(merged, installLimits());
+  if (parsed.ok) return parsed.settings;
+  const fallback = sanitizeSettings({ ...merged, modelsDir: defaults.modelsDir, engineDir: defaults.engineDir }, installLimits());
+  return fallback.ok ? fallback.settings : defaults;
 }
 function saveSettings(s: Settings) {
   const before = loadSettings();
-  fs.mkdirSync(app.getPath('userData'), { recursive: true });
-  fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(s, null, 2));
+  const file = settingsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (settingsUnreadable) {
+    // Keep what was there (a torn write or a hand edit) before replacing it.
+    try { fs.copyFileSync(file, `${file}.bad`); } catch { /* nothing to keep */ }
+    log(`settings.json could not be read; a copy was kept as settings.json.bad and the settings were saved again`);
+  }
+  // Temp file and rename: a crash mid-write leaves the old file, never half of a new one.
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  fs.renameSync(tmp, file);
+  settingsUnreadable = false;
   // The sign-in shortcut carries the engine, models folder and port; follow a change (signInStart.ts).
   if (signInValuesChanged(before, s)) refreshSignInStart();
 }
@@ -441,23 +457,27 @@ const WINGET = [
 let updateState: UpdateState = { currentVersion: app.getVersion(), channel: 'stable', lastCheckedAt: null, status: 'idle', availableVersion: null, percent: null, signed: null, publisherName: PUBLISHER_NAME, error: null };
 // Set once an update install has been started (Restart, or closing the app), so it starts only once.
 let updateInstallStarted = false;
-let ownSignatureChecked = false;
+/** The running app's own signature check, shared by every caller; an unknown answer (a PowerShell timeout) is not kept. */
+let ownSignature: Promise<boolean | null> | null = null;
 let pendingPublisher: string | null = null;
-async function signatureSubject(file: string): Promise<{ valid: boolean; subject: string | null }> {
-  if (!file || /[\0\r\n']/.test(file)) return { valid: false, subject: null };
+async function signatureSubject(file: string): Promise<{ valid: boolean; subject: string | null; known: boolean }> {
+  if (!file || /[\0\r\n']/.test(file)) return { valid: false, subject: null, known: true };
   try {
     const out = await exec('powershell.exe', ['-NoProfile', '-Command', `$s = Get-AuthenticodeSignature -FilePath '${file.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`], 15000);
     const line = out.trim().split(/\r?\n/).pop() ?? '';
     const [status, subject] = line.split('|');
-    return { valid: status === 'Valid', subject: subject || null };
-  } catch { return { valid: false, subject: null }; }
+    // No status at all means PowerShell timed out or failed: unknown, not unsigned.
+    return { valid: status === 'Valid', subject: subject || null, known: !!status?.trim() };
+  } catch { return { valid: false, subject: null, known: false }; }
 }
 async function ownSignatureSigned(): Promise<boolean | null> {
-  if (ownSignatureChecked) return updateState.signed;
-  ownSignatureChecked = true;
-  const sig = await signatureSubject(process.execPath);
-  if (!sig.valid) return false;
-  return publisherIsKingJones(sig.subject);
+  ownSignature ??= (async () => {
+    const sig = await signatureSubject(process.execPath);
+    if (!sig.known) { ownSignature = null; return null; }  // ask again next time
+    if (!sig.valid) return false;
+    return publisherIsKingJones(sig.subject);
+  })();
+  return ownSignature;
 }
 function sendUpdateState() { win?.webContents.send('update-status', updateState); }
 function updateSource(): string {
@@ -500,7 +520,8 @@ async function checkForUpdates(): Promise<UpdateState> {
   updateState = { ...updateState, status: 'checking', error: null };
   sendUpdateState();
   const checkedAt = new Date().toISOString();
-  const settings = loadSettings(); settings.lastUpdateCheckAt = checkedAt; saveSettings(settings);
+  const settings = loadSettings();
+  if (!settingsUnreadable) { settings.lastUpdateCheckAt = checkedAt; saveSettings(settings); }  // never over an unreadable file
   updateState = { ...updateState, lastCheckedAt: checkedAt };
   try { await autoUpdater.checkForUpdates(); } catch (e) { updateState = { ...updateState, status: 'error', error: updateFailure(e) }; }
   sendUpdateState();
@@ -533,7 +554,8 @@ autoUpdater.on('update-downloaded', (info) => {
       sendUpdateState();
       return;
     }
-    const signingOn = updateState.signed === true;
+    // Only an app known to be unsigned (a local build) skips the publisher check; unknown keeps it.
+    const signingOn = updateState.signed !== false;
     let publisher: string | null = null;
     if (signingOn) {
       const file = info.downloadedFile;
@@ -579,7 +601,7 @@ function readyUpdate(): { ok: true } | { ok: false; error: string } {
   return acceptUpdate({
     currentVersion: app.getVersion(),
     nextVersion: updateState.availableVersion,
-    signingOn: updateState.signed === true,
+    signingOn: updateState.signed !== false,
     publisherSubject: pendingPublisher,
   });
 }
@@ -616,9 +638,21 @@ async function systemInfo() {
   try { const st = await fs.promises.statfs(path.parse(s.modelsDir).root); freeBytes = st.bavail * st.bsize; } catch { freeBytes = null; }
   return { arch: process.arch, osArch: os.arch(), gpuName: parts[0] || null, driver: parts[1] || null, gpuMem: parts[2] || null, totalMemGB: Math.round(os.totalmem() / 1e9 * 10) / 10, freeMemGB: Math.round(os.freemem() / 1e9 * 10) / 10, freeDiskGB: freeBytes === null ? null : Math.round(freeBytes / 1e9 * 10) / 10, modelsDir: s.modelsDir };
 }
-async function wingetStatus() {
-  const out = await Promise.all(WINGET.map(async (w) => { const r = await exec('winget', ['list', '--id', w.id, '-e'], 60000); return { ...w, installed: r.includes(w.id) }; }));
-  return out;
+/** One `winget list` round at a time, kept for a minute: the page asks on every navigation, and each round starts
+ *  four winget processes. An install clears it. */
+type WingetRow = (typeof WINGET)[number] & { installed: boolean };
+let wingetCache: { at: number; rows: Promise<WingetRow[]> } | null = null;
+function wingetStatus(): Promise<WingetRow[]> {
+  if (wingetCache && Date.now() - wingetCache.at < 60_000) return wingetCache.rows;
+  // The agreement flags keep winget from waiting on the store's terms prompt on a fresh PC (no window to answer it).
+  const rows = Promise.all(WINGET.map(async (w) => {
+    const r = await exec('winget', ['list', '--id', w.id, '-e', '--accept-source-agreements', '--disable-interactivity'], 60000);
+    return { ...w, installed: r.includes(w.id) };
+  }));
+  const entry = { at: Date.now(), rows };
+  wingetCache = entry;
+  rows.catch(() => { if (wingetCache === entry) wingetCache = null; });
+  return rows;
 }
 function wingetInstall(id: unknown) {
   if (!wingetIdAllowed(id)) return Promise.resolve(1);
@@ -628,7 +662,7 @@ function wingetInstall(id: unknown) {
   return new Promise<number>((resolve) => {
     const c = spawn(toolPath('winget'), ['install', '--id', id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements'], { windowsHide: false, cwd: safeCwd(), env: childEnv() as NodeJS.ProcessEnv });
     rememberPid(key, c.pid);
-    const finish = (code: number) => { forgetPid(key, c.pid); resolve(code); };
+    const finish = (code: number) => { forgetPid(key, c.pid); wingetCache = null; resolve(code); };
     c.stdout?.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     c.stderr?.on('data', (d) => String(d).split(/\r?\n/).forEach((l) => l && log(l)));
     c.on('error', (e) => { log(String(e)); finish(1); });
@@ -957,8 +991,13 @@ async function copilotOpen() {
     let st: fs.Stats;
     try { st = fs.lstatSync(exe); } catch { continue; }
     if (st.isSymbolicLink() || !st.isFile()) continue;
-    const child = spawn(exe, [], { detached: true, windowsHide: false, stdio: 'ignore' });
-    child.unref();
+    // Without an 'error' listener a blocked start (Smart App Control, antivirus) crashes the main process.
+    const started = await new Promise<string | null>((resolve) => {
+      const child = spawn(exe, [], { detached: true, windowsHide: false, stdio: 'ignore' });
+      child.once('error', (e) => resolve(e.message));
+      child.once('spawn', () => { child.unref(); resolve(null); });
+    });
+    if (started) { log(`Could not open GitHub Copilot: ${started}`); return { ok: false, error: `Windows did not start GitHub Copilot: ${started}` }; }
     return { ok: true };
   }
   await exec('powershell.exe', ['-NoProfile', '-Command', "Start-Process 'shell:AppsFolder' -ErrorAction SilentlyContinue"], 15000);

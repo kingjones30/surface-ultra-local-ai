@@ -18,6 +18,7 @@ import { openAiTools } from './agentTools.js';
 import { buildAgentSystem, buildAgentUser } from './agentPrompt.js';
 import { builderContext, fitsTogether, needAt, unloadModel } from './modelSwap.js';
 import { localProxyPins } from './ask.js';
+import { scriptEnv } from '../tools/system-tools.js';
 
 /** b12974 per-request reasoning controls (tools/server/server-common.cpp ~1625-1690). */
 export const AGENT_THINKING_BUDGET_TOKENS = 1024;
@@ -113,7 +114,8 @@ async function runHostScript(input: AgentScriptInput, timeoutMs: number): Promis
     let timedOut = false;
     let settled = false;
     const child = spawn(process.execPath, ['-e', AGENT_SCRIPT], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      // No tokens or keys: the host script talks to the router and the broker only (scriptEnv drops *_TOKEN/*_KEY).
+      env: { ...scriptEnv(), ELECTRON_RUN_AS_NODE: '1' },
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });

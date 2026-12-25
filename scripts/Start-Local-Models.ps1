@@ -154,7 +154,7 @@ foreach ($id in $alwaysIds) {
         try {
             $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
             if (Test-Path -LiteralPath $smi) {
-                $freeMiB = & $smi --query-gpu=memory.free --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+                $freeMiB = Invoke-Native { & $smi --query-gpu=memory.free --format=csv,noheader,nounits } -DropErrors | Select-Object -First 1
                 $freeGB = ([double]$freeMiB) * 1048576 / 1e9
             }
         } catch { $freeGB = $null }
