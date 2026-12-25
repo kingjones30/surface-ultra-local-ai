@@ -69,6 +69,8 @@ export const chatCopy = {
   hudPrompt: 'Prompt',
   hudTokens: 'Tokens',
   hudDraft: 'Drafts',
+  hudCache: 'Cache',
+  hudCacheHint: 'Prompt tokens the router reused from the previous turn instead of reading them again.',
   hudEmpty: 'Speed shows here after the model reports timings.',
   perSecond: 'tokens per second',
   you: 'You',

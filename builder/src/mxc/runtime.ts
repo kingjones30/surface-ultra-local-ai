@@ -103,7 +103,15 @@ export function findCopilotCli(
       // Fall through to PATH.
     }
   }
-  return findOnPath('copilot', env, exists, isCopilotShimDir);
+  // Only a real executable: an npm global install's copilot.cmd cannot be started without a shell (Node refuses .cmd
+  // and .bat there), and that failure used to burn every attempt with an unrecognised error. With only the .cmd on
+  // PATH the CLI counts as not found, and the message points at Essentials, which installs the standalone CLI.
+  const found = findOnPath('copilot', env, exists, isCopilotShimDir);
+  if (found && process.platform === 'win32' && !/\.(exe|com)$/i.test(found)) {
+    const exts = (env.PATHEXT ?? '.EXE').split(';').filter((ext) => /^\.(exe|com)$/i.test(ext));
+    return findOnPath('copilot', { ...env, PATHEXT: exts.join(';') || '.EXE' }, exists, isCopilotShimDir);
+  }
+  return found;
 }
 
 // The SDK's tool and temp policies are not asked for: buildIsolationPolicy grants neither (the agent has no shell,
@@ -164,7 +172,8 @@ export function containerRefused(err: unknown): boolean {
   return err instanceof Error && /CreateProcessSecurityEnvironment/i.test(err.message);
 }
 
-type ContainerSpawn = (request: ContainerRequest) => Promise<{ dispose(): void; wait(): Promise<unknown> }>;
+/** The SDK's own spawn type, so an SDK upgrade that changes it fails typecheck instead of failing at run time. */
+type ContainerSpawn = typeof spawnContainer;
 
 /**
  * Deny rules Windows refuses on this PC, found once per build: each deny is tried on its own around a command that
@@ -176,7 +185,7 @@ let refusedDenyCache: string[] | undefined;
 export async function findRefusedDenies(
   denied: readonly string[],
   agentDir: string,
-  spawn: ContainerSpawn = spawnContainer as unknown as ContainerSpawn,
+  spawn: ContainerSpawn = spawnContainer,
 ): Promise<string[]> {
   const probe = process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32', 'whoami.exe') : 'whoami.exe';
   const refused: string[] = [];
@@ -203,7 +212,7 @@ export function resetRefusedDenies(): void {
   refusedDenyCache = undefined;
 }
 
-export async function executeContained(input: ContainedCommand, spawn: ContainerSpawn = spawnContainer as unknown as ContainerSpawn): Promise<ContainedOutput> {
+export async function executeContained(input: ContainedCommand, spawn: ContainerSpawn = spawnContainer): Promise<ContainedOutput> {
   const support = readPlatformSupport();
   if (!support.isSupported) {
     throw new Error(support.reason || 'MXC is not supported on this host');
@@ -258,14 +267,14 @@ export async function executeContained(input: ContainedCommand, spawn: Container
   let proc: Awaited<ReturnType<typeof spawnContainer>>;
   try {
     try {
-      proc = await spawn(requestFor(isolation)) as Awaited<ReturnType<typeof spawnContainer>>;
+      proc = await spawn(requestFor(isolation));
     } catch (err) {
       // Once per build: find the deny rules this Windows refuses, leave them out, and try once more.
       if (!containerRefused(err) || refusedDenyCache !== undefined) throw err;
       refusedDenyCache = await findRefusedDenies(isolation.filesystem.deniedPaths ?? [], agentDir, spawn);
       if (refusedDenyCache.length === 0) throw err;
       isolation = withoutDenies(isolation, refusedDenyCache);
-      proc = await spawn(requestFor(isolation)) as Awaited<ReturnType<typeof spawnContainer>>;
+      proc = await spawn(requestFor(isolation));
     }
   } catch (err) {
     if (ownedProxy) await proxy.close();

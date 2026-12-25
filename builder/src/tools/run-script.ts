@@ -59,6 +59,16 @@ function killTree(pid: number): void {
   killer.on('error', () => undefined);
 }
 
+/** Every script this process is running now, so a tool call cut off by a timeout can be stopped with its tree. */
+const activeScripts = new Set<number>();
+
+/** Stops every running script's process tree. Returns how many were stopped. */
+export function killActiveScripts(): number {
+  const pids = [...activeScripts];
+  for (const pid of pids) killTree(pid);
+  return pids.length;
+}
+
 export function runProcess(command: string, args: string[], timeoutMs: number, quote: 'windows' | 'powershell' = 'windows'): Promise<ScriptResult> {
   const cwd = fs.existsSync(loadSettings().repoRoot) ? loadSettings().repoRoot : process.cwd();
   return new Promise((resolve) => {
@@ -99,9 +109,11 @@ export function runProcess(command: string, args: string[], timeoutMs: number, q
     let fallback: ReturnType<typeof setTimeout> | undefined;
     const stdoutNow = () => decodePowershell(Buffer.concat(out));
     const stderrNow = () => decodePowershell(Buffer.concat(err));
+    if (typeof child.pid === 'number') activeScripts.add(child.pid);
     const settle = (result: ScriptResult) => {
       if (settled) return;
       settled = true;
+      if (typeof child.pid === 'number') activeScripts.delete(child.pid);
       if (timer) clearTimeout(timer);
       if (fallback) clearTimeout(fallback);
       resolve(result);

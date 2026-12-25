@@ -79,15 +79,22 @@ function clip(text: string, n: number): string {
   return oneLine.length > n ? `${oneLine.slice(0, n)}…` : oneLine;
 }
 
-function gatePassed(text: string): boolean {
-  try {
-    const value = JSON.parse(text) as { pass?: unknown; report?: { pass?: unknown } };
-    if (typeof value.pass === 'boolean') return value.pass;
-    if (value.report && typeof value.report === 'object' && typeof (value.report as { pass?: unknown }).pass === 'boolean') {
-      return (value.report as { pass: boolean }).pass;
-    }
-  } catch { /* not a gate report */ }
-  return false;
+/**
+ * A run_gates answer counts as the build passing only for the recipe being built, with every gate that was failing
+ * run again and passed. Checking another recipe, or only a subset such as gates:["files"], used to end the loop as
+ * "pass" and waste the attempt (the harness measure still failed it).
+ */
+export function gatePassed(text: string, recipeId: string, failing: readonly string[] = []): boolean {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return false; }
+  if (!value || typeof value !== 'object') return false;
+  const top = value as { pass?: unknown; recipe?: unknown; gates?: unknown; report?: unknown };
+  const report = (top.report && typeof top.report === 'object' ? top.report : top) as { pass?: unknown; recipe?: unknown; gates?: unknown };
+  if (report.pass !== true) return false;
+  if (typeof report.recipe === 'string' && report.recipe !== recipeId) return false;
+  if (failing.length === 0) return true;
+  const gates = Array.isArray(report.gates) ? report.gates as { id?: unknown; status?: unknown }[] : [];
+  return failing.every((id) => gates.some((g) => g && g.id === id && g.status === 'pass'));
 }
 
 export interface AgentLoopRequest {
@@ -95,6 +102,8 @@ export interface AgentLoopRequest {
   tools: OpenAiFunctionTool[];
   toolNames: readonly string[];
   recipeId: string;
+  /** Gate ids that were failing when the attempt started: a pass must cover them all. */
+  failingGates?: readonly string[];
   firstUser: string;
   maxTurns: number;
   deadlineMs: number;
@@ -188,7 +197,7 @@ export async function runAgentLoop(req: AgentLoopRequest): Promise<AgentLoopOutc
         result = { ok: false, text: `${call.name} threw: ${clip(err instanceof Error ? err.message : String(err), 160)}` };
       }
       messages.push({ role: 'tool', content: result.text, tool_call_id: call.id, name: call.name });
-      if (call.name === 'run_gates' && result.ok && gatePassed(result.text)) {
+      if (call.name === 'run_gates' && result.ok && gatePassed(result.text, req.recipeId, req.failingGates)) {
         outcome.stop = 'pass';
         outcome.summary = `Gates passed for ${req.recipeId}.`;
         if (turnWellFormed) outcome.wellFormedTurns += 1;

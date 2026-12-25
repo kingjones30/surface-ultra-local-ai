@@ -238,6 +238,14 @@ export function modelPhase(input: { routerOk: boolean; listed: boolean; status: 
   return 'other';
 }
 
+/** Load a model when it is picked: only in the app, with the router up, for a listed model that is not already
+ *  loaded or loading (the Dashboard's load then decides about iced and always-on models). */
+export function shouldPreload(input: { live: boolean; id: string; routerOk: boolean; listed: boolean; status: string | null }): boolean {
+  if (!input.live || !input.id || !input.routerOk || !input.listed) return false;
+  const status = input.status?.toLowerCase() ?? null;
+  return status !== 'loaded' && status !== 'loading';
+}
+
 export function parseTimings(raw: unknown): Timings | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
@@ -249,6 +257,8 @@ export function parseTimings(raw: unknown): Timings | null {
     promptTokens: num(record.prompt_n),
     draftN: num(record.draft_n),
     draftAccepted: num(record.draft_n_accepted),
+    // llama.cpp: prompt_n is what it processed this turn, cache_n what it reused from the previous one.
+    cachedTokens: num(record.cache_n),
   };
   if (Object.values(timings).every((value) => value === null)) return null;
   return timings;
@@ -265,6 +275,7 @@ export function mergeTimings(prev: Timings | null, next: Timings | null): Timing
     promptTokens: pick(prev.promptTokens, next.promptTokens),
     draftN: pick(prev.draftN, next.draftN),
     draftAccepted: pick(prev.draftAccepted, next.draftAccepted),
+    cachedTokens: pick(prev.cachedTokens ?? null, next.cachedTokens ?? null),
   };
 }
 
@@ -368,9 +379,11 @@ export function hudText(timings: Timings | null): {
   prompt: string;
   tokens: string;
   drafts: string | null;
+  /** Prompt cache reuse, e.g. "1,840 of 1,862 reused (99%)"; null when the router did not report it. */
+  cache: string | null;
   empty: boolean;
 } {
-  if (!timings) return { generation: '—', prompt: '—', tokens: '—', drafts: null, empty: true };
+  if (!timings) return { generation: '—', prompt: '—', tokens: '—', drafts: null, cache: null, empty: true };
   const generation = timings.predictedPerSecond === null ? '—' : `${formatMeasure(timings.predictedPerSecond)} tok/s`;
   const prompt = timings.promptPerSecond === null ? '—' : `${formatMeasure(timings.promptPerSecond)} tok/s`;
   const promptTokens = timings.promptTokens === null ? null : `${formatCount(timings.promptTokens)} prompt`;
@@ -379,8 +392,14 @@ export function hudText(timings: Timings | null): {
   const drafts = timings.draftN === null
     ? null
     : `${timings.draftAccepted === null ? '—' : formatCount(timings.draftAccepted)} accepted of ${formatCount(timings.draftN)} drafted`;
-  const empty = generation === '—' && prompt === '—' && tokens === '—' && drafts === null;
-  return { generation, prompt, tokens, drafts, empty };
+  const cached = timings.cachedTokens ?? null;
+  let cache: string | null = null;
+  if (cached !== null) {
+    const total = cached + (timings.promptTokens ?? 0);
+    cache = total > 0 ? `${formatCount(cached)} of ${formatCount(total)} reused (${Math.round((cached / total) * 100)}%)` : null;
+  }
+  const empty = generation === '—' && prompt === '—' && tokens === '—' && drafts === null && cache === null;
+  return { generation, prompt, tokens, drafts, cache, empty };
 }
 
 export function formatRouterHttpError(status: number, body: string): string {

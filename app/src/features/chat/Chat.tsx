@@ -28,6 +28,7 @@ import {
   presetDefaults,
   reduceChatStream,
   routerModelLabels,
+  shouldPreload,
   showNoModelsNotice,
   titleFromMessage,
   type ModelSnapshot,
@@ -466,6 +467,14 @@ export function ChatScreen({
     dirty.current = true;
     applyFields(nextSettings);
     commit({ ...chat, modelId: id || null, settings: nextSettings, updatedAt: new Date().toISOString() }, true);
+    // Start loading it now, not on the first send, so the swap overlaps the typing. This is the Dashboard's load: it
+    // keeps always-on models, refuses an iced one and frees the services' memory when needed. The 1 s router poll
+    // shows the Loading state; a refusal shows as the banner while this model is still the one picked.
+    if (shouldPreload({ live, id, routerOk: router?.ok === true, listed: !!nextListed, status: nextListed?.status ?? null })) {
+      void invoke<{ ok: boolean; detail: string }>('dashboard:load', id)
+        .then((result) => { if (!result.ok && preferredModelRef.current === id) setBanner(result.detail); })
+        .catch(() => undefined);
+    }
   }
 
   async function openSaved(id: string, options?: { skipLeave?: boolean }) {
@@ -636,6 +645,7 @@ export function ChatScreen({
           <span>{chatCopy.hudGen} <b aria-label={hud.generation === '—' ? undefined : `${hud.generation} ${chatCopy.perSecond}`}>{hud.generation}</b></span>
           <span>{chatCopy.hudPrompt} <b>{hud.prompt}</b></span>
           <span>{chatCopy.hudTokens} <b>{hud.tokens}</b></span>
+          {hud.cache && <span title={chatCopy.hudCacheHint}>{chatCopy.hudCache} <b>{hud.cache}</b></span>}
           {hud.drafts && <span>{chatCopy.hudDraft} <b>{hud.drafts}</b></span>}
           {hud.empty && <span className="studio-quiet">{chatCopy.hudEmpty}</span>}
         </div>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -27,6 +28,15 @@ def _driver_version() -> str:
         return "unknown"
 
 
+def _replace_bytes(path, data: bytes) -> None:
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def compile_cached(key: str, make_onnx: Callable[[], bytes], log=print) -> bytes:
     """`key` names the artefact (e.g. 'bge-reranker-v2-m3_T256_L0-12'); the ONNX bytes' hash guards against stale files."""
     if not _CACHE_KEY.fullmatch(key):
@@ -39,8 +49,10 @@ def compile_cached(key: str, make_onnx: Callable[[], bytes], log=print) -> bytes
         return blob.read_bytes()
     t0 = time.perf_counter()
     loadable = compile_loadable(onnx_bytes)
-    blob.write_bytes(loadable)
-    meta.write_text(json.dumps({"tag": tag, "compile_s": round(time.perf_counter() - t0, 1), "bytes": len(loadable)}))
+    # Temp file and replace: another process (a second services start, a build script) reading the cache never sees a
+    # half-written loadable, and a crash mid-write leaves the old file or none.
+    _replace_bytes(blob, loadable)
+    _replace_bytes(meta, json.dumps({"tag": tag, "compile_s": round(time.perf_counter() - t0, 1), "bytes": len(loadable)}).encode())
     log(f"  compiled {key} in {time.perf_counter() - t0:.1f}s ({len(loadable) / 1e6:.0f} MB)")
     return loadable
 

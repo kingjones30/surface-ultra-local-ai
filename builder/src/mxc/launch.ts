@@ -20,7 +20,9 @@ export const COPILOT_LAUNCHER = [
   "const child=spawn(s.exe,s.args,{env:env,windowsHide:true,stdio:['ignore','pipe','pipe']});",
   'let code=1; let streams=0; let exited=false;',
   'const fin=()=>{if(exited && streams>=2)process.exit(code)};',
-  "child.on('exit',(c)=>{code=c===null?1:c; exited=true; fin()});",
+  // A helper Copilot started (an MCP server, a shell tool) can inherit its pipes and keep them open after Copilot
+  // exits: give the output 1.5 s to drain after the exit, then leave, instead of waiting out the whole MXC timeout.
+  "child.on('exit',(c)=>{code=c===null?1:c; exited=true; fin(); setTimeout(()=>process.exit(code),1500).unref()});",
   "const pump=(from,to)=>{if(!from){streams++; fin(); return} let n=0; from.on('data',(c)=>{n+=c.length; if(n<=2000000)to.write(c)}); from.on('end',()=>{streams++; fin()}); from.on('error',()=>{streams++; fin()})};",
   'pump(child.stdout,process.stdout);',
   'pump(child.stderr,process.stderr);',
