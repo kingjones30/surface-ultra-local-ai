@@ -5,6 +5,7 @@ import io
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -40,9 +41,13 @@ raw, _, t = post_json("/v1/rerank", {"query": "What do pandas eat?", "documents"
 res = json.loads(raw)["results"]
 print(f"rerank: order={[r['index'] for r in res]}, scores={[round(r['relevance_score'], 4) for r in res]}, {t:.2f}s")
 
-# 3. TTS -> ASR round trip
-text = "Local speech services are running on the CPU. The quick brown fox jumps over the lazy dog."
-wav, ctype, t_tts = post_json("/v1/audio/speech", {"input": text, "voice": "af_heart"})
+# 3. TTS -> ASR round trip. Supertonic's F1 first (the NPU install's voice), then Kokoro's af_heart (the CPU install's),
+# like scripts\Test-AI-Services.ps1: asking for af_heart alone answers 503 on an NPU install, which has no Kokoro.
+text = "Local speech services are running. The quick brown fox jumps over the lazy dog."
+try:
+    wav, ctype, t_tts = post_json("/v1/audio/speech", {"input": text, "voice": "F1"})
+except urllib.error.HTTPError:
+    wav, ctype, t_tts = post_json("/v1/audio/speech", {"input": text, "voice": "af_heart"})
 import soundfile as sf  # noqa: E402
 audio, sr = sf.read(io.BytesIO(wav))
 print(f"tts: {ctype}, {len(audio) / sr:.2f}s of audio at {sr} Hz in {t_tts:.2f}s (real-time factor {t_tts / (len(audio) / sr):.2f})")
