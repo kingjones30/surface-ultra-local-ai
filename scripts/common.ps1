@@ -516,7 +516,9 @@ function Get-GpuMemoryBudget($Settings) {
     $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
     if (-not (Test-Path -LiteralPath $smi)) { return $null }
     $out = $null
-    try { $out = & $smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1 } catch { return $null }
+    # Invoke-Native: under Windows PowerShell 5.1 any stderr line from a native program throws when the caller set
+    # ErrorActionPreference Stop, and the catch then turned auto-fit off.
+    try { $out = Invoke-Native { & $smi --query-gpu=memory.total --format=csv,noheader,nounits } -DropErrors | Select-Object -First 1 } catch { return $null }
     $mib = ConvertTo-InvariantDouble ([string]$out).Trim()
     if ($null -eq $mib -or $mib -le 0) { return $null }
     try { $os = [double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1e9 } catch { return $null }

@@ -118,7 +118,7 @@ export function Sidebar({ page, go, done, router, preview, openGuide, openLogs }
         <button type="button" className="side-search" onClick={openPalette} aria-label={shellCopy.search}
           onMouseEnter={(e) => showTip(`${shellCopy.search} (Ctrl K)`, e.currentTarget)} onMouseLeave={() => setTip(null)}>
           <Icon name="search" size={15} />
-          <span className="side-search-label">{shellCopy.search}…</span>
+          <span className="side-search-label">{shellCopy.searchShort}…</span>
           <kbd>Ctrl K</kbd>
         </button>
         <button type="button" className="side-fold" onClick={() => setCollapsed((v) => !v)}

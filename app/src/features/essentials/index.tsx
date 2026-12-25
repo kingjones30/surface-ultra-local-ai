@@ -5,7 +5,7 @@ import type { FeatureModule } from '../types';
 
 export function EssentialsFeature() {
   const shell = useShell();
-  return <Essentials run={shell.run} busy={shell.busy} go={() => shell.go('engine')} />;
+  return <Essentials run={shell.run} busy={shell.busy} go={() => shell.go('engine')} onInstalled={() => { void shell.refreshSetup(); }} />;
 }
 
 export const feature: FeatureModule = {

@@ -13,6 +13,8 @@ export const shellCopy = {
     system: 'System',
   },
   search: 'Search or jump to',
+  /** The sidebar button's visible text: the full phrase (above) is its label and tooltip. */
+  searchShort: 'Search',
   collapse: 'Collapse sidebar',
   expand: 'Expand sidebar',
   setupProgress: (done: number, total: number) => `${done} of ${total} done`,

@@ -15,6 +15,21 @@ describe('contained scripts', () => {
     expect(() => new vm.Script(AGENT_SCRIPT, { filename: 'agent-script.js' })).not.toThrow();
     expect(() => new vm.Script(ASK_SCRIPT, { filename: 'ask-script.js' })).not.toThrow();
   });
+
+  it('bounds a tool call by the run deadline, not a 60 s idle timeout (a gate run or model load sends nothing for minutes)', () => {
+    const call = AGENT_SCRIPT.split('\n').find((line) => line.includes("'tools/call'")) ?? '';
+    expect(call).toContain('deadline-Date.now()');
+    expect(AGENT_SCRIPT).toContain('timeoutMs||60000');
+  });
+
+  it('starts the host scripts without the tokens and keys in the builder environment', async () => {
+    const fs = await import('node:fs');
+    for (const file of ['src/local-agent/agentRun.ts', 'src/local-agent/ask.ts']) {
+      const text = fs.readFileSync(file, 'utf8');
+      expect(text).toContain("env: { ...scriptEnv(), ELECTRON_RUN_AS_NODE: '1' }");
+      expect(text).not.toContain('...process.env, ELECTRON_RUN_AS_NODE');
+    }
+  });
 });
 
 describe('agentOutcome', () => {

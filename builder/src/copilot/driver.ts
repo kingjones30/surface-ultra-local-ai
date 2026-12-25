@@ -217,6 +217,7 @@ export async function runCopilot(request: CopilotRunRequest): Promise<CopilotRun
       settled = true;
       clearTimeout(timer);
       if (drain) clearTimeout(drain);
+      if (giveUp) clearTimeout(giveUp);
       const error = spawnError;
       resolve({
         commandLine: prepared.commandLine,
@@ -228,9 +229,18 @@ export async function runCopilot(request: CopilotRunRequest): Promise<CopilotRun
         error,
       });
     };
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
       stopProcess(child);
+      // If taskkill could not stop it (access denied, or taskkill itself failed) neither 'exit' nor 'close' comes:
+      // settle anyway so the build moves on within its budget, as runProcess does.
+      giveUp = setTimeout(() => {
+        finish(null);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 5000);
+      giveUp.unref?.();
     }, request.timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => {
       if (stdout.length < STDOUT_CAP) stdout += chunk.toString('utf8');

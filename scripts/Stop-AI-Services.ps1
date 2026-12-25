@@ -29,5 +29,10 @@ if (-not $ours) {
 }
 Stop-Process -Id $servicesPid -Force -ErrorAction SilentlyContinue
 Wait-Process -Id $servicesPid -Timeout 30 -ErrorAction SilentlyContinue
+if (Get-Process -Id $servicesPid -ErrorAction SilentlyContinue) {
+    # Started elevated, or Windows refused: keep the PID file so a later Stop (as administrator) can still find it.
+    Write-Host "Could not stop the AI services (PID $servicesPid). If they were started as administrator, run this from an administrator PowerShell." -ForegroundColor Red
+    exit 1
+}
 Remove-Item -LiteralPath $settings.ServicesPidPath -ErrorAction SilentlyContinue
 Write-Host "Stopped the AI services (PID $servicesPid)."

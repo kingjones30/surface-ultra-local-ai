@@ -163,13 +163,13 @@ a{color:var(--accent-text)}
 .row{display:flex;gap:8px;align-items:center;margin:16px 0;flex-wrap:wrap}.row.wrap{flex-wrap:wrap}
 
 /* ── surfaces ──────────────────────────────────────────────────────────── */
-.card{position:relative;border-radius:var(--radius);padding:20px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow-sm)}
+.card{position:relative;min-width:0;overflow-wrap:anywhere;border-radius:var(--radius);padding:20px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow-sm)}
 .card p{font-size:13.5px}
 .card.wide{grid-column:1/-1;margin:16px 0}
 .card.hoverable{transition:border-color var(--dur) var(--ease-out),box-shadow var(--dur) var(--ease-out)}
 .card.hoverable:hover{border-color:var(--border-strong);box-shadow:var(--shadow)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin:16px 0}
-.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:500}
+.chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;overflow-wrap:anywhere;border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:500}
 .chip-ok{color:var(--ok);background:var(--ok-soft);border-color:transparent} .chip-warn{color:var(--warn);background:var(--warn-soft);border-color:transparent} .chip-muted{color:var(--muted)}
 .chip-hot{color:var(--accent-text);background:var(--accent-soft);border-color:transparent}
 .chip-row{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
@@ -208,6 +208,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 .field,.field-label input,.field-label select,.field-label textarea{background:var(--surface);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--radius-sm);padding:8px 11px;font:inherit;font-size:13.5px;width:100%}
 .field-label{display:flex;flex-direction:column;gap:7px;font-weight:500;color:var(--text-2);font-size:13.5px}
 .switch{width:36px;height:20px;border-radius:999px;border:0;background:var(--surface-3);padding:2px;display:inline-flex;align-items:center;transition:background var(--dur) var(--ease-out)}
+.switch:not(.on){box-shadow:inset 0 0 0 1px var(--border-strong)}  /* off switch visible in the light theme */
 .switch.on{background:var(--accent)}
 .switch-knob{width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform var(--dur) var(--ease-out)}
 .switch.on .switch-knob{transform:translateX(16px)}
@@ -233,7 +234,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 
 /* ── stepper (setup pages) ─────────────────────────────────────────────── */
 .stepper{display:flex;align-items:center;list-style:none;margin:0 0 28px;padding:6px;gap:4px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
-.step{flex:1;min-width:0}
+.step{flex:1 1 auto;min-width:0}  /* widths follow the labels, so a long one is not cut while a short one has room */
 .step-btn{display:flex;align-items:center;gap:9px;width:100%;background:none;border:0;padding:7px 10px;border-radius:8px;color:var(--muted);text-align:left;transition:background var(--dur-fast),color var(--dur-fast)}
 .step-btn:hover{background:var(--surface-2);color:var(--text)}
 .step-dot{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--n-600);font-weight:600;font-size:11.5px;flex:none}
@@ -494,6 +495,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--border-f
 @media (max-height:680px){.side-foot{padding:6px 12px 8px;gap:4px}.router-pill{padding:5px 10px}.router-label{display:none}.side-tools{display:none}
   .nav-list{margin-top:0}.group-sub{display:none}.group.setup-pending{margin:0 0 4px}}
 @media (max-width:1180px){.essentials-grid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:1120px){.step-btn{gap:6px;padding:7px 6px}.step-dot{width:20px;height:20px}.stepper{gap:2px}.step-line{width:8px}}  /* tighter steps so labels still fit */
 @media (max-width:980px){.steps-grid,.option-grid,.two-col{grid-template-columns:1fr}.step-label{display:none}.main-inner{padding:24px 24px 48px}}
 @media (max-width:760px){
   .side{width:var(--side-w-collapsed)}

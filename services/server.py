@@ -54,6 +54,7 @@ import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from tokenizers import Tokenizer
 
@@ -250,7 +251,9 @@ def embed_texts(texts: list[str], model: str | None = None, input_type: str = "d
     CPU model when one exists (Qwen3). Returns (vectors, backend, model)."""
     instruction = instruction or DEFAULT_QUERY_INSTRUCTION
     npu = NPU.get()
-    if npu is not None and npu.embedders:
+    # The CPU model asked for by name runs on the CPU when the NPU build has no copy of it (the default build): the
+    # 503 below tells clients to send exactly that name while the NPU is down, and it must still work once it is up.
+    if npu is not None and npu.embedders and not (model == CPU_EMBED_MODEL and model not in npu.embedders):
         model = model or npu.default_embedder
         emb = npu.embedders.get(model)
         if emb is None:
@@ -714,6 +717,11 @@ async def transcriptions(file: UploadFile = File(...), model: str | None = Form(
         raise HTTPException(400, "unknown model")
     # The filename is never used as a path. The bytes stay in memory and the spool is closed.
     raw = await _read_upload(file, MAX_AUDIO_BYTES)
+    # Decoding and recognition take seconds to minutes: off the event loop, so /health and other requests still answer.
+    return await run_in_threadpool(_transcribe_upload, raw, model, response_format)
+
+
+def _transcribe_upload(raw: bytes, model: str | None, response_format: str):
     try:
         # The header first: a small compressed upload can decode to hours of audio.
         info = sf.info(io.BytesIO(raw))
@@ -825,24 +833,30 @@ if __name__ == "__main__":
     if IDLE_UNLOAD_SECONDS > 0:
         threading.Thread(target=_idle_sweeper, daemon=True, name="services-idle-unload").start()
     if os.environ.get("AI_SERVICES_PRELOAD", "1") == "1":
+        # Every warm-up step is best effort: a failure (the NPU's shared memory taken by an always-on LLM, a model that
+        # isn't downloaded, a timeout) is logged and the services still start; that request gets a clear error later.
+        def _warm(label: str, step) -> None:
+            try:
+                step()
+            except ModelNotDownloaded as e:
+                print(f"skipped {e}", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"warm-up of {label} failed, it loads on first use instead: {type(e).__name__}: {e}", flush=True)
+
         npu = NPU.get()
         if npu is not None:
             print(f"NPU ready in {NPU.load_seconds}s: embedders {list(npu.embedders)}, rerankers {list(npu.rerankers)}", flush=True)
             t = time.perf_counter()  # warm the default models' buckets that short queries and typical pairs use
-            embed_texts(["warm-up"])
-            rerank_scores("warm-up", ["warm-up " * 40])
+            _warm("embeddings", lambda: embed_texts(["warm-up"]))
+            _warm("reranker", lambda: rerank_scores("warm-up", ["warm-up " * 40]))
             print(f"NPU warm-up {time.perf_counter() - t:.1f}s", flush=True)
             if ASR_NPU.get() is not None:
                 t = time.perf_counter()
-                transcribe(np.zeros(16000, np.float32), None)  # loads the 10 s bucket
+                _warm(GRANITE_MODEL, lambda: transcribe(np.zeros(16000, np.float32), None))  # loads the 10 s bucket
                 print(f"loaded {GRANITE_MODEL} (NPU) in {time.perf_counter() - t:.1f}s", flush=True)
         # A model that isn't downloaded is skipped: the services still start, and its requests get a clear 503.
         if TTS_DEFAULT == SUPERTONIC_MODEL:
-            try:
-                TTS_ST.get()
-                print(f"loaded {SUPERTONIC_MODEL} in {TTS_ST.load_seconds}s", flush=True)
-            except ModelNotDownloaded as e:
-                print(f"skipped {e}", flush=True)
+            _warm(SUPERTONIC_MODEL, lambda: (TTS_ST.get(), print(f"loaded {SUPERTONIC_MODEL} in {TTS_ST.load_seconds}s", flush=True)))
         for name, lazy in MODELS.items():
             if npu is not None and ((lazy is EMBED and CPU_EMBED_MODEL in npu.embedders)
                                     or (lazy is RERANK and CPU_RERANK_MODEL in npu.rerankers)
@@ -850,12 +864,7 @@ if __name__ == "__main__":
                 continue  # CPU fallback models load on first use
             if lazy is TTS and TTS_DEFAULT != CPU_TTS_MODEL:
                 continue
-            try:
-                lazy.get()
-            except ModelNotDownloaded as e:
-                print(f"skipped {e}", flush=True)
-                continue
-            print(f"loaded {name} in {lazy.load_seconds}s", flush=True)
+            _warm(name, lambda lazy=lazy, name=name: (lazy.get(), print(f"loaded {name} in {lazy.load_seconds}s", flush=True)))
     _port = os.environ.get("SURFACE_ULTRA_SERVICESPORT") or os.environ.get("AI_SERVICES_PORT", "9940")
     _asked = os.environ.get("AI_SERVICES_HOST", "127.0.0.1")
     if _asked not in ("127.0.0.1", "localhost"):
