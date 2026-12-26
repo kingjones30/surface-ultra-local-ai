@@ -23,7 +23,7 @@ $tensorRtDir = $settings.TensorRtDir
 $cudlaDll = $settings.CudlaDll
 $redistBase = 'https://developer.download.nvidia.com/compute/cuda/redist'
 
-Write-Host "Surface Ultra NPU services - setup"
+Write-Host "Super Ultra NPU services - setup"
 Write-Host "Services folder : $servicesDir (weights, compiled NPU files and logs live here)"
 Write-Host "Services port   : $($settings.ServicesPort)"
 Write-Host ""

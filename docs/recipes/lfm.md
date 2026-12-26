@@ -79,6 +79,37 @@ Temperature 0, with the shipped drafting and reasoning setting:
 With thinking off, LFM3-1.7B still works the arithmetic through in its answer, so its replies are longer than the
 question needs.
 
+
+## LFM2.5-24B 24 GB edition (`lfm2.5-24b-a2b-24gb`)
+
+The `lfm2.5-24b-a2b-thinking` recipe needs 15.0 GB of GPU memory even at 32K, more than a 24 GB laptop can give a
+model (about 13.5 GB; see [which models fit](../which-model-fits.md)). The 24 GB edition is the same model with the
+same sampling in a 3-bit file, unsloth's **UD-IQ3_XXS** (imatrix-calibrated, important layers kept larger). The app
+lists it under "Fits this PC" where the full recipe does not fit at its full context, and under "Small" on every PC it
+fits.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `LFM2.5-24B-A2B-UD-IQ3_XXS.gguf` | 8.96 GB (8,959,328,480 bytes; the full file is 13.58 GB) | [unsloth/LFM2.5-24B-A2B-GGUF](https://huggingface.co/unsloth/LFM2.5-24B-A2B-GGUF) |
+
+Settings are the full recipe's except **micro-batch 512** (it uses 1024), which needs less GPU memory. Speed (tok/s,
+the speed gate's prompts, two runs each, 128K context, engine b12974-3, 2026-12-26):
+
+| Build | Prose | Code edit | Long prompt |
+|---|---|---|---|
+| **24 GB edition** | **133.2** | **126.9** | **113.1** |
+| Full recipe, same prompts | 124.0 | 115.9 | 111.6 |
+
+- **GPU memory of the model process:** 10.4 GB at 32K, 11.1 GB at 64K, 12.6 GB at 128K.
+- **Quality against the full recipe's file** (20 x 512 tokens of its own answers to 40 prompts): KL divergence 0.107
+  (median 0.037), same top token 87.0%, perplexity +7.2% (2.535 vs 2.364).
+- **Checks through the router:** the four fixed answers right; `get_weather` called for Lisbon; the 1,500-token answer
+  completed; prompt cache turn 2 reused 1,951 of turn 1's 1,955 prompt tokens (PASS).
+- **Long work at the shipped sampling**, asked with thinking off (a four-argument tool call plus a complete Python
+  module with unit tests; a round passes with valid arguments, code that compiles, no repeated blocks and a clean
+  stop): 3 of 3 rounds passed with room for 16,000 tokens (the full recipe also 3 of 3). It always reasons and can
+  write 10,000 tokens for this task, so a first run capped at 8,000 passed 2 of 3.
+
 ## Gotchas
 
 - **LFM3-VL-2B does not make tool calls**, so it cannot drive Copilot's agent mode; use it for questions about images.

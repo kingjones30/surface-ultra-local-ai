@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 import type { Recipe } from '../src/bridge';
@@ -6,7 +7,7 @@ import { autoDeployer, BUILDER_AUTO, deployRequest, localDeployers } from '../sr
 import { AUTO_MODEL } from '../src/lib/copilotModels';
 import { keptBuilderChoice } from '../src/lib/builderChoice';
 import { gpuBudget, recommendBuilders } from '../src/lib/fit';
-import { parseSignInResult, signInValuesChanged } from '../electron/signInStart';
+import { parseSignInResult, renameOldStartupLinks, ROUTER_LINK, SERVICES_LINK, signInValuesChanged } from '../electron/signInStart';
 
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 const catalog = JSON.parse(read('../recipes/catalog.json')) as { recipes: Recipe[] };
@@ -102,6 +103,20 @@ describe('start at sign-in', () => {
     expect(parseSignInResult('{"at":"2026-12-12T17:40:02Z"}')).toBeNull();
     expect(parseSignInResult('{')).toBeNull();
     expect(parseSignInResult(null)).toBeNull();
+  });
+
+  it('renames shortcuts made under the old name, and never leaves two', () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-links-'));
+    try {
+      fs.writeFileSync(path.join(folder, 'Surface Ultra Local Models Router.lnk'), 'router');
+      fs.writeFileSync(path.join(folder, 'Surface Ultra AI Services.lnk'), 'old services');
+      fs.writeFileSync(path.join(folder, SERVICES_LINK), 'services');
+      renameOldStartupLinks(folder);
+      expect(fs.readdirSync(folder).sort()).toEqual([SERVICES_LINK, ROUTER_LINK].sort());
+      expect(fs.readFileSync(path.join(folder, ROUTER_LINK), 'utf8')).toBe('router');
+      expect(fs.readFileSync(path.join(folder, SERVICES_LINK), 'utf8')).toBe('services');
+      expect(read('../scripts/Install-Startup.ps1')).toContain(ROUTER_LINK);
+    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
   });
 
   it('points the shortcut at the launcher that sets the app values, and refreshes it', () => {

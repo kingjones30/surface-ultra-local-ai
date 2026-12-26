@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/muse-glimmer-30b.md 32 GB edition speed table, row \"32 GB edition\" (speed gate, b12974-3, 2026-12-26): prose 32.5, code edit 75.5, long prompt 37.6.",
+  "expectedTokS": {
+    "prose": 32.5,
+    "codeEdit": 75.5,
+    "longPrompt": 37.6
+  }
+}

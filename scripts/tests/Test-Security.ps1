@@ -599,6 +599,51 @@ function Get-RouterBase { 'http://127.0.0.1:9' }
     Remove-Work $busyWork
 }
 
+Write-Host "Stop scripts report the truth"
+foreach ($case in @(
+        @{ Script = 'Stop-Local-Models.ps1'; Exe = 'llama-server.exe' },
+        @{ Script = 'Stop-AI-Services.ps1'; Exe = 'python.exe' })) {
+    $name = "$($case.Script) reports the truth"
+    $stopWork = New-Work
+    $victim = $null
+    try {
+        # A real process under the server's name. Windows PowerShell 5.1 still lists a large stopped process for about
+        # 0.1 s, with HasExited true; a small stand-in is gone at once, so Get-Process answers that way here (and
+        # HasExited false for a server that could not be stopped).
+        $scripts = Join-Path $stopWork 'scripts'
+        New-Item -ItemType Directory -Force -Path $scripts | Out-Null
+        Copy-Item (Join-Path $repo "scripts\$($case.Script)") (Join-Path $scripts $case.Script)
+        $fake = Join-Path $stopWork $case.Exe
+        Copy-Item (Join-Path $env:SystemRoot 'System32\PING.EXE') $fake
+        $pidPath = Join-Path $stopWork 'server.pid'
+        $gone = Join-Path $stopWork 'exited.txt'
+        $rule = [regex]::Match((Get-Content -LiteralPath (Join-Path $repo 'scripts\common.ps1') -Raw), '(?ms)^function Test-ProcessRunning\b.*?^\}').Value
+        @"
+$rule
+function Get-SurfaceUltraSettings { [pscustomobject]@{ PidPath = '$pidPath'; ServicesPidPath = '$pidPath'; PresetPath = 'preset.ini'; RepoRoot = '$stopWork' } }
+function Get-RouterBase { 'http://127.0.0.1:9' }
+function Test-CommandOwnsPreset { `$true }
+function Test-CommandRunsScript { `$true }
+function Get-Process { [pscustomobject]@{ HasExited = (Test-Path -LiteralPath '$gone') } }
+"@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
+        $results = foreach ($exited in $true, $false) {
+            if ($exited) { Set-Content -LiteralPath $gone -Value '1' } else { Remove-Item -LiteralPath $gone }
+            $victim = Start-Process -FilePath $fake -ArgumentList '-n', '120', '127.0.0.1' -WindowStyle Hidden -PassThru
+            Set-Content -LiteralPath $pidPath -Value $victim.Id -Encoding ascii
+            Start-Sleep -Milliseconds 300
+            if ($victim.HasExited) { throw 'the stand-in server did not stay running' }
+            $stop = Invoke-Captured (Join-Path $scripts $case.Script) ''
+            "code=$($stop.Code) stopped=$($victim.WaitForExit(5000)) pidfile=$(Test-Path -LiteralPath $pidPath)"
+        }
+        if (($results -join '; ') -eq 'code=0 stopped=True pidfile=False; code=1 stopped=True pidfile=True') { Pass $name } else { Fail $name ($results -join '; ') }
+    } catch {
+        Fail $name $_.Exception.Message
+    } finally {
+        if ($victim -and -not $victim.HasExited) { Stop-Process -Id $victim.Id -Force -ErrorAction SilentlyContinue }
+        Remove-Work $stopWork
+    }
+}
+
 Write-Host "Benchmark and prompt-cache bases"
 try {
     $token = 'unit-test-token-not-a-secret'

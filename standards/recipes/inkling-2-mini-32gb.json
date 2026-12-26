@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/inkling-2-mini.md 32 GB edition speed table, row \"32 GB edition\" (speed gate, b12974-3, 2026-12-26): prose 51.0, code edit 49.5, long prompt 41.0.",
+  "expectedTokS": {
+    "prose": 51.0,
+    "codeEdit": 49.5,
+    "longPrompt": 41.0
+  }
+}

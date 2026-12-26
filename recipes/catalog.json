@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-12T02:00:00Z",
+  "updatedAt": "2026-12-26T18:00:00Z",
   "trustedPublishers": [
     "ggml-org",
     "unsloth",
@@ -75,6 +75,65 @@
       "builder": { "guided": { "score": "16 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Qwen 27B fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "qwen3.8-27b-32gb",
+      "thinking": {"toggle": true, "efforts": ["low", "medium", "xhigh"], "off": "switch"},
+      "title": "Qwen3.8-27B fast (32 GB edition)",
+      "family": "qwen3.8-27b",
+      "summary": "Qwen3.8-27B for 32 GB laptops: unsloth's 3-bit UD-IQ3_XXS (imatrix) with ggml-org's DFlash2 draft (7 drafted tokens), vision, up to 128K context.",
+      "highlight": "prose 49.2, code edit 75.6 tok/s",
+      "memoryGB": 23.7,
+      "fitGB": {
+        "32768": 17.0,
+        "65536": 19.2,
+        "131072": 23.7
+      },
+      "editionOf": "qwen3.8-27b-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/Qwen3.8-27B-GGUF",
+          "path": "Qwen3.8-27B-UD-IQ3_XXS.gguf",
+          "saveAs": "Qwen3.8-27B-UD-IQ3_XXS.gguf",
+          "size": 10934860704,
+          "sha256": "c0b7c3038681ed2e3040456c1dd45f9858b6c2290bed172c70388a94874f3eee"
+        },
+        {
+          "role": "mmproj",
+          "repo": "waseigo/Qwen3.8-27B-NVFP4-QAD-MTP-GGUF",
+          "path": "mmproj-Qwen3.8-27B-QAD-BF16.gguf",
+          "saveAs": "mmproj-Qwen3.8-27B-QAD-BF16.gguf",
+          "size": 931146272,
+          "sha256": "65670aca26ef9cd2da9a24033018ad99d1d14599131950c842e1aa748c487758"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Qwen3.8-27B-GGUF",
+          "path": "dflash-Qwen3.8-27B-Q4_0.gguf",
+          "saveAs": "dflash-Qwen3.8-27B-Q4_0.gguf",
+          "size": 1094346272,
+          "sha256": "bf17875d04efdf643909f641958c701147294bd74145fc3d3f77ed40b48d5849"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash2",
+        "spec-draft-n-max": 7,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 131072,
+        "ubatch-size": 512,
+        "image-min-tokens": 1024,
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Qwen 27B fast (32 GB)",
         "vision": true,
         "maxPromptTokens": 122880
       }
@@ -173,6 +232,61 @@
       }
     },
     {
+      "id": "muse-glimmer-30b-32gb",
+      "thinking": {"toggle": false, "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"], "zeroLimit": false},
+      "title": "Muse Glimmer 30B fast (32 GB edition)",
+      "family": "muse-glimmer-30b",
+      "summary": "Muse Glimmer 30B for 32 GB laptops: unsloth's 3-bit UD-IQ3_XXS with the DFlash draft (15 drafted tokens) and vision projector, up to 128K context.",
+      "highlight": "prose 32.5, code edit 75.5 tok/s",
+      "memoryGB": 20.8,
+      "fitGB": {
+        "32768": 19.2,
+        "65536": 19.8,
+        "131072": 20.8
+      },
+      "editionOf": "muse-glimmer-30b-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/Muse-Glimmer-30B-GGUF",
+          "path": "Muse-Glimmer-30B-UD-IQ3_XXS.gguf",
+          "saveAs": "Muse-Glimmer-30B-UD-IQ3_XXS.gguf",
+          "size": 13130658848,
+          "sha256": "97897bb6d1d756339eb75fc4af5181ac9cf0b2e7ba1b6346ab82117d9e76800f"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ggml-org/Muse-Glimmer-30B-GGUF",
+          "path": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
+          "saveAs": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
+          "size": 2051685312,
+          "sha256": "4797521d0f9a3d2fea6323b8b6c739e74ae2583cb2987280de56ae98bedfe218"
+        },
+        {
+          "role": "draft",
+          "repo": "ggml-org/Muse-Glimmer-30B-GGUF",
+          "path": "dflash-Muse-Glimmer-30B-Q4_0.gguf",
+          "saveAs": "dflash-Muse-Glimmer-30B-Q4_0.gguf",
+          "size": 1451097504,
+          "sha256": "765c7a8e1b9ff6386c6e5747f846df2a728b82ecacfa7551f3bc124618650f73"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dflash",
+        "spec-draft-n-max": 15,
+        "spec-draft-ngl": "all",
+        "ctx-size": 131072,
+        "temp": 1.0,
+        "top-p": 0.95,
+        "ubatch-size": 512
+      },
+      "copilot": {
+        "name": "Muse Glimmer fast (32 GB)",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
       "id": "inkling-2-mini-fast",
       "thinking": { "toggle": false, "efforts": ["none", "minimal", "low", "medium", "high", "max"], "zeroLimit": false },
       "title": "Inkling 2 Mini fast",
@@ -211,6 +325,54 @@
       "builder": { "guided": { "score": "16 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "Inkling 2 Mini fast",
+        "vision": true,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "inkling-2-mini-32gb",
+      "thinking": {"toggle": false, "efforts": ["none", "minimal", "low", "medium", "high", "max"], "zeroLimit": false},
+      "title": "Inkling 2 Mini fast (32 GB edition)",
+      "family": "inkling-2-mini",
+      "summary": "Inkling 2 Mini for 32 GB laptops: unsloth's 3-bit UD-IQ3_XXS with n-gram drafting and vision, up to 128K context, micro-batch 512.",
+      "highlight": "prose 51.0, code edit 49.5 tok/s",
+      "memoryGB": 18.3,
+      "fitGB": {
+        "32768": 14.4,
+        "65536": 15.7,
+        "131072": 18.3
+      },
+      "editionOf": "inkling-2-mini-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/Inkling-2-Mini-GGUF",
+          "path": "Mainline_Support/Inkling-2-Mini-UD-IQ3_XXS.gguf_file",
+          "saveAs": "Inkling-2-Mini-UD-IQ3_XXS.gguf",
+          "size": 11663310784,
+          "sha256": "fd9ccedae17c1bb89744612fbb46730b5275f2a342133d0419776bd1ae311657"
+        },
+        {
+          "role": "mmproj",
+          "repo": "unsloth/Inkling-2-Mini-GGUF",
+          "path": "mmproj-F16.gguf",
+          "saveAs": "mmproj-Inkling-2-Mini-F16.gguf",
+          "size": 639348160,
+          "sha256": "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple",
+        "spec-draft-n-max": 64,
+        "ctx-size": 131072,
+        "ubatch-size": 512,
+        "temp": 1.0,
+        "top-p": 1.0,
+        "top-k": 0,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Inkling 2 Mini fast (32 GB)",
         "vision": true,
         "maxPromptTokens": 122880
       }
@@ -268,6 +430,65 @@
       "builder": { "guided": { "score": "18 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "MiniCPM-V 4.7 fast",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
+      "id": "minicpm-v-4.7-32gb",
+      "thinking": {"toggle": true, "off": "switch"},
+      "title": "MiniCPM-V 4.7 fast (32 GB edition)",
+      "family": "minicpm-v-4.7",
+      "summary": "MiniCPM-V 4.7 35B-A3B for 32 GB laptops: openbmb's own 3-bit mix_q3gud_im with the DSpark draft (3 drafted tokens), vision, thinking off, micro-batch 256.",
+      "highlight": "prose 107.1, code edit 148.6 tok/s",
+      "memoryGB": 26.6,
+      "fitGB": {
+        "32768": 19.2,
+        "65536": 20.3,
+        "262144": 26.6
+      },
+      "editionOf": "minicpm-v-4.7-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "openbmb/MiniCPM-V-4.7-35B-A3B-gguf",
+          "path": "MiniCPM-V-4_7-35B-A3B-mix_q3gud_im.gguf",
+          "saveAs": "MiniCPM-V-4_7-35B-A3B-mix_q3gud_im.gguf",
+          "size": 15503944896,
+          "sha256": "9c18b44db370a72aefc3dc33dc8ab1bd004076829eac68a5d803ecbe3f7a69fc"
+        },
+        {
+          "role": "mmproj",
+          "repo": "esatapedico/MiniCPM-V-4.7-35B-A3B-NVFP4-GGUF",
+          "path": "mmproj-MiniCPM-V-4.7-35B-A3B.gguf",
+          "saveAs": "mmproj-MiniCPM-V-4.7-35B-A3B.gguf",
+          "size": 1119575968,
+          "sha256": "cf2bfabfeb6cc9af830b3bbbbfc1c71cbe392a3d445f50c13e38902f119a0b4c"
+        },
+        {
+          "role": "draft",
+          "repo": "openbmb/MiniCPM-V-4.7-35B-A3B-DSpark-gguf",
+          "path": "dspark-MiniCPM-V-4_7-35B-A3B-Q8_0.gguf",
+          "saveAs": "dspark-MiniCPM-V-4_7-35B-A3B-Q8_0.gguf",
+          "size": 424572928,
+          "sha256": "8c0ee456b4b6fb3b67eee42dd515d97f7c8f7353bc4be9aafe9c4ff68a780c16"
+        }
+      ],
+      "preset": {
+        "spec-type": "draft-dspark",
+        "spec-draft-n-max": 3,
+        "spec-draft-ngl": "all",
+        "ctx-size": 262144,
+        "reasoning": "off",
+        "temp": 0.7,
+        "top-p": 0.95,
+        "top-k": 100,
+        "min-p": 0.0,
+        "repeat-penalty": 1.03,
+        "ubatch-size": 256
+      },
+      "copilot": {
+        "name": "MiniCPM-V 4.7 fast (32 GB)",
         "vision": true,
         "maxPromptTokens": 253952
       }
@@ -775,6 +996,65 @@
       }
     },
     {
+      "id": "ornith-1.5-9b-24gb",
+      "thinking": {"toggle": true, "off": "switch"},
+      "title": "Ornith 1.5 9B fast (24 GB edition)",
+      "family": "ornith-1.5",
+      "summary": "Ornith 1.5 9B (dense reasoning coder, vision) for 24 GB laptops: ornith-ai's own Q4_K_M with n-gram plus their DFlash draft (5 tokens), thinking off.",
+      "highlight": "prose 67.4, code edit 132.4 tok/s",
+      "memoryGB": 20.6,
+      "fitGB": {
+        "32768": 11.4,
+        "65536": 12.8,
+        "262144": 20.6
+      },
+      "editionOf": "ornith-1.5-9b-fast",
+      "files": [
+        {
+          "role": "model",
+          "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+          "path": "Ornith-1.5-9B-Q4_K_M.gguf",
+          "saveAs": "Ornith-1.5-9B-Q4_K_M.gguf",
+          "size": 5780090816,
+          "sha256": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6"
+        },
+        {
+          "role": "mmproj",
+          "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+          "path": "mmproj-Ornith-1.5-9B-BF16.gguf",
+          "saveAs": "mmproj-Ornith-1.5-9B-BF16.gguf",
+          "size": 921704672,
+          "sha256": "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d"
+        },
+        {
+          "role": "draft",
+          "repo": "aminya/Ornith-1.5-9B-DFlash-GGUF",
+          "path": "Ornith-1.5-9B-DFlash-Q8_0.gguf",
+          "saveAs": "Ornith-1.5-9B-DFlash-Q8_0.gguf",
+          "size": 1383768320,
+          "sha256": "4405e4440dc615d199cd05b39ca2ccd3276c346ace201991b5d2b93cfd5f86df"
+        }
+      ],
+      "preset": {
+        "spec-type": "ngram-simple,draft-dflash",
+        "spec-draft-n-max": 5,
+        "spec-draft-ngl": "all",
+        "fit": "off",
+        "ctx-size": 262144,
+        "ubatch-size": 512,
+        "reasoning": "off",
+        "temp": 0.6,
+        "top-k": 20,
+        "top-p": 0.95,
+        "min-p": 0.0
+      },
+      "copilot": {
+        "name": "Ornith 1.5 9B fast (24 GB)",
+        "vision": true,
+        "maxPromptTokens": 253952
+      }
+    },
+    {
       "id": "ornith-1.5-9b-thinking",
       "thinking": { "toggle": true, "off": "switch" },
       "title": "Ornith 1.5 9B thinking",
@@ -1253,8 +1533,8 @@
           "repo": "esatapedico/Gemma-4-31B-IT-NVFP4-GGUF",
           "path": "Gemma-4-31B-IT-NVFP4-MID-HIGH.gguf",
           "saveAs": "Gemma-4-31B-IT-NVFP4-MID-HIGH.gguf",
-          "size": 17992342944,
-          "sha256": "17fe15e0e677ac2a12b2239d958c759a19fd72e4012910318c9c1cd9e90765ed"
+          "size": 17992362244,
+          "sha256": "8dde49b8ab69c97033b5802e7091727ea26c115ba5bee7210becb9141e7fe163"
         },
         {
           "role": "mmproj",
@@ -1604,6 +1884,46 @@
       "builder": { "guided": { "score": "10 of 23", "measuredAt": "2026-12-12", "engine": "b12974-3" } },
       "copilot": {
         "name": "LFM2.5 24B thinking",
+        "vision": false,
+        "maxPromptTokens": 122880
+      }
+    },
+    {
+      "id": "lfm2.5-24b-a2b-24gb",
+      "thinking": {"toggle": true, "off": "budget"},
+      "title": "LFM2.5-24B-A2B thinking (24 GB edition)",
+      "family": "lfm",
+      "summary": "Liquid AI LFM2.5-24B-A2B (24B MoE, 2B active, text, always reasons) for 24 GB laptops: unsloth's 3-bit UD-IQ3_XXS, no drafting, up to 128K context.",
+      "highlight": "prose 133.2, code edit 126.9 tok/s",
+      "memoryGB": 12.6,
+      "fitGB": {
+        "32768": 10.4,
+        "65536": 11.1,
+        "131072": 12.6
+      },
+      "editionOf": "lfm2.5-24b-a2b-thinking",
+      "files": [
+        {
+          "role": "model",
+          "repo": "unsloth/LFM2.5-24B-A2B-GGUF",
+          "path": "LFM2.5-24B-A2B-UD-IQ3_XXS.gguf",
+          "saveAs": "LFM2.5-24B-A2B-UD-IQ3_XXS.gguf",
+          "size": 8959328480,
+          "sha256": "e06694b1f0bb322ecfde6bf9af260d2f2047ed1b30bbfdd04d97bf55472bfeec"
+        }
+      ],
+      "preset": {
+        "ctx-size": 131072,
+        "ubatch-size": 512,
+        "reasoning": "on",
+        "temp": 0.1,
+        "top-k": 50,
+        "top-p": 1.0,
+        "min-p": 0.0,
+        "repeat-penalty": 1.05
+      },
+      "copilot": {
+        "name": "LFM2.5 24B thinking (24 GB)",
         "vision": false,
         "maxPromptTokens": 122880
       }

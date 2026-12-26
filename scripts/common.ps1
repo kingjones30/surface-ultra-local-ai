@@ -1,4 +1,4 @@
-# Shared helpers for the Surface Ultra local-AI scripts: load settings (with
+# Shared helpers for the Super Ultra scripts: load settings (with
 # SURFACE_ULTRA_<NAME> environment overrides), resolve paths, read the recipe
 # catalog and check the model router. Dot-sourced by the other scripts.
 #   . .\scripts\common.ps1; $s = Get-SurfaceUltraSettings
@@ -344,6 +344,14 @@ function Test-SavedServicesOwned($Settings) {
     if (-not $procInfo) { return $false }
     $serverPy = Join-Path $Settings.RepoRoot 'services\server.py'
     return (($procInfo.Name -match '^python') -and (Test-CommandRunsScript ([string]$procInfo.CommandLine) $serverPy))
+}
+
+# True while a process is still running. Windows PowerShell 5.1 keeps listing a stopped process for about 0.1 s, so being
+# listed is not enough. A process whose state cannot be read (started as administrator) counts as running.
+function Test-ProcessRunning([int]$Id) {
+    $p = Get-Process -Id $Id -ErrorAction SilentlyContinue
+    if (-not $p) { return $false }
+    try { return -not $p.HasExited } catch { return $true }
 }
 
 function Test-RouterRunning($Settings) {

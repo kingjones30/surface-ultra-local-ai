@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/lfm.md LFM2.5-24B 24 GB edition speed table, row \"24 GB edition\" (speed gate, b12974-3, 2026-12-26): prose 133.2, code edit 126.9, long prompt 113.1.",
+  "expectedTokS": {
+    "prose": 133.2,
+    "codeEdit": 126.9,
+    "longPrompt": 113.1
+  }
+}

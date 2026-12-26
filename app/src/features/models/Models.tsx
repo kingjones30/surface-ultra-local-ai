@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { invoke, preview, type Progress, type Recipe } from '../../bridge';
 import { fmtEta, fmtGB, fmtSpeed } from '../../lib/format';
 import { fitsThisPc, gpuBudget, recipeFit, type GpuBudget } from '../../lib/fit';
-import { familyGradient, monogramOf, speedOf, tagsOf } from '../../lib/models';
+import { familyGradient, isThinking, monogramOf, speedOf, tagsOf } from '../../lib/models';
 import { modelsCopy } from '../../copy/models';
 import { Button } from '../../components/Button';
 import { EmptyState, SectionHeader } from '../../components/Card';
@@ -11,7 +11,7 @@ import { Icon } from '../../components/Icon';
 import { stagger } from '../../theme/motion';
 
 type FileState = Record<string, { present: boolean; partBytes: number; size: number }>;
-type Filter = 'fits' | 'all' | 'downloaded' | 'vision' | 'thinking';
+type Filter = 'fits' | 'small' | 'all' | 'downloaded' | 'vision' | 'thinking';
 type Sort = 'speed' | 'size' | 'name';
 
 function speedNumber(recipe: Recipe): number {
@@ -45,15 +45,20 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
   const byId = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes]);
   const showsOnThisPc = (r: Recipe) => fitsThisPc(r, (id) => byId.get(id), budget);
 
+  // The small editions that run here, also where "Fits this PC" leaves them out for the full recipe: on a 64 GB PC they
+  // leave memory for other apps or a second model.
+  const isSmall = (r: Recipe) => !!r.editionOf && !!budget && fitOf(r).status !== 'too-big';
+
   const isDone = (r: Recipe) => r.files.length > 0 && r.files.every((f) => fileState[f.saveAs]?.present);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = recipes.filter((r) => {
       if (q && !`${r.title} ${r.summary} ${r.id}`.toLowerCase().includes(q)) return false;
       if (filter === 'fits') return showsOnThisPc(r);
+      if (filter === 'small') return isSmall(r);
       if (filter === 'downloaded') return isDone(r);
       if (filter === 'vision') return r.copilot.vision;
-      if (filter === 'thinking') return /-thinking$/.test(r.id);
+      if (filter === 'thinking') return isThinking(r);
       return true;
     });
     const size = (r: Recipe) => r.files.reduce((a, f) => a + f.size, 0);
@@ -77,7 +82,10 @@ export function Models({ recipes, progress, fileState, freeBytes, refresh, setDe
   const downloadedCount = recipes.filter(isDone).length;
   const fitsCount = recipes.filter(showsOnThisPc).length;
   const filters: { id: Filter; label: string }[] = [
-    ...(budget ? [{ id: 'fits' as Filter, label: modelsCopy.filterFits(fitsCount) }] : []),
+    ...(budget ? [
+      { id: 'fits' as Filter, label: modelsCopy.filterFits(fitsCount) },
+      { id: 'small' as Filter, label: modelsCopy.filterSmall(recipes.filter(isSmall).length) },
+    ] : []),
     { id: 'all', label: modelsCopy.filterAll(recipes.length) },
     { id: 'downloaded', label: modelsCopy.filterDownloaded(downloadedCount) },
     { id: 'vision', label: modelsCopy.vision },

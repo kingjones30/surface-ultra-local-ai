@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/ornith-1.5.md 9B 24 GB edition speed table, row \"24 GB edition\" (speed gate, b12974-3, 2026-12-26): prose 67.4, code edit 132.4, long prompt 56.6.",
+  "expectedTokS": {
+    "prose": 67.4,
+    "codeEdit": 132.4,
+    "longPrompt": 56.6
+  }
+}

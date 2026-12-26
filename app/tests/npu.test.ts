@@ -42,7 +42,7 @@ describe('NPU step-state reader', () => {
 
 describe('setup progress from script step lines', () => {
   it('waits before any numbered line', () => {
-    expect(parseSetupProgress(['Surface Ultra NPU services - setup'])).toEqual(
+    expect(parseSetupProgress(['Super Ultra NPU services - setup'])).toEqual(
       expect.objectContaining({ step: 0, pct: 0, done: false }),
     );
   });

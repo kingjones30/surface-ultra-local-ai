@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/minicpm-v-4.7.md 32 GB edition speed table, row \"32 GB edition\" (speed gate, b12974-3, 2026-12-26): prose 107.1, code edit 148.6, long prompt 71.7.",
+  "expectedTokS": {
+    "prose": 107.1,
+    "codeEdit": 148.6,
+    "longPrompt": 71.7
+  }
+}

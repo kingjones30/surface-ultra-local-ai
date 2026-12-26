@@ -45,6 +45,38 @@ For reference, plain Q4_K_M generated 14 tok/s.
 
 On two deterministic prompts (a time calculation and a Python function), NVFP4 and Q4_K_M gave identical, correct answers, and the GGUF's author reports perplexity of about 8.2 for this family. Live tests: a tool call at 63.6 tok/s, and the text "ORCA 7319" read from a generated image.
 
+
+
+
+## 32 GB edition (`muse-glimmer-30b-32gb`)
+
+The `muse-glimmer-30b-fast` recipe needs about 28 GB of GPU memory at 128K, more than a 32 GB laptop can give a model
+(about 21 GB; see [which models fit](../which-model-fits.md)). The 32 GB edition is the same model with the same
+draft, projector and sampling in a 3-bit file, unsloth's **UD-IQ3_XXS** (imatrix-calibrated, important layers kept
+larger). The app lists it under "Fits this PC" where the full recipe does not fit at its full context, and under
+"Small" on every PC it fits.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `Muse-Glimmer-30B-UD-IQ3_XXS.gguf` | 13.13 GB (13,130,658,848 bytes; the full file is 17.03 GB) | [unsloth/Muse-Glimmer-30B-GGUF](https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF) |
+
+Settings are the full recipe's except **micro-batch 512** (it uses 2048), which needs less GPU memory. Speed (tok/s,
+the speed gate's prompts, two runs each, 128K context, engine b12974-3, 2026-12-26):
+
+| Build | Prose | Code edit | Long prompt |
+|---|---|---|---|
+| **32 GB edition** | **32.5** | **75.5** | **37.6** |
+| Full recipe, same prompts | 33.0 | 67.3 | 37.4 |
+
+- **GPU memory of the model process:** 19.2 GB at 32K, 19.8 GB at 64K, 20.8 GB at 128K.
+- **Quality against the full recipe's file** (20 x 512 tokens of its own answers to 40 prompts): KL divergence 0.133
+  (median 0.030), same top token 86.3%, perplexity +6.8% (2.365 vs 2.214).
+- **Checks through the router:** the four fixed answers right; vision read "HERON 6274"; `get_weather` called for
+  Lisbon; the 1,500-token answer completed; prompt cache turn 2 reused 1,962 of turn 1's 1,967 prompt tokens (PASS).
+- **Long work at the shipped sampling**, asked with thinking off (a four-argument tool call plus a complete Python
+  module with unit tests; a round passes with valid arguments, code that compiles, no repeated blocks and a clean
+  stop): 3 of 3 rounds passed (the full recipe also 3 of 3).
+
 ## Gotchas
 
 - On llama.cpp b12532 or older without the scale fix, this model's NVFP4 GGUF repeats one token (or fails outright). Use the router build or a build from b12613 on, which attaches the scales automatically.

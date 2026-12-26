@@ -52,6 +52,38 @@ Test conditions: llama-server timings at temperature 1.0, two runs per prompt, g
 
 On 24 chunks of 512 tokens of llama.cpp's docs, Q4_K_XL against Q8_K_XL: perplexity 4.4506 vs 4.4533 (ratio 0.9994), mean KL divergence 0.0137, same top token 95.4%. Both gave the same correct answers to fixed questions, read "HERON 6274" from an image, and made a correct `get_weather` tool call.
 
+
+
+
+## 32 GB edition (`inkling-2-mini-32gb`)
+
+The `inkling-2-mini-fast` recipe needs about 35 GB of GPU memory at 128K, more than a 32 GB laptop can give a model
+(about 21 GB; see [which models fit](../which-model-fits.md)). The 32 GB edition is the same model with the same
+projector, n-gram drafting and sampling in a 3-bit file, unsloth's **UD-IQ3_XXS** (the `Mainline_Support` file,
+imatrix-calibrated). The app lists it under "Fits this PC" where the full recipe does not fit at its full context, and
+under "Small" on every PC it fits.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11.66 GB (11,663,310,784 bytes; the full file is 17.63 GB) | [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) |
+
+Settings are the full recipe's. Speed (tok/s, the speed gate's prompts, two runs each, 128K context, engine b12974-3,
+2026-12-26):
+
+| Build | Prose | Code edit | Long prompt |
+|---|---|---|---|
+| **32 GB edition** | **51.0** | **49.5** | **41.0** |
+
+- **GPU memory of the model process:** 14.4 GB at 32K, 15.7 GB at 64K, 18.3 GB at 128K.
+- **Quality against the full recipe's file** (20 x 512 tokens of its own answers to 40 prompts): KL divergence 0.026
+  (median 0.004), same top token 94.3%, perplexity +1.1% (1.715 vs 1.697).
+- **Checks through the router:** the four fixed answers right; vision read "HERON 6274"; `get_weather` called for
+  Lisbon; the 1,500-token answer completed; prompt cache turn 2 reused 2,014 of turn 1's 2,018 prompt tokens (PASS).
+- **Long work at the shipped sampling**, asked with thinking off (a four-argument tool call plus a complete Python
+  module with unit tests; a round passes with valid arguments, code that compiles, no repeated blocks and a clean
+  stop): 3 of 3 rounds passed with room for 16,000 tokens (the full recipe also 3 of 3). It writes 8,000-9,000 tokens
+  for this task, so a first run capped at 8,000 passed 2 of 3.
+
 ## Gotchas
 
 - Generation is slower than 5.4B active parameters suggest, because each token takes 48 layer passes in llama.cpp's looped implementation; prompt reading is slow too (an open upstream issue). Expect roughly 30-37 tok/s, not hundreds.

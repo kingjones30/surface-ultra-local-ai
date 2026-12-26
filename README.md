@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hero.svg" alt="Surface Laptop Ultra: Local AI Recipes. Private chat, vision and speech models tuned and measured on the RTX Spark N1X and served to GitHub Copilot through one local router." width="100%">
+  <img src="docs/images/hero.svg" alt="Super Ultra: private local AI. Private chat, vision and speech models tuned and measured on the RTX Spark N1X and served to GitHub Copilot through one local router." width="100%">
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
   <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases/latest"><b>Download the app</b></a>
 </p>
 
-The Surface Laptop Ultra runs capable chat, vision and speech models entirely on the laptop: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
+**Super Ultra** runs capable chat, vision and speech models entirely on your Surface Laptop Ultra: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
 
 Every speed and size below was measured on this hardware (RTX Spark N1X, driver 621.24) with llama.cpp's own timings. This page is the map; the detail lives in [docs/model-swapping.md](docs/model-swapping.md), [docs/hardware.md](docs/hardware.md), [docs/copilot.md](docs/copilot.md) and [docs/npu.md](docs/npu.md).
 
@@ -101,15 +101,15 @@ The tool sizes every model to the laptop it runs on. The router reads the PC's G
 
 | PC memory | GPU memory per model | What runs (fastest recipes first) |
 |---|---|---|
-| 24 GB | about 13.5 GB | LFM3-1.7B, LFM3-VL-2B, Gemma 4 E2B, Nemotron 3.5 Bolt E4B |
-| 32 GB | about 21 GB | the above, plus LFM2.5-24B-A2B, Ornith 1.5 9B (64K), Gemma 4 26B-A4B (32K), and the 32 GB editions of Qwen3.6-35B-A3B (64K), Ornith 1.5 35B and KAT-Coder-V2.5-Dev (128K) |
+| 24 GB | about 13.5 GB | LFM3-1.7B, LFM3-VL-2B, Gemma 4 E2B, E4B and 12B (32K), Nemotron 3.5 Bolt E4B, and the 24 GB editions of LFM2.5-24B-A2B (128K) and Ornith 1.5 9B (64K) |
+| 32 GB | about 21 GB | the above, plus LFM2.5-24B-A2B, Ornith 1.5 9B (64K), Gemma 4 26B-A4B (32K), and the 32 GB editions of Qwen3.6-35B-A3B (64K), Ornith 1.5 35B, KAT-Coder-V2.5-Dev, Inkling 2 Mini, Muse Glimmer 30B (128K), Qwen3.8-27B and MiniCPM-V 4.7 (64K) |
 | 64 GB | about 48 GB (52 GB on the test PC) | every recipe at its full context |
 | 128 GB | about 117 GB | every recipe at its full context |
 
 Every recipe at every size, what you can change, and how to check a laptop (`.\scripts\Test-Fit.ps1`): **[docs/which-model-fits.md](docs/which-model-fits.md)**.
 ## What runs on it
 
-<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model plus the 32 GB editions: Gemma 4 E2B 478.0, Gemma 4 E4B 475.8, Gemma 4 12B 298.5, Gemma 4 26B-A4B 285.8, LFM3-1.7B 206.2, LFM3-VL-2B 203.0, Nemotron 3.5 Bolt E4B 190.3, Qwen3.6-35B-A3B 32 GB edition 185.7, KAT-Coder-V2.5 32 GB edition 175.3, Ornith 1.5 35B 32 GB edition 172.5, Ornith 1.5 35B 153.4, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, KAT-Coder-V2.5-Dev 135.8, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, LFM2.5-24B-A2B 104.4, Nemotron 3.5 Bolt 74B 92.5, Qwen4-35B-A3B 87.6, GLM-4.7-Flash 83.0, Qwen3.8-27B 59.8, Muse Glimmer 30B 56.9, Inkling 2 Mini 36.9." width="100%"></p>
+<p align="center"><img src="docs/images/speed-chart.svg" alt="Code-edit generation speed in tokens per second, fastest recipe per model plus the 24 and 32 GB editions: Gemma 4 E4B 494.0, Gemma 4 E2B 478.0, Gemma 4 26B-A4B 285.8, Gemma 4 12B 277.3, LFM3-1.7B 206.2, LFM3-VL-2B 203.0, Nemotron 3.5 Bolt E4B 190.3, Qwen3.6-35B-A3B 32 GB edition 185.7, KAT-Coder-V2.5 32 GB edition 175.3, Ornith 1.5 35B 32 GB edition 172.5, Ornith 1.5 35B 153.4, MiniCPM-V 4.7 32 GB edition 148.6, Qwen3.6-35B-A3B 146.3, Gemma 4 31B 136.8, KAT-Coder-V2.5-Dev 135.8, Ornith 1.5 9B 24 GB edition 132.4, LFM2.5-24B-A2B 24 GB edition 126.9, MiniCPM-V 4.7 126.4, Ornith 1.5 9B 122.0, Nemotron 3.5 Lightning 117.0, LFM2.5-24B-A2B 104.4, Nemotron 3.5 Bolt 74B 92.5, Qwen4-35B-A3B 87.6, GLM-4.7-Flash 83.0, Qwen3.8-27B 32 GB edition 75.6, Muse Glimmer 30B 32 GB edition 75.5, Qwen3.8-27B 59.8, Muse Glimmer 30B 56.9, Inkling 2 Mini 32 GB edition 49.5, Inkling 2 Mini 36.9." width="100%"></p>
 
 Speeds are generation speeds for the chosen configuration of each recipe.
 
@@ -117,11 +117,15 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 |---|---|---|---|---|---|
 | Flint NVFP4 | Copilot's built-in model, faster (runs in Copilot, not the router) | 87–102 tok/s (CUDA, 2048 batch; 3,435-token prompt test) | ~33 GB at 256K context | No | [Flint](docs/recipes/flint.md) |
 | Qwen3.8-27B fast | Dense general chat and editing, NVIDIA's NVFP4-QAD weights | prose 27.6, code edit 59.8 tok/s (DFlash2, 7 drafted tokens) | 30.6 GB at 128K | Yes | [Qwen3.8-27B](docs/recipes/qwen3.8-27b.md) |
+| Qwen3.8-27B fast (32 GB edition) | The dense 27B for 32 GB laptops (3-bit UD-IQ3_XXS) | prose 49.2, code edit 75.6 tok/s (DFlash2 7) | 19.2 GB at 64K | Yes | [Qwen3.8-27B](docs/recipes/qwen3.8-27b.md#32-gb-edition-qwen38-27b-32gb) |
 | Nemotron 3.5 Lightning fast | Fastest plain generation (hybrid MoE, ~3B active) | code edit 117 tok/s (MTP, 2 drafted tokens) | 26.5 GB at 256K | No | [Nemotron 3.5 Lightning](docs/recipes/nemotron-3.5-lightning.md) |
 | Muse Glimmer 30B fast | Vision plus fast prompt reading | code edit 56.9 tok/s (NVFP4 + DFlash, 15 tokens) | 28.1 GB at 128K | Yes | [Muse Glimmer 30B](docs/recipes/muse-glimmer-30b.md) |
+| Muse Glimmer 30B fast (32 GB edition) | Dense vision model for 32 GB laptops (3-bit UD-IQ3_XXS) | prose 32.5, code edit 75.5 tok/s (DFlash 15) | 20.8 GB at 128K | Yes | [Muse Glimmer 30B](docs/recipes/muse-glimmer-30b.md#32-gb-edition-muse-glimmer-30b-32gb) |
 | Inkling 2 Mini fast | Compact vision MoE, original NVFP4 experts kept | code edit 36.9 tok/s (n-gram drafting) | 35–36 GB at 128K | Yes | [Inkling 2 Mini](docs/recipes/inkling-2-mini.md) |
+| Inkling 2 Mini fast (32 GB edition) | The vision MoE for 32 GB laptops (3-bit UD-IQ3_XXS) | prose 51.0, code edit 49.5 tok/s (n-gram drafting) | 18.3 GB at 128K | Yes | [Inkling 2 Mini](docs/recipes/inkling-2-mini.md#32-gb-edition-inkling-2-mini-32gb) |
 | Inkling 2 Mini lossless | Same model, near-lossless weights | code edit 26.1 tok/s (Q8_K_XL, no drafting) | 40–41 GB at 128K | Yes | [Inkling 2 Mini](docs/recipes/inkling-2-mini.md) |
 | MiniCPM-V 4.7 fast | Vision, strong code-edit drafting, instruct mode | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
+| MiniCPM-V 4.7 fast (32 GB edition) | Vision MoE for 32 GB laptops (openbmb's 3-bit mix) | prose 107.1, code edit 148.6 tok/s (DSpark 3) | 20.3 GB at 64K | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md#32-gb-edition-minicpm-v-47-32gb) |
 | MiniCPM-V 4.7 thinking | Same file as fast, reasoning on | code edit 126.4 tok/s (DSpark, 3 drafted tokens) | ~34.5 GB at 256K with draft | Yes | [MiniCPM-V 4.7](docs/recipes/minicpm-v-4.7.md) |
 | Gemma 4 26B-A4B fast | Best all-round quality of the Gemmas, vision | prose 87.3, code edit 285.8 tok/s (n-gram + MTP 2) | 24.4 GB at 256K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
 | Gemma 4 12B fast | Dense mid-size, vision, calibrated NVFP4 | prose 57.7, code edit 277.3 tok/s (n-gram + MTP 3) | 13.1 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md) |
@@ -136,6 +140,7 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | Ornith 1.5 35B thinking | Same files, reasoning on | prose 87.7, code edit 109.3 tok/s (n-gram + DFlash 4) | 31.6 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | Ornith 1.5 35B fast (32 GB edition) | The 35B fast recipe for 32 GB laptops (APEX I-Mini file) | prose 88.7, code edit 172.5 tok/s (DFlash 4, at 64K) | 19.0 GB at 64K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md#35b-32-gb-edition-ornith-15-35b-32gb) |
 | Ornith 1.5 9B fast | Small dense coder at Q8_0, thinking off, vision | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
+| Ornith 1.5 9B fast (24 GB edition) | Reasoning coder with vision for 24 GB laptops (Q4_K_M) | prose 67.4, code edit 132.4 tok/s (n-gram + DFlash 5) | 12.8 GB at 64K | Yes | [Ornith 1.5 9B](docs/recipes/ornith-1.5.md#9b-24-gb-edition-ornith-15-9b-24gb) |
 | Ornith 1.5 9B thinking | Same files, reasoning on | prose 47.9, code edit 122.0 tok/s (n-gram + DFlash 5) | 24.5 GB at 256K | Yes | [Ornith 1.5](docs/recipes/ornith-1.5.md) |
 | GLM-4.7-Flash fast | Agentic coder at Q8_0, text only | prose 48.0, code edit 83.0 tok/s (n-gram drafting) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
 | GLM-4.7-Flash thinking | Same file, reasoning on | prose 45.1, code edit 44.4 tok/s (thinking text is not drafted) | 38.3 GB at 200K | No | [GLM-4.7-Flash](docs/recipes/glm-4.7-flash.md) |
@@ -145,6 +150,7 @@ Speeds are generation speeds for the chosen configuration of each recipe.
 | KAT-Coder-V2.5-Dev fast (32 GB edition) | The fast recipe for 32 GB laptops (APEX I-Mini file) | prose 97.6, code edit 175.3 tok/s (Qwen3.6 DFlash 4, at 64K) | 17.8 GB at 64K | No | [KAT-Coder-V2.5](docs/recipes/kat-coder-v2.5.md#32-gb-edition-kat-coder-v25-dev-32gb) |
 | Gemma 4 E2B fast | Smallest Gemma 4, vision | prose 99.0, code edit 478.0 tok/s (n-gram + MTP 2) | 5.5 GB at 128K | Yes | [Gemma 4](docs/recipes/gemma-4.md#gemma-4-e2b) |
 | LFM2.5-24B-A2B thinking | Liquid AI's largest LFM2.5 (2B active), always reasons, text | prose 109.7, code edit 104.4 tok/s (no drafting) | 16.9 GB at 128K | No | [LFM](docs/recipes/lfm.md) |
+| LFM2.5-24B-A2B thinking (24 GB edition) | Fast reasoning MoE for 24 GB laptops (3-bit UD-IQ3_XXS) | prose 133.2, code edit 126.9 tok/s (no drafting) | 12.6 GB at 128K | No | [LFM2.5-24B-A2B](docs/recipes/lfm.md#lfm25-24b-24-gb-edition-lfm25-24b-a2b-24gb) |
 | LFM3-1.7B fast | Liquid AI's newest small model, tool calls | prose 117.3, code edit 206.2 tok/s (n-gram) | 5.4 GB at 256K | No | [LFM](docs/recipes/lfm.md) |
 | LFM3-VL-2B fast | Liquid AI's newest small vision model (no tool calls) | prose 117.4, code edit 203.0 tok/s (n-gram) | 4.3 GB at 128K | Yes | [LFM](docs/recipes/lfm.md) |
 
