@@ -97,7 +97,8 @@ export const AGENT_SCRIPT = [
   "try{const out=await mcp(s.brokerUrl,s.token,session,'tools/call',{name:c.name,arguments:args},100+toolCalls,Math.max(1000,deadline-Date.now()));session=out.session;text=toolText(out.json.result);}",
   "catch(e){ok=false;text=String(e&&e.message||e)}",
   "messages.push({role:'tool',content:text,tool_call_id:c.id});",
-  "if(c.name==='run_gates'&&ok){try{const g=JSON.parse(text);const pass=g.pass===true||(g.report&&g.report.pass===true);if(pass){reachedGates=true;return {stop:'pass',summary:'Gates passed.',turns,toolCalls,firstTool,reachedGates,cached}}}catch(e){}}",
+  // Same rule as gatePassed in agentLoop.ts: the target recipe, with every gate that was failing run and passed.
+  "if(c.name==='run_gates'&&ok){try{const g0=JSON.parse(text);const g=(g0&&g0.report)||g0;const failing=s.failing||[];const gs=Array.isArray(g.gates)?g.gates:[];const pass=g.pass===true&&(typeof g.recipe!=='string'||!s.recipe||g.recipe===s.recipe)&&failing.every((id)=>gs.some((x)=>x&&x.id===id&&x.status==='pass'));if(pass){reachedGates=true;return {stop:'pass',summary:'Gates passed.',turns,toolCalls,firstTool,reachedGates,cached}}}catch(e){}}",
   "if(c.name==='run_gates')reachedGates=true;",
   // Closes the tool-call loop and the turn loop; the capped return below closes main().
   '}}',
@@ -118,6 +119,9 @@ export interface AgentScriptInput {
   tools: { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }[];
   maxTurns: number;
   timeoutMs: number;
+  /** The recipe being built and the gates that were failing: a run_gates pass must cover them. */
+  recipe?: string;
+  failing?: string[];
   maxTokens?: number;
   reasoningEffort?: string;
   enableThinking?: boolean;

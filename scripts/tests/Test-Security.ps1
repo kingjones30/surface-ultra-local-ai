@@ -561,6 +561,44 @@ function Get-RouterBase { 'http://127.0.0.1:9' }
     Remove-Work $listenWork
 }
 
+Write-Host "Busy router is not restarted"
+$busyWork = New-Work
+try {
+    $scripts = Join-Path $busyWork 'scripts'
+    New-Item -ItemType Directory -Force -Path $scripts | Out-Null
+    Copy-Item (Join-Path $repo 'scripts\Start-Local-Models.ps1') (Join-Path $scripts 'Start-Local-Models.ps1')
+    # Stop-Local-Models.ps1 leaves a marker: the old code restarted a router whose reload timed out.
+    "Set-Content -LiteralPath (Join-Path `$PSScriptRoot 'stopped.txt') -Value 'stopped'" | Set-Content -LiteralPath (Join-Path $scripts 'Stop-Local-Models.ps1') -Encoding ascii
+    @'
+function Get-SurfaceUltraSettings {
+    [pscustomobject]@{
+        ListenAddress = '127.0.0.1'
+        RouterPort = 9
+        LlamaServer = 'missing-llama-server.exe'
+        PresetPath = 'missing-preset.ini'
+        LogDir = 'logs'
+        PidPath = 'router.pid'
+    }
+}
+function Get-RecipeCatalog { [pscustomobject]@{ recipes = @(); defaults = $null } }
+function Write-LocalModelsIni { @('downloaded-model') }
+function Get-ModelModes { @{} }
+function Get-ModelsMax { 1 }
+function Test-RouterRunning { $true }
+function Get-OwnedRouterProcess { [pscustomobject]@{ ProcessId = 1; CommandLine = 'llama-server.exe' } }
+function Get-RouterRestartReason { $null }
+function Get-RouterBase { 'http://127.0.0.1:9' }
+'@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
+    $busy = Invoke-Captured (Join-Path $scripts 'Start-Local-Models.ps1') ''
+    $restarted = Test-Path -LiteralPath (Join-Path $scripts 'stopped.txt')
+    if ($busy.Code -eq 0 -and -not $restarted -and $busy.Out -match 'left running') { Pass 'busy router is not restarted' }
+    else { Fail 'busy router is not restarted' "code=$($busy.Code) restarted=$restarted $($busy.Out)" }
+} catch {
+    Fail 'busy router is not restarted' $_.Exception.Message
+} finally {
+    Remove-Work $busyWork
+}
+
 Write-Host "Benchmark and prompt-cache bases"
 try {
     $token = 'unit-test-token-not-a-secret'

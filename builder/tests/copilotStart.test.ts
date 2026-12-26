@@ -41,6 +41,17 @@ describe('findCopilotCli', () => {
     const env = { LOCALAPPDATA: local, PATH: shimDir, PATHEXT: '.EXE' };
     expect(findCopilotCli(env, (p) => p.startsWith(shimDir))).toBeNull();
   });
+
+  it.runIf(process.platform === 'win32')("never returns npm's copilot.cmd, which spawn cannot start without a shell", () => {
+    const npmDir = path.join(local, '..', 'Roaming', 'npm');
+    const npmCmd = path.join(npmDir, 'copilot.CMD');
+    const realExe = path.join(otherDir, 'copilot.EXE');
+    const env = { PATH: [npmDir, otherDir].join(path.delimiter), PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+    // An .exe later on PATH wins over the .cmd earlier on it.
+    expect(findCopilotCli(env, (p) => p === npmCmd || p === realExe)).toBe(realExe);
+    // Only the .cmd: not found, so the message sends the user to Essentials.
+    expect(findCopilotCli(env, (p) => p === npmCmd)).toBeNull();
+  });
 });
 
 describe('containedCopilotError', () => {

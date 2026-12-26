@@ -20,6 +20,7 @@ import { rollbackTool } from './tools/rollback.js';
 import { loadModel, startRouter, stopRouter } from './tools/router.js';
 import { runGatesTool } from './tools/run-gates.js';
 import { ALLOWED_PRESET_KEYS, type PresetKey, type ToolName } from './types.js';
+import { killActiveScripts } from './tools/run-script.js';
 
 const PRESET_KEYS = Object.keys(ALLOWED_PRESET_KEYS) as [PresetKey, ...PresetKey[]];
 
@@ -145,12 +146,38 @@ function toolError(err: unknown) {
   return { isError: true as const, content: [{ type: 'text' as const, text: redactToolOutput(message) }] };
 }
 
+/** Tool calls still running. A broker closes when Copilot or the local agent timed out, and the tool it was waiting
+ *  on (a 6 h download, a gate run) used to keep going: its result then landed after the measure or the rollback. */
+const inFlight = new Set<Promise<unknown>>();
+
 async function call(fn: () => Promise<unknown>) {
+  const work = (async () => {
+    try {
+      return toolResult(await fn());
+    } catch (err) {
+      return toolError(err);
+    }
+  })();
+  inFlight.add(work);
   try {
-    return toolResult(await fn());
-  } catch (err) {
-    return toolError(err);
+    return await work;
+  } finally {
+    inFlight.delete(work);
   }
+}
+
+/**
+ * Stops the tool calls still running: their scripts' process trees are killed (again each second, since a tool such
+ * as run_gates starts its next script when one ends) until every call has returned, or maxMs passes.
+ */
+export async function stopInFlightTools(maxMs = 60_000, kill: () => number = killActiveScripts): Promise<number> {
+  const started = inFlight.size;
+  const until = Date.now() + maxMs;
+  while (inFlight.size > 0 && Date.now() < until) {
+    kill();
+    await Promise.race([Promise.allSettled([...inFlight]), new Promise((resolve) => setTimeout(resolve, 1000))]);
+  }
+  return started;
 }
 
 export function createServer(): McpServer {
@@ -345,6 +372,7 @@ export async function startHttpBroker(token: string = createBrokerToken()): Prom
     token,
     mcpRequests: () => mcpRequests,
     close: async () => {
+      await stopInFlightTools();
       for (const session of sessions.values()) {
         await session.transport.close().catch(() => undefined);
         await session.mcp.close().catch(() => undefined);

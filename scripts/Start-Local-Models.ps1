@@ -8,6 +8,13 @@ param([string]$Model, [string]$ListenAddress, [switch]$PresetsOnly)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
+# One start at a time (the sign-in shortcut and the app can both start the router): two at once each launched a
+# llama-server, and the loser's PID replaced the winner's in the PID file. Released when the PID is written, and by
+# Windows when this script exits.
+$startLock = New-Object System.Threading.Mutex($false, 'Local\SuperUltra-Router-Start')
+$haveLock = $false
+try { $haveLock = $startLock.WaitOne(180000) } catch [System.Threading.AbandonedMutexException] { $haveLock = $true }
+function Exit-StartLock { if ($script:haveLock) { $script:haveLock = $false; $startLock.ReleaseMutex() } }
 if ($ListenAddress) { $settings.ListenAddress = $ListenAddress }
 if ($settings.ListenAddress -ne '127.0.0.1') {
     Write-Host "WARNING: the router listen address is $($settings.ListenAddress), not 127.0.0.1. 0.0.0.0 listens on every network interface, so other machines can reach the router and ask it to load models. The default and the safe value is 127.0.0.1." -ForegroundColor Yellow
@@ -51,8 +58,15 @@ if (-not $needStart) {
     # The router reads the presets file when it starts, and again when GET /models?reload=1 asks it to. Ask, so a
     # model downloaded or changed since it started is listed now. The loaded model stays loaded unless its preset changed.
     $listed = @()
-    try { $listed = @((Invoke-RestMethod "$base/models?reload=1" -TimeoutSec 60).data | ForEach-Object { [string]$_.id }) } catch {}
+    $reloadError = $null
+    try { $listed = @((Invoke-RestMethod "$base/models?reload=1" -TimeoutSec 60).data | ForEach-Object { [string]$_.id }) } catch { $reloadError = $_.Exception.Message }
     $missing = @($ready | Where-Object { $listed -notcontains $_ })
+    if ($missing.Count -gt 0 -and $reloadError) {
+        # The router did not answer the reload (busy loading a large model, or a 5xx), so its model list says nothing
+        # about the presets. Restarting would cut off the user's chat or load in progress: leave it running, say so.
+        Write-Host "The local model router at $base/v1 is running but did not answer the presets reload ($reloadError). It was left running; try again once its current load finishes." -ForegroundColor Yellow
+        exit 0
+    }
     if ($missing.Count -eq 0) {
         Write-Host "The local model router is already running at $base/v1. It reloaded the presets file."
         if (-not $ownedRouter -and $alwaysIds.Count) {
@@ -91,14 +105,14 @@ if ($needStart) {
         }
         elseif (Get-Process -Id $loading.ProcessId -ErrorAction SilentlyContinue) {
             Write-Host "The local model router (PID $($loading.ProcessId)) is running but does not answer at $base. Stop it from Super Ultra (or .\scripts\Stop-Local-Models.ps1), then start it again. Last log lines ($log):" -ForegroundColor Red
-            if (Test-Path $log) { Get-Content $log -Tail 25 }
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 25 }
             exit 1
         }
     }
 }
 if ($needStart) {
     foreach ($f in $settings.LlamaServer, $settings.PresetPath) {
-        if (-not (Test-Path $f)) { Write-Host "Missing file: $f" -ForegroundColor Red; exit 1 }
+        if (-not (Test-Path -LiteralPath $f)) { Write-Host "Missing file: $f" -ForegroundColor Red; exit 1 }
     }
     # Another llama-server (started by hand or by another tool) holds GPU memory a router model needs. Tell the user;
     # never stop processes this script did not start.
@@ -116,7 +130,8 @@ if ($needStart) {
     # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
     $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru
     $null = $proc.Handle  # without an open handle, Windows PowerShell reports no ExitCode once the process ends
-    Set-Content -Path $settings.PidPath -Value $proc.Id -Encoding ascii
+    Set-Content -LiteralPath $settings.PidPath -Value $proc.Id -Encoding ascii
+    Exit-StartLock
     $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $false
     while (-not $proc.HasExited -and $sw.Elapsed.TotalSeconds -lt 60) {
         try { if ((Invoke-RestMethod "$base/health" -TimeoutSec 2).status -eq 'ok') { $ok = $true; break } } catch {}
@@ -129,7 +144,7 @@ if ($needStart) {
             exit 1
         }
         Write-Host "The router did not start. Last log lines ($log):" -ForegroundColor Red
-        if (Test-Path $log) { Get-Content $log -Tail 25 }
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 25 }
         exit 1
     }
     Write-Host "Router ready: $base/v1 (PID $($proc.Id)). Models:" -ForegroundColor Green
@@ -172,7 +187,7 @@ foreach ($id in $alwaysIds) {
     } while (-not (Test-ModelLoadSettled $state) -and $sw.Elapsed.TotalSeconds -lt 300)
     if ($state -ne 'loaded') {
         Write-Host "Always-on $id did not load (state: $state). Last log lines ($log):" -ForegroundColor Yellow
-        if (Test-Path $log) { Get-Content $log -Tail 10 }
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 10 }
     }
     else { Write-Host ("{0} loaded in {1:N0}s (always on)." -f $id, $sw.Elapsed.TotalSeconds) -ForegroundColor Green }
 }
@@ -192,7 +207,7 @@ if ($Model) {
         } while (-not (Test-ModelLoadSettled $state) -and $sw.Elapsed.TotalSeconds -lt 300)
         if ($state -ne 'loaded') {
             Write-Host "$Model did not load (state: $state). Last log lines ($log):" -ForegroundColor Red
-            if (Test-Path $log) { Get-Content $log -Tail 25 }
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 25 }
             exit 1
         }
         Write-Host ("{0} loaded in {1:N0}s." -f $Model, $sw.Elapsed.TotalSeconds) -ForegroundColor Green

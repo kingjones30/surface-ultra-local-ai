@@ -181,6 +181,8 @@ export async function runAgentAttempt(
     tools,
     maxTurns: AGENT_TURN_CAP,
     timeoutMs: req.timeoutMs,
+    recipe: req.recipe,
+    failing: req.report.gates.filter((g) => g.status === 'fail').map((g) => g.id),
     maxTokens: AGENT_MAX_TOKENS,
     ...thinking,
   };

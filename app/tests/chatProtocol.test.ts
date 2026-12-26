@@ -20,6 +20,7 @@ import {
   parseChatPayload,
   parseRouterModels,
   parseTimings,
+  shouldPreload,
   presetDefaults,
   readPropsVision,
   readRouterVision,
@@ -164,10 +165,11 @@ describe('timings, stream reduce, and request body', () => {
       promptTokens: 3,
       draftN: 4,
       draftAccepted: 1,
+      cachedTokens: null,
     });
     const merged = mergeTimings(
-      { predictedPerSecond: 10, promptPerSecond: 8, predictedTokens: 1, promptTokens: 2, draftN: null, draftAccepted: null },
-      { predictedPerSecond: null, promptPerSecond: 9, predictedTokens: 5, promptTokens: null, draftN: 2, draftAccepted: null },
+      { predictedPerSecond: 10, promptPerSecond: 8, predictedTokens: 1, promptTokens: 2, draftN: null, draftAccepted: null, cachedTokens: null },
+      { predictedPerSecond: null, promptPerSecond: 9, predictedTokens: 5, promptTokens: null, draftN: 2, draftAccepted: null, cachedTokens: null },
     );
     expect(merged).toEqual({
       predictedPerSecond: 10,
@@ -176,8 +178,9 @@ describe('timings, stream reduce, and request body', () => {
       promptTokens: 2,
       draftN: 2,
       draftAccepted: null,
+      cachedTokens: null,
     });
-    expect(hudText(null)).toEqual({ generation: '—', prompt: '—', tokens: '—', drafts: null, empty: true });
+    expect(hudText(null)).toEqual({ generation: '—', prompt: '—', tokens: '—', drafts: null, cache: null, empty: true });
     expect(hudText(merged).generation).toBe('10 tok/s');
     expect(hudText(merged).drafts).toBe('— accepted of 2 drafted');
   });
@@ -252,5 +255,42 @@ describe('timings, stream reduce, and request body', () => {
     expect(titleFromMessage('  hello   tide  ', false)).toBe('hello tide');
     expect(titleFromMessage('x'.repeat(60), false).endsWith('…')).toBe(true);
     expect(titleFromMessage('', true)).toBe('Image');
+  });
+});
+
+describe('prompt cache reuse in the HUD', () => {
+  it('reads llama.cpp cache_n and shows reused of total prompt', () => {
+    const t = parseTimings({ prompt_n: 22, cache_n: 1840, predicted_n: 40, predicted_per_second: 50, prompt_per_second: 900 });
+    expect(t?.cachedTokens).toBe(1840);
+    expect(hudText(t).cache).toBe('1840 of 1862 reused (99%)');
+  });
+  it('shows nothing when the router does not report it (never a made-up zero)', () => {
+    const t = parseTimings({ prompt_n: 22, predicted_n: 40 });
+    expect(t?.cachedTokens).toBeNull();
+    expect(hudText(t).cache).toBeNull();
+    expect(hudText(null).cache).toBeNull();
+  });
+  it('reports a cold first turn as 0% reused', () => {
+    expect(hudText(parseTimings({ prompt_n: 500, cache_n: 0 })).cache).toBe('0 of 500 reused (0%)');
+  });
+  it('keeps the cache count when a later chunk carries only speed', () => {
+    const merged = mergeTimings(parseTimings({ cache_n: 100, prompt_n: 5 }), parseTimings({ predicted_per_second: 40 }));
+    expect(merged?.cachedTokens).toBe(100);
+  });
+});
+
+describe('preload on model pick', () => {
+  const base = { live: true, id: 'qwen4-35b-a3b-fast', routerOk: true, listed: true, status: 'unloaded' };
+  it('loads a listed model that is not loaded yet', () => {
+    expect(shouldPreload(base)).toBe(true);
+    expect(shouldPreload({ ...base, status: null })).toBe(true);
+  });
+  it('does nothing when it is loaded or loading, the router is down, or in preview', () => {
+    expect(shouldPreload({ ...base, status: 'loaded' })).toBe(false);
+    expect(shouldPreload({ ...base, status: 'Loading' })).toBe(false);
+    expect(shouldPreload({ ...base, routerOk: false })).toBe(false);
+    expect(shouldPreload({ ...base, listed: false })).toBe(false);
+    expect(shouldPreload({ ...base, live: false })).toBe(false);
+    expect(shouldPreload({ ...base, id: '' })).toBe(false);
   });
 });

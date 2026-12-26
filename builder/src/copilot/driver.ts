@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGENT_TOKEN_VARIABLE, githubTokenFromHost } from '../mxc/home.js';
+import { findCopilotCli } from '../mxc/runtime.js';
 import { scriptEnv, toolPath } from '../tools/system-tools.js';
 import {
   buildCopilotArgs,
@@ -188,7 +189,9 @@ function stopProcess(child: ChildProcess): void {
 
 export async function runCopilot(request: CopilotRunRequest): Promise<CopilotRunResult> {
   const prepared = prepareCopilotRun(request);
-  const command = request.command ?? 'copilot';
+  // The same lookup as the contained run: the real install first, never VS Code's shim or an npm .cmd (which spawn
+  // without a shell cannot start, and libuv reported as plain "not found").
+  const command = request.command ?? findCopilotCli() ?? 'copilot';
   if (request.timeoutMs <= 0) {
     return {
       commandLine: prepared.commandLine,
