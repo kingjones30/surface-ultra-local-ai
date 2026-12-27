@@ -1,4 +1,4 @@
-export const PUBLISHER_NAME = 'King Jones';
+export const PUBLISHER_NAME = 'Myron Jones';
 
 interface SemVer { core: [number, number, number]; pre: string[] }
 
@@ -50,10 +50,10 @@ export function isDowngrade(current: string, next: string): boolean {
 }
 
 /**
- * The signer's common name must be exactly "King Jones". A subject such as
- * "CN=Not King Jones Inc" or one that only mentions the name in another field does not pass.
+ * The signer's common name must be exactly "Myron Jones". A subject such as
+ * "CN=Not Myron Jones Inc" or one that only mentions the name in another field does not pass.
  */
-export function publisherIsKingJones(subject: string | null | undefined): boolean {
+export function publisherIsOurs(subject: string | null | undefined): boolean {
   if (typeof subject !== 'string') return false;
   for (const part of splitDistinguishedName(subject)) {
     const eq = part.indexOf('=');
@@ -89,8 +89,8 @@ export function acceptUpdate(input: {
   if (isDowngrade(input.currentVersion, input.nextVersion)) {
     return { ok: false, error: 'Refusing to install an older version.' };
   }
-  if (input.signingOn && !publisherIsKingJones(input.publisherSubject)) {
-    return { ok: false, error: 'Refusing an update that is not signed by King Jones.' };
+  if (input.signingOn && !publisherIsOurs(input.publisherSubject)) {
+    return { ok: false, error: 'Refusing an update that is not signed by Myron Jones.' };
   }
   return { ok: true };
 }

@@ -15,7 +15,7 @@ const signingProfile = process.env.AZURE_SIGNING_PROFILE;
 const signingConfigured = Boolean(signingEndpoint && signingAccount && signingProfile);
 
 // Executables that ship inside the staged builder's packages belong to their authors (Microsoft's MXC and
-// ConPTY binaries are already signed by Microsoft). They are never signed as King Jones: signExts excludes
+// ConPTY binaries are already signed by Microsoft). They are never signed as Myron Jones: signExts excludes
 // each one by its path ending.
 function thirdPartyExecutables() {
   const root = path.join(__dirname, '.builder-stage', 'node_modules');
@@ -109,7 +109,7 @@ const config = {
     ...(signingConfigured
       ? {
           azureSignOptions: {
-            publisherName: 'King Jones',
+            publisherName: 'Myron Jones',
             endpoint: signingEndpoint,
             codeSigningAccountName: signingAccount,
             certificateProfileName: signingProfile,

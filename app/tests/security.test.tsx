@@ -136,12 +136,12 @@ describe('downloads and updates', () => {
     expect(downloadUrlAllowed('file:///C:/Windows/win.ini')).toBe(false);
   });
 
-  it('refuses a downgrade and a publisher that is not King Jones', () => {
+  it('refuses a downgrade and a publisher that is not Myron Jones', () => {
     expect(isDowngrade('1.2.0', '1.1.9')).toBe(true);
     expect(isDowngrade('1.2.0', '1.2.0')).toBe(false);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.1.0', signingOn: false, publisherSubject: null }).ok).toBe(false);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=Other' }).ok).toBe(false);
-    expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=King Jones' }).ok).toBe(true);
+    expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=Myron Jones' }).ok).toBe(true);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: false, publisherSubject: null }).ok).toBe(true);
   });
 
