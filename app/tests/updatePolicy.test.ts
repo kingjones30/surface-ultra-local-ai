@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { acceptUpdate, compareVersions, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, UPDATE_CHECK_EVERY_MS, updateErrorText } from '../electron/updatePolicy';
+import { acceptUpdate, compareVersions, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsOurs, UPDATE_CHECK_EVERY_MS, updateErrorText } from '../electron/updatePolicy';
 
 describe('update policy', () => {
   it('orders versions the way semver and electron-updater do, including nightlies', () => {
@@ -24,20 +24,20 @@ describe('update policy', () => {
     expect(isDowngrade('1.0.0', 'garbage')).toBe(true);
   });
 
-  it('accepts only the exact signer name King Jones', () => {
-    expect(publisherIsKingJones('CN=King Jones, O=King Jones, L=Seattle, S=Washington, C=US')).toBe(true);
-    expect(publisherIsKingJones('CN="King Jones", C=US')).toBe(true);
-    expect(publisherIsKingJones('CN=Not King Jones Inc, C=US')).toBe(false);
-    expect(publisherIsKingJones('CN=King Jones Labs')).toBe(false);
-    expect(publisherIsKingJones('CN=Mallory, O=King Jones')).toBe(false);
-    expect(publisherIsKingJones('O="CN=King Jones", CN=Mallory')).toBe(false);
-    expect(publisherIsKingJones('')).toBe(false);
-    expect(publisherIsKingJones(null)).toBe(false);
+  it('accepts only the exact signer name Myron Jones', () => {
+    expect(publisherIsOurs('CN=Myron Jones, O=Myron Jones, L=Seattle, S=Washington, C=US')).toBe(true);
+    expect(publisherIsOurs('CN="Myron Jones", C=US')).toBe(true);
+    expect(publisherIsOurs('CN=Not Myron Jones Inc, C=US')).toBe(false);
+    expect(publisherIsOurs('CN=Myron Jones Labs')).toBe(false);
+    expect(publisherIsOurs('CN=Mallory, O=Myron Jones')).toBe(false);
+    expect(publisherIsOurs('O="CN=Myron Jones", CN=Mallory')).toBe(false);
+    expect(publisherIsOurs('')).toBe(false);
+    expect(publisherIsOurs(null)).toBe(false);
   });
 
-  it('a signed app installs only King Jones updates; an unsigned app still refuses downgrades', () => {
-    expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=Not King Jones Inc' }).ok).toBe(false);
-    expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=King Jones, C=US' }).ok).toBe(true);
+  it('a signed app installs only Myron Jones updates; an unsigned app still refuses downgrades', () => {
+    expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=Not Myron Jones Inc' }).ok).toBe(false);
+    expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: true, publisherSubject: 'CN=Myron Jones, C=US' }).ok).toBe(true);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.1.0', signingOn: false, publisherSubject: null }).ok).toBe(false);
     expect(acceptUpdate({ currentVersion: '1.2.0', nextVersion: '1.3.0', signingOn: false, publisherSubject: null }).ok).toBe(true);
   });
@@ -66,7 +66,7 @@ describe('update policy', () => {
     // build (signtoolOptions.publisherName) would make every unsigned update fail, so only Azure signing sets it.
     const config = fs.readFileSync(path.resolve(__dirname, '../electron-builder.config.cjs'), 'utf8');
     expect(config).not.toMatch(/signtoolOptions/);
-    expect(config).toMatch(/signingConfigured\s*\?\s*\{\s*azureSignOptions:\s*\{\s*publisherName:\s*'King Jones'/);
+    expect(config).toMatch(/signingConfigured\s*\?\s*\{\s*azureSignOptions:\s*\{\s*publisherName:\s*'Myron Jones'/);
     expect(config).toMatch(/npmRebuild:\s*false/);
   });
 

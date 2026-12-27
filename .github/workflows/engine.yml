@@ -178,5 +178,5 @@ jobs:
           SIGNED: ${{ vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $notes = if ($env:SIGNED -eq 'true') { 'Signed with Azure Artifact Signing (publisher: King Jones).' } else { 'unsigned build: Windows may warn' }
+          $notes = if ($env:SIGNED -eq 'true') { 'Signed with Azure Artifact Signing (publisher: Myron Jones).' } else { 'unsigned build: Windows may warn' }
           gh release create $env:TAG engine/super-ultra-engine-win-arm64.zip engine/engine.json --target $env:GITHUB_SHA --title "Engine $($env:TAG -replace '^engine-', '')" --notes $notes

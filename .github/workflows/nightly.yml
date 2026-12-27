@@ -141,7 +141,7 @@ jobs:
           SIGNED: ${{ vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $notes = if ($env:SIGNED -eq 'true') { 'Nightly build on the nightly update channel. Signed (publisher: King Jones).' } else { 'Nightly build on the nightly update channel. unsigned build: Windows may warn' }
+          $notes = if ($env:SIGNED -eq 'true') { 'Nightly build on the nightly update channel. Signed (publisher: Myron Jones).' } else { 'Nightly build on the nightly update channel. unsigned build: Windows may warn' }
           $assets = @(Get-ChildItem release -File | ForEach-Object FullName)
           gh release create $env:TAG @assets --target $env:GITHUB_SHA --title "Nightly $env:VERSION" --notes $notes --prerelease
       - name: Keep only the last 7 nightlies

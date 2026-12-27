@@ -66,8 +66,8 @@ The installed app uses `electron-updater` with the GitHub provider. The owner an
 - On start, every few hours while it stays open (when the last check is 4 hours old, never during a download), and when you press **Check now** in Settings → Updates, the app checks the channel you picked: **Stable (weekly)** reads the `latest` channel file, **Nightly** reads the `nightly` channel file.
 - Settings → Updates shows the channel switch, a **Check now** button, download progress, the last-checked time and the current version.
 - A found update downloads in the background (only the changed blocks when the previous installer is still in the updater's cache). When it is ready, a toast offers **Restart now** or **Later**. Restart installs it silently, with no installer screens, and reopens the app on the new version. With Later, it installs silently the next time you close the app. You never run the installer again to update.
-- Before either install, the update passes the same checks as when it downloaded: never an older version, and, once signing is on, signed by King Jones. electron-updater's own install-on-quit stays off, because it would also install a download the app refused.
-- Once signing is on, only updates signed by publisher **King Jones** are accepted: the Windows signature check enforces the publisher recorded at build time. While builds are unsigned there is no publisher to check against, so the app says plainly in Settings that updates are unsigned.
+- Before either install, the update passes the same checks as when it downloaded: never an older version, and, once signing is on, signed by Myron Jones. electron-updater's own install-on-quit stays off, because it would also install a download the app refused.
+- Once signing is on, only updates signed by publisher **Myron Jones** are accepted: the Windows signature check enforces the publisher recorded at build time. While builds are unsigned there is no publisher to check against, so the app says plainly in Settings that updates are unsigned.
 
 ### Engine updates
 
@@ -102,6 +102,6 @@ Code signing uses Azure Artifact Signing (formerly Trusted Signing). Set this up
 6. Add three **variables** (same page, Variables tab): `AZURE_SIGNING_ENDPOINT` (the account endpoint for its region), `AZURE_SIGNING_ACCOUNT` (the signing account name) and `AZURE_SIGNING_PROFILE` (the certificate profile name).
 7. Recommended: in Settings → Environments, open the `release` environment (the release build jobs create it on their first run), limit its deployment branches to `main`, and move the three secrets from step 5 into it. Then only builds of `main` can sign. Give the app registration's service principal no role other than the signer role from step 4.
 
-The app build reads the three variables in `app\electron-builder.config.cjs` and only then sets `win.azureSignOptions` (publisher “King Jones”). The credentials in the secrets are read by Microsoft's signing module at signing time; they are never written into the repo, the config or any log. With the variables unset, local builds such as `npm run dist` stay unsigned and still succeed.
+The app build reads the three variables in `app\electron-builder.config.cjs` and only then sets `win.azureSignOptions` (publisher “Myron Jones”). The credentials in the secrets are read by Microsoft's signing module at signing time; they are never written into the repo, the config or any log. With the variables unset, local builds such as `npm run dist` stay unsigned and still succeed.
 
 Copyright (c) 2026 King Jones. This project is not affiliated with or endorsed by Microsoft or NVIDIA.

@@ -148,7 +148,7 @@ jobs:
           SIGNED: ${{ vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $signingLine = if ($env:SIGNED -eq 'true') { 'Signed (publisher: King Jones).' } else { 'unsigned build: Windows may warn' }
+          $signingLine = if ($env:SIGNED -eq 'true') { 'Signed (publisher: Myron Jones).' } else { 'unsigned build: Windows may warn' }
           # A plain-named copy of the installer, so releases/latest/download/Super-Ultra-Setup.exe (the README's
           # download link) works from the moment the release exists. The updater still uses the versioned file.
           $installer = Join-Path release "Super-Ultra-Setup-$($env:TAG.Substring(1)).exe"

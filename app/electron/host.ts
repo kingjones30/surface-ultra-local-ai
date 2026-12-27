@@ -16,7 +16,7 @@ import { forgetPid, rememberPid, stopAllTracked, trackedPid } from './tracked';
 import { wingetIdAllowed } from './wingetIds';
 import { redactSecrets } from './redact';
 import { allowedRedirect, downloadUrlAllowed } from './netAllow';
-import { acceptUpdate, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsKingJones, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
+import { acceptUpdate, downloadPercent, dueForUpdateCheck, isDowngrade, publisherIsOurs, PUBLISHER_NAME, updateErrorText } from './updatePolicy';
 import { engineNotPublishedMessage, enginePresent, engineUpdateState, ensureEngine, installEngine, scriptNeedsEngine, updateEngine, type EngineProgress, type EngineResult, type EngineSource } from './engineInstall';
 import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
@@ -476,7 +476,7 @@ async function ownSignatureSigned(): Promise<boolean | null> {
     const sig = await signatureSubject(process.execPath);
     if (!sig.known) { ownSignature = null; return null; }  // ask again next time
     if (!sig.valid) return false;
-    return publisherIsKingJones(sig.subject);
+    return publisherIsOurs(sig.subject);
   })();
   return ownSignature;
 }
@@ -503,10 +503,10 @@ function configureUpdater() {
   autoUpdater.autoDownload = false;
   autoUpdater.allowDowngrade = false;
   // electron-updater's own install-on-quit would install a download this app refused (older, or not signed by
-  // King Jones). installUpdateOnQuit does it instead, only for an update that passed those checks.
+  // Myron Jones). installUpdateOnQuit does it instead, only for an update that passed those checks.
   autoUpdater.autoInstallOnAppQuit = false;
   // The default Windows verifier enforces the publisher recorded at build
-  // time (King Jones once Azure signing is on, none while unsigned).
+  // time (Myron Jones once Azure signing is on, none while unsigned).
   autoUpdater.setFeedURL({ provider: 'github', owner: repo.owner, repo: repo.repo, channel: autoUpdater.channel ?? undefined });
 }
 async function checkForUpdates(): Promise<UpdateState> {
@@ -561,7 +561,7 @@ autoUpdater.on('update-downloaded', (info) => {
     if (signingOn) {
       const file = info.downloadedFile;
       if (!file) {
-        updateState = { ...updateState, status: 'error', availableVersion: version, error: 'Refusing an update that is not signed by King Jones.' };
+        updateState = { ...updateState, status: 'error', availableVersion: version, error: 'Refusing an update that is not signed by Myron Jones.' };
         sendUpdateState();
         return;
       }
