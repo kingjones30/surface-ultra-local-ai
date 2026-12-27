@@ -18,7 +18,7 @@ The other Gemma 4 sizes (26B-A4B, 12B, E4B) are in [Gemma 4](gemma-4.md).
 
 | File | Size | Hugging Face repo |
 |---|---|---|
-| `Gemma-4-31B-IT-NVFP4-MID-HIGH.gguf` | 17.99 GB (17,992,342,944 bytes) | [esatapedico/Gemma-4-31B-IT-NVFP4-GGUF](https://huggingface.co/esatapedico/Gemma-4-31B-IT-NVFP4-GGUF) |
+| `Gemma-4-31B-IT-NVFP4-MID-HIGH.gguf` | 17.99 GB (17,992,362,244 bytes) | [esatapedico/Gemma-4-31B-IT-NVFP4-GGUF](https://huggingface.co/esatapedico/Gemma-4-31B-IT-NVFP4-GGUF) |
 | `mtp-gemma-4-31B-it-Q8_0.gguf` | 0.51 GB (514,687,104 bytes, MTP draft head) | [ggml-org/gemma-4-31B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-31B-it-GGUF) |
 | `mmproj-F16.gguf`, saved as `mmproj-gemma-4-31B-it-F16.gguf` | 1.20 GB (1,198,957,024 bytes, vision projector) | [unsloth/gemma-4-31B-it-GGUF](https://huggingface.co/unsloth/gemma-4-31B-it-GGUF) |
 

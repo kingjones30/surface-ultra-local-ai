@@ -28,6 +28,7 @@ export const modelsCopy = {
   filterAll: (n: number) => `All ${n}`,
   filterDownloaded: (n: number) => `Downloaded ${n}`,
   filterThinking: 'Thinking',
+  filterSmall: (n: number) => `Small ${n}`,
   filterFits: (n: number) => `Fits this PC ${n}`,
   fitFull: (k: number) => `Fits this PC · ${k}K`,
   fitReduced: (k: number) => `Fits at ${k}K`,

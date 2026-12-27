@@ -1,0 +1,8 @@
+{
+  "source": "docs/recipes/qwen3.8-27b.md 32 GB edition speed table, row \"32 GB edition\" (speed gate, b12974-3, 2026-12-26): prose 49.2, code edit 75.6, long prompt 46.6.",
+  "expectedTokS": {
+    "prose": 49.2,
+    "codeEdit": 75.6,
+    "longPrompt": 46.6
+  }
+}

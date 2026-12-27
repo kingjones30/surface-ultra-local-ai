@@ -50,6 +50,39 @@ At temperature 0, answers are identical with and without the draft. Arithmetic, 
 
 Prompt caching passes the two-turn check: turn 2 reused 2,216 of 2,239 prompt tokens and answered in 0.63 s. The thinking preset reused 2,173 of 2,206.
 
+
+
+
+## 32 GB edition (`minicpm-v-4.7-32gb`)
+
+The `minicpm-v-4.7-fast` recipe needs 28.4 GB of GPU memory even at 32K, more than a 32 GB laptop can give a model
+(about 21 GB; see [which models fit](../which-model-fits.md)). The 32 GB edition is the same model with the same
+draft, projector and sampling in a 3-bit file, openbmb's own **mix_q3gud_im** (their imatrix-calibrated 3-bit mix).
+The app lists it under "Fits this PC" where the full recipe does not fit at its full context, and under "Small" on
+every PC it fits.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `MiniCPM-V-4_7-35B-A3B-mix_q3gud_im.gguf` | 15.50 GB (15,503,944,896 bytes; the full file is 20.10 GB) | [openbmb/MiniCPM-V-4.7-35B-A3B-gguf](https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B-gguf) |
+
+Settings are the full recipe's except **micro-batch 256** (it uses 2048), which needs less GPU memory. Speed (tok/s,
+the speed gate's prompts, two runs each, 256K context, engine b12974-3, 2026-12-26):
+
+| Build | Prose | Code edit | Long prompt |
+|---|---|---|---|
+| **32 GB edition** | **107.1** | **148.6** | **71.7** |
+
+- **GPU memory of the model process:** 19.2 GB at 32K, 20.3 GB at 64K, 26.6 GB at 256K.
+- **Quality against the full recipe's file** (20 x 512 tokens of its own answers to 40 prompts): KL divergence 0.148
+  (median 0.000), same top token 91.9%, perplexity +6.8% (1.654 vs 1.550).
+- **Checks through the router:** the four fixed answers right; vision read "HERON 6274"; `get_weather` called for
+  Lisbon; the 1,500-token answer completed; prompt cache turn 2 reused 2,217 tokens (turn 1's 2,179-token prompt and
+  part of its answer) (PASS).
+- **Long work at the shipped sampling**, asked with thinking off (a four-argument tool call plus a complete Python
+  module with unit tests; a round passes with valid arguments, code that compiles, no repeated blocks and a clean
+  stop): 8 of 8 rounds passed (the full recipe also 8 of 8). openbmb's smaller IQ3_XS (14.48 GB) was tried first and
+  is not used: 7 of 8, with a syntax error the full recipe never made.
+
 ## Gotchas
 
 - At 256K context the draft configurations use about 34.5 GB versus about 27 GB plain. If a server fails to start with an out-of-memory error right after another one stopped, wait for the GPU memory to be released first.

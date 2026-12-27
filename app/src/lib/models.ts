@@ -17,13 +17,18 @@ export function speedOf(recipe: Recipe): { value: string | null; label: string }
   return { value: m[2].replace(/\s+/g, ''), label: m[1].trim() };
 }
 
-/** Short tags a card shows: vision, and the reasoning mode its id names. */
+/** True for a recipe that reasons before it answers. A smaller edition's id ends in its PC size, so its full recipe's id
+ *  names the mode. */
+export const isThinking = (recipe: Recipe): boolean => /-thinking$/.test(recipe.editionOf ?? recipe.id);
+
+/** Short tags a card shows: vision, and the reasoning mode its id (or its full recipe's id) names. */
 export function tagsOf(recipe: Recipe): string[] {
   const tags: string[] = [];
+  const mode = recipe.editionOf ?? recipe.id;
   if (recipe.copilot.vision) tags.push('Vision');
-  if (/-thinking$/.test(recipe.id)) tags.push('Thinking');
-  else if (/-lossless$/.test(recipe.id)) tags.push('Lossless');
-  else if (/-fast$/.test(recipe.id)) tags.push('Fast');
+  if (isThinking(recipe)) tags.push('Thinking');
+  else if (/-lossless$/.test(mode)) tags.push('Lossless');
+  else if (/-fast$/.test(mode)) tags.push('Fast');
   return tags;
 }
 

@@ -22,7 +22,7 @@ import { copyChanged, copyChangedSync, copySummary } from './repoCopy';
 import { realFileInside, safeSaveAs, settingsFolderProblem, type FolderLimits } from './pathGuard';
 import { externalOpenAllowed } from './linkPolicy';
 import { checkSmartAppControl, SAC_SETTINGS_URI, type SacCheck } from './smartAppControl';
-import { parseSignInResult, signInValuesChanged, type SignInResult } from './signInStart';
+import { parseSignInResult, renameOldStartupLinks, ROUTER_LINK, SERVICES_LINK, type SignInResult, signInValuesChanged } from './signInStart';
 import { COPILOT_CLOSE_SCRIPT, copilotLeft } from './copilotApp';
 import { fetchThinkingProps, parseEngineBuild, readEngineVersion, readRecipeOverrides, reloadModel, routerModels, saveModelSetting, tryRecipeSettings } from './features/models/settings';
 import { runCaptured } from './features/monitor/proc';
@@ -443,9 +443,10 @@ async function servicesHealth() {
     return { running: false, error: `Not reachable: ${e instanceof Error ? e.message : String(e)}`, servicesPort: servicesSettings().servicesPort };
   }
 }
-function servicesStartupLink(): string {
-  return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Surface Ultra AI Services.lnk');
+function startupFolder(): string {
+  return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
 }
+function servicesStartupLink(): string { return path.join(startupFolder(), SERVICES_LINK); }
 
 const WINGET = [
   { id: 'GitHub.CopilotApp', label: 'GitHub Copilot app' },
@@ -905,8 +906,9 @@ async function servicesRerank(query: string, documents: string[]) {
     return { ok: true, model: j.model ?? null, backend: j.backend ?? null, results: (j.results ?? []).map((x: any) => ({ index: Number(x.index), score: Number(x.relevance_score) })) };
   } catch (e) { return { ok: false, error: `Could not reach the services: ${e instanceof Error ? e.message : String(e)}` }; }
 }
-function npuStartupStatus() { return { on: fs.existsSync(servicesStartupLink()) }; }
+function npuStartupStatus() { renameOldStartupLinks(startupFolder()); return { on: fs.existsSync(servicesStartupLink()) }; }
 async function npuSetStartup(on: boolean) {
+  renameOldStartupLinks(startupFolder());
   const link = servicesStartupLink();
   if (!on) { try { fs.unlinkSync(link); } catch { /* already gone */ } return { ok: true, on: false }; }
   const script = path.join(repoRoot(), 'scripts', 'Start-AI-Services.ps1');
@@ -976,7 +978,7 @@ async function modelTrySettings(recipeId: unknown) {
   }
   return tryRecipeSettings(routerBaseOf(), recipeId);
 }
-function startupStatus() { return fs.existsSync(path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Surface Ultra Local Models Router.lnk')); }
+function startupStatus() { renameOldStartupLinks(startupFolder()); return fs.existsSync(path.join(startupFolder(), ROUTER_LINK)); }
 async function copilotStatus() {
   const out = await exec('powershell.exe', ['-NoProfile', '-Command', "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*\\GitHub Copilot\\*' } | Select-Object -First 1 -ExpandProperty Id"], 15000);
   return { running: /^\d+/.test(out.trim()) };
@@ -1028,7 +1030,7 @@ function onReady() {
   // Once the window is on screen, bring the user's copy of the repo up to date: the small files, then Build Mode's
   // packages in the background. Anything that needs them sooner copies what it needs (repoRoot, builderReady).
   // Then rewrite the sign-in shortcut when it is on, so one made by an older version starts the router again.
-  const prepareRepo = () => setImmediate(() => { refreshSignInStart(); void builderReady().catch(() => undefined); });
+  const prepareRepo = () => setImmediate(() => { npuStartupStatus(); refreshSignInStart(); void builderReady().catch(() => undefined); });
   if (win && !win.isVisible()) win.once('show', prepareRepo); else prepareRepo();
   void checkForUpdates();
   // An app left open for days still finds new versions: every 30 minutes it looks again if the last check is

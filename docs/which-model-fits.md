@@ -42,13 +42,19 @@ Context each recipe gets, by PC size ("no" = left out: too big even at 32K). GPU
 | lfm3-vl-2b-fast | 3.4 GB | 4.9 GB at 125K | 125K | 125K | 125K | 125K |
 | gemma-4-e2b-fast | 7.8 GB | 9.2 GB at 128K | 128K | 128K | 128K | 128K |
 | gemma-4-e4b-fast | 8.6 GB | 11.0 GB at 128K | 128K | 128K | 128K | 128K |
+| lfm2.5-24b-a2b-24gb | 10.4 GB | 12.6 GB at 128K | 128K | 128K | 128K | 128K |
+| ornith-1.5-9b-24gb | 11.4 GB | 20.6 GB at 256K | 64K | 256K | 256K | 256K |
 | nemotron-3.5-bolt-e4b-fast | 12.5 GB | 13.2 GB at 64K | 64K | 64K | 64K | 64K |
 | gemma-4-12b-fast | 12.8 GB | 15.2 GB at 128K | 32K | 128K | 128K | 128K |
+| inkling-2-mini-32gb | 14.4 GB | 18.3 GB at 128K | no | 128K | 128K | 128K |
 | lfm2.5-24b-a2b-thinking | 15.0 GB | 17.5 GB at 128K | no | 128K | 128K | 128K |
 | kat-coder-v2.5-dev-32gb | 16.9 GB | 23.2 GB at 256K | no | 128K | 256K | 256K |
 | ornith-1.5-9b-fast / -thinking | 17.0 GB | 26.8 GB at 256K | no | 64K | 256K | 256K |
+| qwen3.8-27b-32gb | 17.0 GB | 23.7 GB at 128K | no | 64K | 128K | 128K |
 | ornith-1.5-35b-32gb | 18.1 GB | 24.4 GB at 256K | no | 128K | 256K | 256K |
 | qwen3.6-35b-a3b-32gb | 18.6 GB | 25.0 GB at 256K | no | 64K | 256K | 256K |
+| minicpm-v-4.7-32gb | 19.2 GB | 26.6 GB at 256K | no | 64K | 256K | 256K |
+| muse-glimmer-30b-32gb | 19.2 GB | 20.8 GB at 128K | no | 128K | 128K | 128K |
 | gemma-4-26b-a4b-fast | 20.4 GB | 27.0 GB at 256K | no | 32K | 256K | 256K |
 | nemotron-3.5-lightning-fast | 22.4 GB | 27.8 GB at 256K | no | no | 256K | 256K |
 | kat-coder-v2.5-dev-fast | 24.9 GB | 32.0 GB at 256K | no | no | 256K | 256K |
@@ -73,10 +79,33 @@ fits a 24 GB PC at 32K and a 32 GB PC at 256K.
 32 GB edition (`-32gb`): the same model, draft and settings in mudler's APEX I-Mini file (13.5-14.3 GB, MoE-aware mixed
 precision) with micro-batch 512. They fit a 32 GB laptop at 64K (Qwen3.6) and 128K (Ornith, KAT-Coder), generate
 faster than the full recipes (code edits 172.5-185.7 tok/s on engine b12613) and score KL divergence 0.080
-(Qwen3.6), 0.103 (KAT-Coder) and 0.191 (Ornith) against their full recipes' files. "Fits this PC" shows an edition only
-where its full recipe does not fit at full context, so a 64 GB PC sees the full recipes and a 32 GB laptop the
-editions. Details are in each recipe page ([Qwen3.6](recipes/qwen3.6-35b-a3b.md#32-gb-edition-qwen36-35b-a3b-32gb),
-[Ornith 1.5](recipes/ornith-1.5.md#35b-32-gb-edition-ornith-15-35b-32gb),
+(Qwen3.6), 0.103 (KAT-Coder) and 0.191 (Ornith) against their full recipes' files.
+
+Four more models have a 32 GB edition in a 3-bit file, and two have a **24 GB edition** (`-24gb`): LFM2.5-24B in 3-bit
+and Ornith 1.5 9B in Q4_K_M. Each one had to pass the same checks before it was added: KL divergence of at most 0.205
+against the full recipe's file (what the Gemma 4 26B recipe itself scores against Q8_0), every router check, and long
+work at the shipped settings (a tool call plus a complete Python module with tests) without missing more rounds than
+the full recipe. All measured 2026-12-26 on engine b12974-3.
+
+| Edition | File | Size (full recipe) | KL divergence | Same top token | Code edit |
+|---|---|---|---|---|---|
+| [qwen3.8-27b-32gb](recipes/qwen3.8-27b.md#32-gb-edition-qwen38-27b-32gb) | UD-IQ3_XXS | 10.9 GB (19.2 GB) | 0.066 | 92.5% | 75.6 tok/s |
+| [inkling-2-mini-32gb](recipes/inkling-2-mini.md#32-gb-edition-inkling-2-mini-32gb) | UD-IQ3_XXS | 11.7 GB (17.6 GB) | 0.026 | 94.3% | 49.5 tok/s |
+| [minicpm-v-4.7-32gb](recipes/minicpm-v-4.7.md#32-gb-edition-minicpm-v-47-32gb) | mix_q3gud_im | 15.5 GB (20.1 GB) | 0.148 | 91.9% | 148.6 tok/s |
+| [muse-glimmer-30b-32gb](recipes/muse-glimmer-30b.md#32-gb-edition-muse-glimmer-30b-32gb) | UD-IQ3_XXS | 13.1 GB (17.0 GB) | 0.133 | 86.3% | 75.5 tok/s |
+| [lfm2.5-24b-a2b-24gb](recipes/lfm.md#lfm25-24b-24-gb-edition-lfm25-24b-a2b-24gb) | UD-IQ3_XXS | 9.0 GB (13.6 GB) | 0.107 | 87.0% | 126.9 tok/s |
+| [ornith-1.5-9b-24gb](recipes/ornith-1.5.md#9b-24-gb-edition-ornith-15-9b-24gb) | Q4_K_M | 5.8 GB (9.8 GB) | 0.024 | 95.8% | 132.4 tok/s |
+
+Tried and left out, because the small file answered too differently from the full recipe: Gemma 4 26B (KL divergence
+0.599 in UD-IQ3_XXS, 0.905 in APEX I-Mini), Gemma 4 31B (0.628 in UD-IQ3_XXS), GLM-4.7-Flash (0.555 in UD-IQ3_XXS,
+0.259 in UD-Q3_K_XL), and Ornith 1.5 9B in 3-bit (0.138, but it got 47 x 83 wrong), which is why its edition is
+Q4_K_M.
+
+"Fits this PC" shows an edition only where its full recipe does not fit at full context, so a 64 GB PC sees the full
+recipes and a 32 GB laptop the editions. The **Small** filter lists every edition that runs on the PC, for a 64 GB or
+128 GB PC that should keep memory free for other apps. Details are in each recipe page
+([Qwen3.6](recipes/qwen3.6-35b-a3b.md#32-gb-edition-qwen36-35b-a3b-32gb), [Ornith
+1.5](recipes/ornith-1.5.md#35b-32-gb-edition-ornith-15-35b-32gb),
 [KAT-Coder](recipes/kat-coder-v2.5.md#32-gb-edition-kat-coder-v25-dev-32gb)).
 
 ## What you can change

@@ -9,11 +9,15 @@ param([switch]$Remove, [string]$LinkPath)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $settings = Get-SurfaceUltraSettings
-$linkPath = if ($LinkPath) { $LinkPath } else { Join-Path ([Environment]::GetFolderPath('Startup')) 'Surface Ultra Local Models Router.lnk' }
+$startup = [Environment]::GetFolderPath('Startup')
+$linkPath = if ($LinkPath) { $LinkPath } else { Join-Path $startup 'Super Ultra Model Router.lnk' }
+# The shortcut's name up to 1.0.10; left behind it would start the router a second time at sign-in.
+$oldLink = if ($LinkPath) { $null } else { Join-Path $startup 'Surface Ultra Local Models Router.lnk' }
 $saved = Join-Path $settings.RepoRoot 'config\sign-in.json'
 
 if ($Remove) {
     Remove-Item -LiteralPath $linkPath -ErrorAction SilentlyContinue
+    if ($oldLink) { Remove-Item -LiteralPath $oldLink -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $saved -ErrorAction SilentlyContinue
     Write-Host "Removed $linkPath"
     return
@@ -45,4 +49,5 @@ $s.WorkingDirectory = $settings.RepoRoot
 $s.WindowStyle = 7
 $s.Description = 'Start the local model router at sign-in'
 $s.Save()
+if ($oldLink -and (Test-Path -LiteralPath $linkPath)) { Remove-Item -LiteralPath $oldLink -ErrorAction SilentlyContinue }
 if (Test-Path -LiteralPath $linkPath) { Write-Host "ok $linkPath (engine $($settings.LlamaServer))" } else { Write-Host "FAILED $linkPath" -ForegroundColor Red; exit 1 }

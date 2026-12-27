@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $settings = Get-SurfaceUltraSettings
 $root = $settings.RepoRoot
 
-Write-Host "Surface Ultra local AI - setup check"
+Write-Host "Super Ultra - setup check"
 $arch = $env:PROCESSOR_ARCHITECTURE
 if (-not (Test-WindowsArm64)) {
     Write-Host "  Windows on Arm64: not detected (PROCESSOR_ARCHITECTURE=$arch). These recipes target Windows on Arm64." -ForegroundColor Yellow

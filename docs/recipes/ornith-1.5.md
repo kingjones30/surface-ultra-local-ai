@@ -140,6 +140,38 @@ It generates faster than the full recipe (82.4 / 153.4 at 256K on b12613), becau
   and streamed (`get_weather` Lisbon, Paris); 1,500-token answer at 99.0 tok/s; prompt cache turn 2 reused 2,214 of 2,237
   tokens (PASS); load and first reply 13 s.
 
+
+## 9B 24 GB edition (`ornith-1.5-9b-24gb`)
+
+The `ornith-1.5-9b-fast` recipe needs 17.0 GB of GPU memory even at 32K, more than a 24 GB laptop can give a model
+(about 13.5 GB; see [which models fit](../which-model-fits.md)). The 24 GB edition is the same model with the same
+draft, projector and sampling in a smaller file, ornith-ai's own **Q4_K_M**. A 3-bit file (bartowski's IQ3_XXS, 4.28
+GB) was tried first and is not used: it answered 47 x 83 with 3941 instead of 3901 at every context. The app lists it
+under "Fits this PC" where the full recipe does not fit at its full context, and under "Small" on every PC it fits.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `Ornith-1.5-9B-Q4_K_M.gguf` | 5.78 GB (5,780,090,816 bytes; the full file is 9.79 GB) | [ornith-ai/Ornith-1.5-9B-GGUF](https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF) |
+
+Settings are the full recipe's except **micro-batch 512** (it uses 1024), which needs less GPU memory. Speed (tok/s,
+the speed gate's prompts, two runs each, 256K context, engine b12974-3, 2026-12-26):
+
+| Build | Prose | Code edit | Long prompt |
+|---|---|---|---|
+| **24 GB edition** | **67.4** | **132.4** | **56.6** |
+| Full recipe, same prompts | 48.8 | 123.0 | 40.5 |
+
+- **GPU memory of the model process:** 11.4 GB at 32K, 12.8 GB at 64K, 20.6 GB at 256K.
+- **Quality against the full recipe's file** (20 x 512 tokens of its own answers to 40 prompts): KL divergence 0.024
+  (median 0.001), same top token 95.8%, perplexity +2.3% (1.589 vs 1.553).
+- **Checks through the router:** the four fixed answers right; vision read "HERON 6274"; `get_weather` called for
+  Lisbon; the 1,500-token answer completed; prompt cache turn 2 reused 2,214 tokens (turn 1's 2,179-token prompt and
+  part of its answer) (PASS).
+- **Long work at the shipped sampling**, asked with thinking off (a four-argument tool call plus a complete Python
+  module with unit tests; a round passes with valid arguments, code that compiles, no repeated blocks and a clean
+  stop): 7 of 8 rounds passed, the same as the full recipe (7 of 8). The one miss was a syntax error; the full
+  recipe's was an answer without tests. Both often put the tests in a second code block.
+
 ## Gotchas
 
 - These are reasoning models. With reasoning on, give them room: the 35B can think for a few thousand tokens before answering, so small `max_tokens` values return an empty answer.

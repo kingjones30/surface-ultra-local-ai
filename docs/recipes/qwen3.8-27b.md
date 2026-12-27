@@ -67,6 +67,38 @@ long-prompt answers are short (57-73 tokens), so that column is noisy.
 | Prompt cache, turn 2 reuse | 2,211 of 2,238 tokens (PASS) |
 | GPU memory of the model process at 128K | 30.6 GB + 3.1 GB shared |
 
+
+
+
+## 32 GB edition (`qwen3.8-27b-32gb`)
+
+The `qwen3.8-27b-fast` recipe needs 26.8 GB of GPU memory even at 32K, more than a 32 GB laptop can give a model
+(about 21 GB; see [which models fit](../which-model-fits.md)). The 32 GB edition is the same model with the same
+draft, projector and sampling in a 3-bit file, unsloth's **UD-IQ3_XXS** (imatrix-calibrated, important layers kept
+larger). The app lists it under "Fits this PC" where the full recipe does not fit at its full context, and under
+"Small" on every PC it fits.
+
+| File | Size | Hugging Face repo |
+|---|---|---|
+| `Qwen3.8-27B-UD-IQ3_XXS.gguf` | 10.93 GB (10,934,860,704 bytes; the full file is 19.23 GB) | [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) |
+
+Settings are the full recipe's except **micro-batch 512** (it uses 1024), which needs less GPU memory. Speed (tok/s,
+the speed gate's prompts, two runs each, 128K context, engine b12974-3, 2026-12-26):
+
+| Build | Prose | Code edit | Long prompt |
+|---|---|---|---|
+| **32 GB edition** | **49.2** | **75.6** | **46.6** |
+| Full recipe, same prompts | 42.6 | 62.6 | 35.1 |
+
+- **GPU memory of the model process:** 17.0 GB at 32K, 19.2 GB at 64K, 23.7 GB at 128K.
+- **Quality against the full recipe's file** (20 x 512 tokens of its own answers to 40 prompts): KL divergence 0.066
+  (median 0.005), same top token 92.5%, perplexity +4.5% (1.459 vs 1.397).
+- **Checks through the router:** the four fixed answers right; vision read "HERON 6274"; `get_weather` called for
+  Lisbon; the 1,500-token answer completed; prompt cache turn 2 reused 2,211 of turn 1's 2,215 prompt tokens (PASS).
+- **Long work at the shipped sampling**, asked with thinking off (a four-argument tool call plus a complete Python
+  module with unit tests; a round passes with valid arguments, code that compiles, no repeated blocks and a clean
+  stop): 3 of 3 rounds passed (the full recipe also 3 of 3).
+
 ## Gotchas
 
 - Qwen reasons before it answers, and the reasoning counts toward `max_tokens`; raise the limit if answers get cut off.

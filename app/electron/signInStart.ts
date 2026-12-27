@@ -4,6 +4,31 @@
 // app's script folder and never started the router. The app rewrites the shortcut at each start and whenever one of
 // these settings changes, so old shortcuts are fixed and a moved engine is followed.
 
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** The Startup-folder shortcuts. Install-Startup.ps1 writes the router's, the app writes the services'. */
+export const ROUTER_LINK = 'Super Ultra Model Router.lnk';
+export const SERVICES_LINK = 'Super Ultra AI Services.lnk';
+/** Names used up to 1.0.10. Left in place, each would start its server a second time at sign-in. */
+const OLD_LINKS: ReadonlyArray<readonly [string, string]> = [
+  ['Surface Ultra Local Models Router.lnk', ROUTER_LINK],
+  ['Surface Ultra AI Services.lnk', SERVICES_LINK],
+];
+
+/** Gives shortcuts made by an earlier version their current names, so "Start with Windows" stays on. Runs before every
+ * look at a shortcut: one that could not be renamed yet must not show as off while it still starts a server. */
+export function renameOldStartupLinks(folder: string): void {
+  for (const [from, to] of OLD_LINKS) {
+    const old = path.join(folder, from);
+    const now = path.join(folder, to);
+    try {
+      if (!fs.existsSync(old)) continue;
+      if (fs.existsSync(now)) fs.unlinkSync(old); else fs.renameSync(old, now);
+    } catch { /* locked or read-only: the next look tries again */ }
+  }
+}
+
 export interface SignInValues { engineDir: string; modelsDir: string; routerPort: number }
 
 /** True when a setting the sign-in start depends on changed. */

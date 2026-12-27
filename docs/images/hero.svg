@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-labelledby="hero-title hero-desc">
-  <title id="hero-title">Surface Laptop Ultra: Local AI Recipes</title>
-  <desc id="hero-desc">Private chat, vision and speech models tuned and measured on the RTX Spark N1X and served to GitHub Copilot through one local router. 285.8 tokens per second code edit, 3,230 tokens per second prompt reading, 17 ready-made recipes.</desc>
+  <title id="hero-title">Super Ultra: private local AI</title>
+  <desc id="hero-desc">Private chat, vision and speech models tuned and measured on the RTX Spark N1X and served to GitHub Copilot through one local router. 285.8 tokens per second code edit, 3,230 tokens per second prompt reading, 37 ready-made recipes.</desc>
   <defs>
     <clipPath id="card"><rect width="1280" height="420" rx="28"/></clipPath>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -128,8 +128,8 @@
 
     <!-- words -->
     <g font-family="'Segoe UI Variable Display','Segoe UI',Inter,-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
-      <text x="64" y="108" font-size="16" font-weight="600" letter-spacing="4.2" fill="#A5B4FC">SURFACE LAPTOP ULTRA  ·  RTX SPARK N1X</text>
-      <text x="62" y="182" font-size="64" font-weight="700" letter-spacing="-0.5" fill="url(#title-ink)">Local AI Recipes</text>
+      <text x="64" y="108" font-size="16" font-weight="600" letter-spacing="4.2" fill="#A5B4FC">LOCAL AI FOR SURFACE LAPTOP ULTRA  ·  RTX SPARK N1X</text>
+      <text x="62" y="182" font-size="64" font-weight="700" letter-spacing="-0.5" fill="url(#title-ink)">Super Ultra</text>
       <text x="64" y="228" font-size="21" fill="#C7D2FE" fill-opacity="0.9">Private chat, vision and speech models, tuned and measured on the</text>
       <text x="64" y="258" font-size="21" fill="#C7D2FE" fill-opacity="0.9">laptop and served to GitHub Copilot through one local router.</text>
 
@@ -144,7 +144,7 @@
 
         <rect x="600" y="300" width="232" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
         <circle cx="622" cy="322" r="5" fill="#F0ABFC"/>
-        <text x="636" y="328" fill="#FFFFFF"><tspan font-weight="700">17 recipes</tspan><tspan fill="#C7D2FE"> ready to run</tspan></text>
+        <text x="636" y="328" fill="#FFFFFF"><tspan font-weight="700">37 recipes</tspan><tspan fill="#C7D2FE"> ready to run</tspan></text>
       </g>
     </g>
   </g>
