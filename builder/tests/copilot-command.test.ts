@@ -14,6 +14,8 @@ import {
 } from '../src/copilot/command.js';
 import { countToolCalls, localProviderForRecipe, prepareCopilotRun, runCopilot, summarizeCopilotOutput } from '../src/copilot/driver.js';
 import { availableToolsArgument, DENY_TOOL_ARGUMENT } from '../src/copilot/tools.js';
+import { setRollbackFloor } from '../src/journal.js';
+import { rollbackFloorFrom } from '../src/server.js';
 
 const dirs: string[] = [];
 
@@ -133,6 +135,41 @@ describe('MCP and provider config', () => {
   });
 });
 
+describe('model name and rollback floor', () => {
+  it("names a model of the run's own provider with that provider, and a hosted model plainly", () => {
+    const localProvider = localProviderForRecipe({
+      recipeId: 'gemma-4-26b-a4b-fast', displayName: 'Gemma', routerBase: 'http://127.0.0.1:9930', maxPromptTokens: 1000, vision: true,
+    });
+    const model = (name: string, provider?: typeof localProvider) => {
+      const args = buildCopilotArgs({ cwd: 'dir', model: name, prompt: 'p', localProvider: provider });
+      return args[args.indexOf('--model') + 1];
+    };
+    expect(model('gemma-4-26b-a4b-fast', localProvider)).toBe('surface-ultra-router/gemma-4-26b-a4b-fast');
+    expect(model('hosted-model', localProvider)).toBe('hosted-model');
+    expect(model('hosted-model')).toBe('hosted-model');
+  });
+
+  it("hands the build's rollback floor to the separate tool server", () => {
+    const cwd = tempDir();
+    const serverArgs = () => {
+      prepareCopilotRun({ cwd, model: 'm', prompt: 'p', serverJs: 'server.js', repoRoot: 'root', timeoutMs: 1 });
+      return JSON.parse(fs.readFileSync(path.join(cwd, MCP_CONFIG_FILENAME), 'utf8')).mcpServers['super-ultra-builder'].args;
+    };
+    try {
+      expect(serverArgs()).toEqual(['server.js']);
+      setRollbackFloor(7);
+      expect(serverArgs()).toEqual(['server.js', '--rollback-floor', '7']);
+      expect(rollbackFloorFrom(serverArgs().slice(1))).toBe(7);
+    } finally {
+      setRollbackFloor(0);
+    }
+    expect(rollbackFloorFrom([])).toBe(0);
+    for (const bad of [['--rollback-floor'], ['--rollback-floor', '-1'], ['--rollback-floor', 'x']]) {
+      expect(() => rollbackFloorFrom(bad)).toThrow('journal entry number');
+    }
+  });
+});
+
 describe('prepareCopilotRun', () => {
   it('writes the MCP config and does not spawn when no time remains', async () => {
     const cwd = tempDir();
@@ -187,6 +224,7 @@ describe('prepareCopilotRun', () => {
     expect(prepared.commandLine.startsWith(`COPILOT_PROVIDERS_CONFIG=${path.join(cwd, PROVIDERS_CONFIG_FILENAME)} `)).toBe(true);
     const written = JSON.parse(fs.readFileSync(path.join(cwd, PROVIDERS_CONFIG_FILENAME), 'utf8'));
     expect(written.models[0].id).toBe('gemma-4-26b-a4b-fast');
+    expect(prepared.args[prepared.args.indexOf('--model') + 1]).toBe('surface-ultra-router/gemma-4-26b-a4b-fast');
   });
 });
 

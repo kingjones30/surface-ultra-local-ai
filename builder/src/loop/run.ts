@@ -172,7 +172,6 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
   const recipe = getRecipe(options.recipe, deps.settings);
   const cwd = path.join(deps.settings.stateDir, 'agent', 'dry-run');
   const prompt = buildPrompt(recipe, null);
-  const args = buildCopilotArgs({ cwd, model: options.model, prompt });
   const providers = options.localAgent
     ? localProviderForRecipe({
         recipeId: recipe.id,
@@ -182,6 +181,7 @@ export function dryRunPlan(options: RunOptions, deps: LoopDeps): { text: string;
         vision: recipe.copilot.vision,
       })
     : undefined;
+  const args = buildCopilotArgs({ cwd, model: options.model, prompt, localProvider: providers });
   const providersPath = path.join(cwd, 'providers.json');
   const providerLine = options.localAgent
     ? `5. If the download, the router start or a gate fails: up to ${options.maxAttempts} Copilot attempts with model ${options.model}, then run_gates again, inside ${options.timeBudgetMin} minutes`

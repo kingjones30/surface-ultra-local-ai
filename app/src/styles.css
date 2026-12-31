@@ -112,7 +112,8 @@ section{margin:0 auto}
 .router-pill:hover{border-color:var(--border-strong)}
 .router-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--n-600)}
 .router-pill.loaded .router-dot,.router-pill.idle .router-dot{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
-.router-pill.loaded .router-dot{animation:breathe 2.6s ease-in-out infinite}
+/* Three breaths when a model has loaded, then still: an endless one repaints for as long as the app is open. */
+.router-pill.loaded .router-dot{animation:breathe 1.6s ease-in-out 3}
 .router-pill.stopped .router-dot{background:var(--n-500)}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 3px var(--ok-soft)}50%{box-shadow:0 0 0 5px transparent}}
 .router-text{display:flex;flex-direction:column;min-width:0;line-height:1.25}
