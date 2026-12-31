@@ -123,6 +123,7 @@ class Pc:
         self.answering: dict[str, int] = {r.id: 0 for r in rows}
         self.tokens: dict[str, int] = {r.id: 0 for r in rows}
         self.broken: set[str] = set()
+        self.counters = 200         # how the router answers when it is asked for its counters
         self.cut = 0                # replies whose model was unloaded under them
         pc = self
 
@@ -140,7 +141,7 @@ class Pc:
 
             def do_GET(self):
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["model"][0]
-                self.reply(200, f"llamacpp:prompt_tokens_total {pc.tokens[name]}\nllamacpp:requests_processing {pc.answering[name]}\n".encode())
+                self.reply(pc.counters, f"llamacpp:prompt_tokens_total {pc.tokens[name]}\nllamacpp:requests_processing {pc.answering[name]}\n".encode())
 
             def do_POST(self):
                 name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
@@ -223,6 +224,16 @@ class Loading(unittest.TestCase):
         threading.Timer(0.1, lambda: pc.answering.__setitem__("a", 0)).start()
         self.assertTrue(r.prepare("b"))
         self.assertEqual((pc.loaded(), pc.cut), ({"b"}, 0))
+
+    def test_a_model_that_may_be_answering_is_left_alone(self):
+        pc, r = self.pc([Row("a", 40, live=True), Row("b", 40)])
+        pc.counters = 503       # nobody can say whether it is answering someone
+        with self.assertRaises(ready.Gone):
+            r.prepare("b", gone=lambda: True)
+        self.assertEqual(pc.loaded(), {"a"})
+        pc.counters = 501       # a router without counters: waiting would never end
+        self.assertTrue(r.prepare("b"))
+        self.assertEqual(pc.loaded(), {"b"})
 
     def test_too_large_is_said_and_a_broken_model_is_not_waited_for(self):
         pc, r = self.pc([Row("a", 80), Row("b", 10)])

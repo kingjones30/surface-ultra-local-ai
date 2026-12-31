@@ -70,7 +70,7 @@ class Ready:
         except (OSError, http.client.HTTPException):
             return -1, True     # no answer: it may well be busy, so it is left alone
         if status != 200:
-            return -1, False
+            return -1, status not in (404, 501)     # a router without counters cannot tell; any other error: it may be busy
         rows = dict(re.findall(rb"^llamacpp:(\w+) ([0-9.eE+-]+)$", body, re.M))
         number = lambda key: float(rows.get(key, 0))  # noqa: E731
         return number(b"prompt_tokens_total") + number(b"tokens_predicted_total"), number(b"requests_processing") + number(b"requests_deferred") > 0
