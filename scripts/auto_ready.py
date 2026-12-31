@@ -39,6 +39,7 @@ class Ready:
         self.used: dict[str, float] = {}
         self.going: collections.Counter[str] = collections.Counter()
         self.leaving: set[str] = set()
+        self.departed: collections.Counter[str] = collections.Counter()     # how often each was unloaded here
         self.counts: dict[str, float] = {}
         self.events: collections.deque[dict] = collections.deque(maxlen=20)
         self._keep: tuple[int, memory.Keep] = (-1, memory.Keep())
@@ -169,9 +170,11 @@ class Ready:
             self.loading.release()
 
     def _there(self, name: str) -> bool:
-        found = next((m for m in self.models() if m.id == name), None)
         with self.lock:
-            return bool(found and found.live and found.settled and name not in self.leaving)
+            before = self.departed[name]
+        found = next((m for m in self.models() if m.id == name), None)
+        with self.lock:     # a model that left while the list was read is still in that list
+            return bool(found and found.live and found.settled and name not in self.leaving and self.departed[name] == before)
 
     def _wait_loaded(self, name: str, gone: Callable[[], bool]) -> bool:
         end, started = time.monotonic() + LOAD_PATIENCE, time.monotonic()
@@ -202,6 +205,7 @@ class Ready:
         finally:
             with self.lock:
                 self.leaving.discard(name)
+                self.departed[name] += 1
                 self.counts.pop(name, None)
 
     # --- In the background ---

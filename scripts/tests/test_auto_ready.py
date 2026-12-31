@@ -262,6 +262,17 @@ class Loading(unittest.TestCase):
         r.look()            # 12 GB are free again
         self.assertEqual(pc.loaded(), {"a", "b"})
 
+    def test_a_model_that_leaves_while_the_list_is_read_is_not_there(self):
+        pc, r = self.pc([Row("a", 20, live=True)])
+        real = r.models
+
+        def slow():
+            rows, r.models = real(), real
+            r.unload("a", "room for another one")
+            return rows     # it was loaded when this was read
+        r.models = slow
+        self.assertFalse(r._there("a"))
+
     def test_many_requests_at_once_never_use_up_the_memory(self):
         rng = random.Random(7)
         rows = [Row(f"m{i}", gb) for i, gb in enumerate((8, 11, 15, 20, 26, 34))]
