@@ -179,7 +179,7 @@ For `--local-agent` the builder writes a temporary `providers.json` and sets `CO
 
 `baseUrl` is the router base from settings plus `/v1` (default `http://127.0.0.1:9930/v1`, the same URL documented in `docs/copilot.md`). `maxOutputTokens` is 8192, the value `scripts/Add-Copilot-Provider.ps1` writes unless `-MaxOutput` is passed. `toolCalls` is set so the CLI will send tool calls to the local model. The router in this repo accepts them; see `docs/copilot.md`.
 
-`--model` is the recipe id, which is the `models[].id` above. No API key is written.
+`--model` for Copilot is the provider and the id together, `surface-ultra-router/gemma-4-26b-a4b-fast` for the file above: Copilot CLI 1.0.129 does not find a model of your own by its bare id. The builder's own `--model` stays the recipe id. No API key is written.
 
 ## Deploy from the model card, or by script
 
