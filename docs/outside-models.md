@@ -45,9 +45,20 @@ These stop a question even when the rules above allow it:
 If the provider gives an error, does not answer or refuses the key, a model on this PC answers instead. **Latest answers** on
 the Router page shows where each answer came from, why, what it cost, and how many tokens the provider reused from its cache.
 
-**Know the limits of these checks.** The description is judged by a small model, and it can be wrong. The search for
-passwords cannot find every one. The never list is exact for text, but no check can read what is written in a picture. Put there what must not leave under any circumstances. If
-nothing may leave, keep outside models off. The provider's own bill is the exact one: set a spending limit there too.
+**Know the limits of these checks.** The description is judged by a model on this PC, and it can be wrong. We asked 57
+questions with four different descriptions (31 December 2026). 37 of them were also used to find the best wording, 20 were new:
+
+| Model that judged | Right | Went out wrongly | Stayed wrongly | Time |
+|---|---|---|---|---|
+| Gemma 4 12B, asked once | 57 of 57 | 0 | 0 | 0.3 s |
+| Gemma 4 E4B, asked twice (models under 10 GB always are) | 51 of 57 | 5 | 1 | 0.4 s |
+
+The five were everyday questions such as "What is the capital of France?". None was about a topic that its description forbids,
+but that is no promise. The judge is a loaded model, one of at least 10 GB if there is one.
+
+The search for passwords cannot find every one. The never list is exact for text, but no check can read what is written in a
+picture. Put on the never list what must not leave under any circumstances. If nothing may leave, keep outside models off.
+The provider's own bill is the exact one: set a spending limit there too.
 
 ## Your key
 

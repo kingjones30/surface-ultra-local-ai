@@ -225,8 +225,8 @@ Gemma 4 12B at 32K context, their files already in Windows' file cache:
 |---|---|---|
 | First word after changing to the other model (4 changes) | 3.8 to 4.2 s | 0.11 to 0.25 s |
 | Memory that both keep while they wait | one model's | about 24 GB |
-| Speed when only one answers, E4B and 12B | the same | 105 and 51 tok/s, with both loaded |
-| Speed when both answer at the same moment | not possible | 37 and 28 tok/s |
+| Speed when one answers, E4B and 12B (mean of 3) | 113 and 59 tok/s | 113 and 58 tok/s: a waiting model costs memory, not speed |
+| Speed when both answer at the same moment (mean of 2) | not possible | 39 and 31 tok/s |
 
 Turn 2 of a chat with a 7,550-token first question still came from the prompt cache after the other model had answered in
 between: 7,555 and 7,545 tokens reused, first word after 0.15 and 0.51 s. With room for only one of the two, both models were

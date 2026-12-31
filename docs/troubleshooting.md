@@ -39,6 +39,9 @@ Every failure below happened during the original build-out; most came from Windo
 | Inkling 2 Mini NVFP4 GGUF produces gibberish | A build older than the 2026-11-21 loop-scale fix drops the per-expert NVFP4 scales on the 2nd and 3rd loop passes | Use a build from 2026-11-21 or later (the router build qualifies). |
 | A model server fails with out-of-memory right after another one stopped | The previous server has not released its GPU memory yet | Wait for the GPU memory to be free before starting (the benchmark scripts wait first). |
 | Long NPU job stalls for minutes, then resumes (`nvlddmkm` event 153 in the System log) | The laptop entered Modern Standby after 5 idle minutes on AC (3 on battery); a system-required power request does not prevent it | Hold a display-required request during NPU work, or lengthen the screen timeout on AC (`powercfg /change monitor-timeout-ac 0`). |
+| "... needs about 13 GB, and 4 GB of memory are missing", although the Router page allows several models | The guard keeps a reserve free for your other programs, and every loaded model that could go is answering right now | Wait for the answer, close other programs, pick a smaller model, or lower **Memory to leave free** on the Router page (4 GB at least) ([model-swapping.md](model-swapping.md)) |
+| Models still change places although several may stay loaded | They do not fit side by side in the memory that is free at that moment | See the list on the Router page: it shows what each model takes and why one was unloaded. Smaller models or a smaller context help |
+| A question stays on this PC although it should go to an outside model | A rule, a limit, a missing key or price, the never list, or the chat began here | Router page > **Try a question** names the reason and sends nothing ([outside-models.md](outside-models.md)) |
 
 ## Downloads
 
