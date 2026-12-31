@@ -9,6 +9,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { ROLLBACK_FLOOR_FLAG } from './copilot/command.js';
+import { setRollbackFloor } from './journal.js';
 import { checkPc } from './tools/check-pc.js';
 import { setPresetValue, getPreset } from './tools/preset.js';
 import { readLog } from './tools/read-log.js';
@@ -386,7 +388,20 @@ export async function startHttpBroker(token: string = createBrokerToken()): Prom
   };
 }
 
-export async function main(): Promise<void> {
+/**
+ * The rollback floor the build passed on the command line (0 without one: `rollback` may go back to the start). A value
+ * that is not a journal entry number ends the server: without the floor, `rollback` could undo earlier builds.
+ */
+export function rollbackFloorFrom(argv: readonly string[]): number {
+  const at = argv.indexOf(ROLLBACK_FLOOR_FLAG);
+  if (at < 0) return 0;
+  const value = argv[at + 1] ?? '';
+  if (!/^\d{1,15}$/.test(value)) throw new Error(`${ROLLBACK_FLOOR_FLAG} needs a journal entry number.`);
+  return Number(value);
+}
+
+export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
+  setRollbackFloor(rollbackFloorFrom(argv));
   const server = createServer();
   const transport = new StdioServerTransport();
   let stopped = false;

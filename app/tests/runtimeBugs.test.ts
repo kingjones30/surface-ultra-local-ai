@@ -49,6 +49,15 @@ describe('sidebar stays above the drawer shade', () => {
   });
 });
 
+describe('nothing animates while the app rests', () => {
+  it('lets the router light breathe a few times, never endlessly', () => {
+    const css = read('src/styles.css');
+    const uses = css.match(/animation:breathe[^;}]*/g) ?? [];
+    expect(uses.length).toBeGreaterThan(0);
+    for (const use of uses) expect(use).not.toContain('infinite');
+  });
+});
+
 describe('script environment and arguments', () => {
   it('passes services settings and keeps spaces in paths', () => {
     const env = scriptChildEnv({}, {
