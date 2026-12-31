@@ -144,7 +144,7 @@ class Catalog(unittest.TestCase):
                                                                 "off", "--model", "C:\\none.gguf"]}}
         cached = {"id": "owner/name", "status": {"value": "unloaded", "args": ["llama-server.exe", "--hf-repo", "owner/name"]}}
         got = auto.read_models({"data": [row, cached, {"id": "b"}, None]}, {"a": {"memory": 12.0, "guided": None, "agent": None}})
-        self.assertEqual(got, [auto.Model("a", True, 65536, True, False, False, 12.0)])
+        self.assertEqual(got, [auto.Model("a", True, 65536, True, False, False, 12.0, needs=3.0)])
 
 
 class Router(BaseHTTPRequestHandler):

@@ -36,6 +36,12 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Python runs this file with -I, which leaves its folder off the module path. Added last, so that nothing in it can take
+# the place of a module of Python's own.
+sys.path.append(str(Path(__file__).resolve().parent))
+import auto_memory as memory  # noqa: E402
+from auto_ready import Gone, NoRoom, Ready  # noqa: E402
+
 AUTO_ID = "super-ultra-auto"
 MAX_BODY = 64 * 1024 * 1024
 MAX_LOG = 512 * 1024
@@ -131,6 +137,10 @@ class Model:
     guided: float | None = None  # measured builder scores, 0 to 1
     agent: float | None = None
     measured: bool = False       # the scores are its own, not those of its other edition
+    pinned: bool = False         # always on: loaded with the router
+    needs: float = 0             # GB it takes at the context it runs with
+    settled: bool = True         # not in the middle of loading
+    short: float = 0             # GB that are missing for it now, whatever is unloaded
 
     @property
     def tier(self) -> int:
@@ -164,7 +174,7 @@ def read_recipes(paths: list[Path]) -> dict[str, dict]:
         file = next((f.get("sha256") for f in row.get("files") or [] if isinstance(f, dict) and f.get("role") == "model"), None)
         memory = row.get("memoryGB")
         known[rid] = {"memory": float(memory) if isinstance(memory, (int, float)) else 0.0, "file": file,
-                      "of": row.get("editionOf"), "guided": _score(builder.get("guided")), "agent": _score(builder.get("agent"))}
+                      "of": row.get("editionOf"), "row": {k: row.get(k) for k in ("fitGB", "memoryGB")}, "guided": _score(builder.get("guided")), "agent": _score(builder.get("agent"))}
         known[rid]["measured"] = known[rid]["guided"] is not None
     for _ in range(2):  # twice: from an edition to its original, and from there to a twin with the same file
         scored = [(rid, row) for rid, row in known.items() if row["guided"] is not None]
@@ -201,10 +211,13 @@ def read_models(listing: dict, recipes: dict[str, dict]) -> list[Model]:
         if "--model" not in flags or not context.isdigit() or int(context) == 0:
             continue  # not a recipe: something the engine found in its own download folder
         known = recipes.get(row["id"], {})
+        size = _file_gb(flags["--model"])
         models.append(Model(
             row["id"], "--mmproj" in flags, int(context), status.get("value") in ("loaded", "loading", "sleeping"),
-            bool(status.get("failed")), flags.get("--reasoning", "") != "off", known.get("memory") or _file_gb(flags["--model"]),
-            known.get("guided"), known.get("agent"), bool(known.get("measured"))))
+            bool(status.get("failed")), flags.get("--reasoning", "") != "off", known.get("memory") or size,
+            known.get("guided"), known.get("agent"), bool(known.get("measured")),
+            "load-on-startup = true" in str(status.get("preset")), memory.need_at(known.get("row"), int(context), size),
+            status.get("value") != "loading"))
     return models
 
 
@@ -225,6 +238,12 @@ def choose(models: list[Model], need: Need, bound: str | None = None, prefer: di
         raise NoModel("No model is ready. Download one on the Models page of Super Ultra, then try again.")
     able = [m for m in models if (m.vision or not need.vision) and m.context >= need.tokens]
     able = [m for m in able if not m.failed] or able
+    fits = [m for m in able if m.live or not m.short]
+    if able and not fits:
+        least = min(able, key=lambda m: m.short)
+        raise NoModel(f"There is not enough free memory to load a model for this: {least.id} needs about {least.needs:g} GB, and "
+                      f"{least.short:g} GB are missing. Close other programs, then try again.")
+    able = fits
     if not able:
         if need.vision and not any(m.vision for m in models):
             raise NoModel("This chat has an image, and none of your downloaded models can read images.")
@@ -286,6 +305,7 @@ class Auto:
         self.recent: collections.deque[dict] = collections.deque(maxlen=50)
         self.coming: tuple[str, float] = ("", 0.0)  # a model this server just asked for, before the router lists it as loading
         self._files: dict = {}
+        self.ready = Ready(self.router, config.with_name("ready-models.json") if config else None, self.models)
 
     def _cached(self, name: str, paths: list[Path], read):
         """Read again only when a file changed, so a downloaded recipe or a new preference counts at once."""
@@ -318,8 +338,27 @@ class Auto:
         finally:
             con.close()
 
+    def models(self) -> list[Model]:
+        return read_models(self.listing(), self._cached("recipes", self.catalogs, read_recipes))
+
+    def likely(self) -> list[str]:
+        """Models worth loading ahead: those used most lately, then the best builder and the smallest one for questions."""
+        models = {m.id: m for m in self.models() if not m.failed}
+        used: collections.Counter[str] = collections.Counter()
+        try:
+            for line in (self.log.read_text(encoding="utf-8").splitlines() if self.log else [])[-300:]:
+                used[json.loads(line).get("model")] += 1
+        except (OSError, ValueError, AttributeError):
+            pass
+        often = [name for name, count in used.most_common() if name in models and count >= 3]
+        best = sorted(models.values(), key=lambda m: (m.tier, m.guided or 0, m.agent or 0, m.measured, not m.thinks, m.memory), reverse=True)[:1]
+        quick = sorted((m for m in models.values() if not m.thinks), key=lambda m: m.needs)[:1]
+        return list(dict.fromkeys([*often, *(m.id for m in best + quick)]))
+
     def pick(self, need: Need, without: frozenset[str] = frozenset()) -> Choice:
-        models = read_models(self.listing(), self._cached("recipes", self.catalogs, read_recipes))
+        models = self.models()
+        short = self.ready.without_room(models)
+        models = [dataclasses.replace(m, short=short.get(m.id, 0)) for m in models]
         with self.lock:
             name, when = self.coming
             if time.monotonic() - when < 5:
@@ -424,6 +463,11 @@ class Handler(BaseHTTPRequestHandler):
             with self.auto.lock:
                 rows = list(self.auto.recent)
             self.answer(200, {"decisions": rows})
+        elif path == "/auto/ready":
+            try:
+                self.answer(200, self.auto.ready.state())
+            except (http.client.HTTPException, OSError, ValueError):
+                self.refuse(503, "The model router does not answer.")
         else:
             self.refuse(404, "not found")
 
@@ -455,9 +499,13 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("model") in (None, "", AUTO_ID):
                 self.route(body, need)
             else:  # a model asked for by name is that model
-                self.relay(raw, None)
-        except NoModel as problem:
+                with self.auto.ready.using(str(body["model"])):
+                    self.auto.ready.prepare(str(body["model"]), self.left)
+                    self.relay(raw, None)
+        except (NoModel, NoRoom) as problem:
             self.refuse(400, str(problem))
+        except Gone:
+            self.close_connection = True
         except (http.client.HTTPException, OSError, ValueError):
             self.close_connection = True
             if not self.began:
@@ -479,8 +527,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.pass_on(*self.kept)
             self.auto.note(need, choice, (time.perf_counter() - start) * 1000, tried)
             body["model"] = tried = choice.model.id
-            if self.relay(json.dumps(body).encode(), choice, last):
-                return
+            with self.auto.ready.using(tried):
+                if self.auto.ready.prepare(tried, self.left):
+                    if self.relay(json.dumps(body).encode(), choice, last):
+                        return
+                else:
+                    text = f"{tried} did not load. Its last lines in logs\\local-models.log say why."
+                    self.kept = (503, json.dumps({"error": {"message": text, "type": "server_error", "code": 503}}).encode(), False, "application/json")
+                    if last:
+                        return self.pass_on(*self.kept)
             self.auto.not_coming()
             if self.kept[2]:
                 need = dataclasses.replace(need, tokens=max(need.tokens, choice.model.context + 1))
@@ -532,6 +587,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             done.set()
             con.close()
+
+    def left(self) -> bool:
+        """The client went away."""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
 
     def watch(self, upstream: socket.socket, done: threading.Event) -> None:
         """When the user presses Stop the client goes away. Then the router must stop too, also before the first word."""
@@ -586,6 +648,7 @@ def main() -> int:
         print(f"The Auto model did not start: {problem}", file=sys.stderr)
         return 1
     print(f"Auto model ready: http://127.0.0.1:{a.port}/v1", flush=True)
+    threading.Thread(target=auto.ready.watch, args=(auto.likely,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
