@@ -59,7 +59,7 @@ export function ReadyCard({ state, value, onChange, onDashboard, children }: {
           <Switch checked={value.preload} label={copy.preload} onChange={(preload) => onChange({ ...value, preload })} /></div>
       )}
       {value.mode === 'pick' && <div><Button size="sm" onClick={onDashboard}>{copy.openDashboard}</Button></div>}
-      {low && <div className="rt-caution danger" role="alert"><p>{low}</p></div>}
+      {low && <div className="rt-caution stop" role="alert"><p>{low}</p></div>}
       {others.length > 0 && <div className="rt-caution" role="note"><strong>{copy.caution}</strong>{others.map((text) => <p key={text}>{text}</p>)}</div>}
       {now ? (
         <div className="rt-stack" style={{ gap: 8 }}>

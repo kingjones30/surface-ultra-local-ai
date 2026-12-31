@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { invoke } from '../../bridge';
 import { Button } from '../../components/Button';
 import { Chip } from '../../components/Card';
@@ -10,8 +10,8 @@ import { routingCopy as copy } from './copy';
 const hostOf = (base: string) => { try { return new URL(base).hostname; } catch { return ''; } };
 const originOf = (base: string) => { try { const u = new URL(base); return `${u.protocol}//${u.hostname}:${u.port || (u.protocol === 'https:' ? 443 : 80)}`; } catch { return ''; } };
 
-export function OutsideCard({ state, value, onChange, onKeys, onCopilot }: {
-  state: RoutingState; value: OutsideSettings; onChange: (next: OutsideSettings) => void; onKeys: () => Promise<void>; onCopilot: () => void;
+export function OutsideCard({ state, value, onChange, onKeys, onCopilot, children }: {
+  state: RoutingState; value: OutsideSettings; onChange: (next: OutsideSettings) => void; onKeys: () => Promise<void>; onCopilot: () => void; children?: ReactNode;
 }) {
   const [pick, setPick] = useState('');
   const [own, setOwn] = useState({ id: '', base: '' });
@@ -32,8 +32,8 @@ export function OutsideCard({ state, value, onChange, onKeys, onCopilot }: {
         <Switch checked={value.on} label={copy.outsideSwitch} onChange={(on) => onChange({ ...value, on })} />
       </div>
       <p style={{ margin: 0 }}>{copy.outsideLead}</p>
-      {state.outsideBroken && <div className="rt-caution danger" role="alert"><p>{copy.outsideBroken}</p></div>}
-      <div className="rt-caution danger" role="note"><strong>{copy.outsideWarnTitle}</strong><p>{copy.outsideWarn}</p></div>
+      {state.outsideBroken && <div className="rt-caution stop" role="alert"><p>{copy.outsideBroken}</p></div>}
+      <div className="rt-caution stop" role="note"><strong>{copy.outsideWarnTitle}</strong><p>{copy.outsideWarn}</p></div>
       {value.on && !state.autoOn && (
         <div className="rt-caution" role="note"><p>{copy.autoOff}</p><p><Button size="sm" onClick={onCopilot}>{copy.openCopilot}</Button></p></div>
       )}
@@ -53,6 +53,7 @@ export function OutsideCard({ state, value, onChange, onKeys, onCopilot }: {
         {pick === 'other' && <Field label={copy.address} note={copy.addressNote}><TextInput value={own.base} spellCheck={false} onChange={(e) => setOwn({ ...own, base: e.target.value })} /></Field>}
         <div><Button disabled={!canAdd} onClick={add}>{copy.add}</Button></div>
       </div>
+      {children}
     </article>
   );
 }

@@ -15,7 +15,8 @@ type Answer = { ok: boolean; error?: string };
 
 const css = `
 .rt{display:grid;gap:20px;margin-top:20px}
-.rt h3{margin:0}.rt h4{margin:0;font-size:14px}
+.rt{grid-template-columns:minmax(0,1fr)}.rt>.card{margin:0;min-width:0}.rt-stack,.rt-provider{grid-template-columns:minmax(0,1fr)}
+.rt h3{margin:0}.rt h4{margin:0;font-size:14px;text-transform:none;letter-spacing:0;color:var(--text)}
 .rt-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.rt-head h3{flex:1}
 .rt-stack{display:grid;gap:16px}
 .rt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;align-items:start}
@@ -26,7 +27,7 @@ const css = `
 .rt-caution{border-radius:var(--radius-sm);padding:12px 14px;background:var(--warn-soft);color:var(--text);font-size:13.5px}
 .rt-caution strong{color:var(--warn);display:block;margin-bottom:4px}
 .rt-caution p{margin:0}.rt-caution p+p{margin-top:6px}
-.rt-caution.danger{background:var(--danger-soft)}.rt-caution.danger strong{color:var(--danger)}
+.rt-caution.stop{background:var(--danger-soft)}.rt-caution.stop strong{color:var(--danger)}
 .rt-model{display:grid;grid-template-columns:minmax(0,1fr) 110px 110px auto;gap:10px;align-items:end}
 .rt-provider{border-top:1px solid var(--border);padding-top:16px;display:grid;gap:14px}
 .rt-pick{max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px}
@@ -104,6 +105,10 @@ export function Router() {
       </section>
     );
   }
+  // One set of settings on two cards, so the button is on both.
+  const saveOutside = state && outside && (
+    <SaveRow dirty={!same(outside, state.outside) || state.outsideBroken} saving={saving === 'outside'} note={note.outside} onSave={() => void save('outside', outside)} onUndo={() => setOutside(state.outside)} />
+  );
   return (
     <section>
       <style>{css}</style>
@@ -114,9 +119,9 @@ export function Router() {
           <ReadyCard state={state} value={ready} onChange={setReady} onDashboard={() => shell.go('dashboard')}>
             <SaveRow dirty={!same(ready, state.ready)} saving={saving === 'ready'} note={note.ready} onSave={() => void save('ready', ready)} onUndo={() => setReady(state.ready)} />
           </ReadyCard>
-          <OutsideCard state={state} value={outside} onChange={setOutside} onKeys={load} onCopilot={() => shell.go('copilot-center')} />
+          <OutsideCard state={state} value={outside} onChange={setOutside} onKeys={load} onCopilot={() => shell.go('copilot-center')}>{saveOutside}</OutsideCard>
           <RulesCard state={state} value={outside} onChange={setOutside} saved={same(outside, state.outside)}>
-            <SaveRow dirty={!same(outside, state.outside) || state.outsideBroken} saving={saving === 'outside'} note={note.outside} onSave={() => void save('outside', outside)} onUndo={() => setOutside(state.outside)} />
+            {saveOutside}
           </RulesCard>
           <Latest state={state} />
         </div>
