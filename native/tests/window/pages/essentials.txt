@@ -1,0 +1,21 @@
+# Essentials: the four programs and the AI engine card. Starts with the first-run tour.
+wait Skip 20
+click Skip
+open Finish setup
+click Essentials
+wait Install the essentials
+size 1190 786
+wait GitHub Copilot app 70
+wait AI engine
+tree
+audit
+shot .build/try/essentials-1190.png
+size 940 640
+sleep 400
+shot .build/try/essentials-940.png
+click Continue
+wait AI engine 10
+open Finish setup
+click Essentials
+wait Install the essentials
+audit

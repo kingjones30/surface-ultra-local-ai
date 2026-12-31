@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_preset_value","arguments":{"recipe":"tiny","key":"ctx-size","value":32768}}}

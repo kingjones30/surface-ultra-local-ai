@@ -8,6 +8,7 @@ This page explains how the app and the AI engine are built, signed and delivered
 |---|---|---|---|
 | Stable (`latest`) | Everyone, by default | `weekly.yml` | `v<x.y.z>`, for example `v1.0.6` |
 | Nightly | Owners who switch in Settings | `nightly.yml` | `v<next x.y.z>-nightly.<yyyymmdd>.<run>`, for example `v1.0.6-nightly.20261130.57` |
+| Native beta | Everyone who installs the native app (`native/`) while it is a beta | `native-beta.yml` | one fixed pre-release, `native-beta`; the version is in `native/VERSION`, for example `2.0.0-beta.1` |
 | Engine (not an app channel) | Downloaded by the app's AI engine screen | `engine.yml` | `engine-<llama build>[-<revision>]`, for example `engine-12974-2` |
 
 Stable is the default. Nightly is fresher and may break; switching back to Stable keeps you on the last stable build until the next weekly release is newer.
@@ -56,6 +57,16 @@ Runs when started by hand, or when a push to `main` changes `scripts\Build-Llama
 2. Installs dependencies, then runs typecheck, lint and tests.
 3. Writes the engine and repo into `brand.json` for this build, as the nightly does.
 4. Stages Copilot Build Mode, builds on the stable (`latest`) update channel, signs when signing is configured, and publishes release `v<x.y.z>` with notes listing the commits since the last stable release. The release also carries a copy of the installer named `Super-Ultra-Setup.exe`, so `releases/latest/download/Super-Ultra-Setup.exe` always gets the newest stable installer, and its notes start with an Install section that links that file. The updater still uses the versioned file that `latest.yml` names.
+
+### `native-beta.yml` — manual
+
+Builds the native app in `native/`.
+
+1. Reads the version from `native/VERSION` and stops when it is already published.
+2. Compiles, runs the tests, signs the programs and then the installer, and looks into the finished installer (`native/tools/release.ps1`). Without the signing settings it stops: the native app accepts signed updates only. The sign-in is taken out of the environment before anything is built or tested, and only the signing call gets it.
+3. Puts the installer and `native-update.json` into the pre-release `native-beta`, the installer first. The last 3 betas are kept.
+
+The standard app never sees this release: Stable reads the release marked latest, and Nightly skips tags that are not a version.
 
 If the signing secrets or variables are missing, the nightly and weekly workflows still build and publish — unsigned — and the release notes say “unsigned build: Windows may warn”.
 

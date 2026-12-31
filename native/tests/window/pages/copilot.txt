@@ -1,0 +1,23 @@
+# Connect to Copilot: header, menu, hint message, guide steps. The Connect button itself is not pressed:
+# with real models on disk it would register providers in the installed Copilot app, which a test must not do.
+wait Skip 20
+click Skip
+click Connect to Copilot
+wait Connect to Copilot
+size 1190 786
+wait Pick your local model in GitHub Copilot
+click More actions
+wait Close Copilot for me
+click ~close it myself
+wait ~Close GitHub Copilot yourself
+click More actions
+wait Close Copilot for me
+click More actions
+gone Close Copilot for me
+tree
+audit
+shot .build/try/copilot-1190.png
+size 940 640
+sleep 400
+shot .build/try/copilot-940.png
+audit

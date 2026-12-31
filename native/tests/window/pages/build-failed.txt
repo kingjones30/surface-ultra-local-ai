@@ -1,0 +1,24 @@
+# After a build that did not pass: what was undone, the measurements, every step, the log. Try again brings the form back.
+wait Skip 20
+click Skip
+click Build with Copilot
+wait The standard was not met
+wait Undid 2 changes.
+wait ~did not load within 120 s
+size 1190 1100
+key pagedown
+wait ~Copilot attempt
+wait ~Lowered the batch size
+wait 7 tool calls
+sleep 500
+shot .build/try/build-failed-1190.png
+size 940 640
+sleep 500
+shot .build/try/build-failed-940.png
+click Progress log
+wait ~line 59: the router answered
+key escape
+audit
+click Try again
+gone The standard was not met
+wait Start build

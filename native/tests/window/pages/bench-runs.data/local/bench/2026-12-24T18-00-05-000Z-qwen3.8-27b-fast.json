@@ -1,0 +1,39 @@
+{
+ "id": "2026-12-24T18-00-05-000Z-qwen3.8-27b-fast",
+ "at": "2026-12-24T18:00:05.000Z",
+ "recipe": "qwen3.8-27b-fast",
+ "exitCode": 0,
+ "stopped": false,
+ "kinds": {
+  "prose": {
+   "genTokS": 44,
+   "promptTokS": 1251,
+   "samples": [
+    44
+   ],
+   "draftAccept": 0.66,
+   "error": null
+  },
+  "codeEdit": {
+   "genTokS": 93.7,
+   "promptTokS": 1244,
+   "samples": [
+    93.7
+   ],
+   "draftAccept": 0.83,
+   "error": null
+  },
+  "longPrompt": {
+   "genTokS": null,
+   "promptTokS": null,
+   "samples": [],
+   "draftAccept": null,
+   "error": "request failed"
+  }
+ },
+ "error": null,
+ "engineBuild": "played for the window test",
+ "engineNote": null,
+ "driver": null,
+ "driverNote": "No NVIDIA driver answered."
+}

@@ -1,0 +1,20 @@
+# Hermes Agent: status, publish card, how-to. Publish, Remove, Open and Start are never pressed: they change what
+# is on this PC. The switch only changes the test folder.
+wait Skip 20
+click Skip
+size 1190 786
+click Build
+click Hermes Agent
+wait Use your models in Hermes Agent
+wait ~Keep Hermes 40
+shot .build/try/hermes-1190.png
+key end
+sleep 400
+tree
+click ~Keep Hermes
+click ~Keep Hermes
+audit
+size 940 640
+sleep 400
+shot .build/try/hermes-940.png
+audit

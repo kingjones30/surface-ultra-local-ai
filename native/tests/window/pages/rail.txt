@@ -1,0 +1,24 @@
+# The narrow sidebar without a mouse: a group opens, takes the focus, Escape goes back, and its pages can be reached.
+wait Skip 20
+click Skip
+wait Home
+size 1500 900
+wait Collapse sidebar
+click Collapse sidebar
+wait Expand sidebar
+open System
+wait Doctor
+focused Dashboard
+shot .build/try/rail.png
+key escape
+gone Doctor
+focused System
+open Build
+key tab
+focused Benchmark Lab
+click Copilot Center
+wait Custom providers
+gone Benchmark Lab
+audit
+click Expand sidebar
+wait Collapse sidebar

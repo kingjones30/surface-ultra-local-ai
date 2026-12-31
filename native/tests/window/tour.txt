@@ -1,0 +1,31 @@
+# One round through the app, for tools/soak.sh: every page, the search, a drawer, both sizes, text and back.
+click Home
+click Chat
+set Write a message… = one more
+set Write a message… =
+click Models
+click Voice
+click Ask your documents
+key ctrl+k
+key escape
+open Finish setup
+click Essentials
+click AI engine
+open Build
+click Benchmark Lab
+click Copilot Center
+click Hermes Agent
+open System
+click Dashboard
+click Monitor
+click Doctor
+click Library
+click Settings
+click Light
+wait Saved. 10
+click Dark
+wait Saved. 10
+size 900 640
+size 1280 820
+click Logs
+key escape

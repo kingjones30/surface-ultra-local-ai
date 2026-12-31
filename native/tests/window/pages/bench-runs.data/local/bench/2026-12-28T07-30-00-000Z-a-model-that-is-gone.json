@@ -1,0 +1,23 @@
+{
+ "id": "2026-12-28T07-30-00-000Z-a-model-that-is-gone",
+ "at": "2026-12-28T07:30:00.000Z",
+ "recipe": "a-model-that-is-gone",
+ "exitCode": 1,
+ "stopped": true,
+ "kinds": {
+  "prose": {
+   "genTokS": 12.3,
+   "promptTokS": 300,
+   "samples": [
+    12.3
+   ],
+   "draftAccept": null,
+   "error": null
+  }
+ },
+ "error": "Stopped before the benchmark finished.",
+ "engineBuild": "played for the window test",
+ "engineNote": null,
+ "driver": null,
+ "driverNote": "No NVIDIA driver answered."
+}

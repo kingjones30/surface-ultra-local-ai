@@ -1,0 +1,48 @@
+# After a build that passed with a speed below its target; then the form, past reports, and a build as a dry run, which
+# changes nothing. Start build and Sign in with GitHub are never pressed here.
+wait Skip 20
+click Skip
+click Build with Copilot
+wait The standard was met
+wait Speed is below target
+click Keep it as it is
+wait ~Kept. You can tune speed
+size 1190 786
+sleep 400
+shot .build/try/build-run-1190.png
+click Back to setup
+gone The standard was met
+wait Sign in with GitHub
+wait ~The other choices come from your Copilot CLI 60
+click A model on this PC
+wait ~A model already on this PC answers as the builder
+gone Sign in with GitHub
+wait Builder mode
+click Guided
+wait ~one small question at a time
+size 940 640
+sleep 400
+shot .build/try/build-run-local-940.png
+# a report of each kind
+click ~Inkling 2 Mini fast, Failed
+wait ~did not load within 120 s
+sleep 400
+shot .build/try/build-run-report-940.png
+key escape
+click ~Qwen3.8-27B fast, Passed
+wait ~below the 42 tok/s target
+key escape
+# what the form refuses
+click Script (no AI)
+gone Attempts
+set Time budget (minutes) = soon
+click Dry run
+wait ~must be whole numbers
+set Time budget (minutes) = 90
+click Dry run
+wait Dry run finished 30
+wait Nothing was changed.
+shot .build/try/build-run-dry-940.png
+click Back to setup
+wait Start build
+audit

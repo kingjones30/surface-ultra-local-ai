@@ -1,0 +1,12 @@
+# Voice & search: the assistant, the NPU setup and the services, all drawn in C++.
+wait Skip 20
+click Skip
+click Voice
+wait Hold to talk
+wait Set up
+wait Services
+size 1190 786
+shot .build/try/voice.png
+size 940 640
+shot .build/try/voice-small.png
+audit

@@ -1,0 +1,21 @@
+# Writing in a text box: whole emoji, marks one by one, undo, and where the words stand.
+wait Skip 20
+click Skip
+click Chat
+wait Write a message… 10
+focus Write a message…
+set Write a message… = Three words here, and enough of them to need a second line in a box that is only so wide on this page
+letters Write a message…
+set Write a message… = ok.👍🏽👨‍👩‍👧
+key backspace
+value Write a message… = ok.👍🏽
+key backspace
+value Write a message… = ok.
+key ctrl+z
+value Write a message… = ok.👍🏽👨‍👩‍👧
+key ctrl+z
+value Write a message… = ~Three words
+set Write a message… = éx
+key left
+key backspace
+value Write a message… = ex

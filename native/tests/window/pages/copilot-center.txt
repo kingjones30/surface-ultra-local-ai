@@ -1,0 +1,21 @@
+# Copilot Center: providers, tools, skills, plugins. Reads only: no button here writes
+# to the Copilot app (Repair all, Remove, Add to Copilot, Install, Stop and closing Copilot are never pressed).
+wait Skip 20
+click Skip
+size 1190 786
+click Build
+click Copilot Center
+wait Custom providers
+wait Recommended tools
+wait ~Remove 30
+shot .build/try/copilot-center-1190.png
+key end
+sleep 400
+wait Skills
+wait Plugins
+tree
+audit
+size 940 640
+sleep 400
+shot .build/try/copilot-center-940.png
+audit

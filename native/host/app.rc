@@ -1,0 +1,8 @@
+#include <winver.h>
+#include "version.h"
+#include "resource.h"
+IDI_APP ICON "../../app/build/icon.ico"
+IDR_FONT RCDATA "font.woff2"
+1 24 "app.manifest"
+#define SU_WHAT "Super Ultra"
+#include "version.rc"

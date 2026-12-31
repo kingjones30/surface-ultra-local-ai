@@ -1,0 +1,24 @@
+wait Skip 8
+click Skip
+size 1280 900
+click System
+click Settings
+wait Models folder
+value Router port = 9991
+set Router port = 99999999
+click Save settings
+wait ~port 5
+shot .try/settings-port.png
+set Router port = 9991
+click Save settings
+wait Saved. 5
+click Light
+wait Saved. 5
+shot .try/settings-light.png
+click Dark
+audit
+click Updates
+wait ~Current version: 5
+wait ~beta of the native app 5
+shot .try/settings-updates.png
+audit
