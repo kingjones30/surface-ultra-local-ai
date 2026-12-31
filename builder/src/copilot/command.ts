@@ -19,13 +19,17 @@ export interface McpServerConfig {
   };
 }
 
-export function buildMcpConfig(serverJs: string, repoRoot: string): McpServerConfig {
+/** Tells the separate stdio server where this build's journal entries start (see setRollbackFloor in journal.ts). */
+export const ROLLBACK_FLOOR_FLAG = '--rollback-floor';
+
+/** `rollbackFloor`: the stdio server is its own process, so it only knows this build's floor when it is told. */
+export function buildMcpConfig(serverJs: string, repoRoot: string, rollbackFloor = 0): McpServerConfig {
   return {
     mcpServers: {
       'super-ultra-builder': {
         type: 'local',
         command: 'node',
-        args: [serverJs],
+        args: rollbackFloor > 0 ? [serverJs, ROLLBACK_FLOOR_FLAG, String(rollbackFloor)] : [serverJs],
         cwd: repoRoot,
         tools: ['*'],
         deferTools: 'never',
@@ -107,13 +111,24 @@ export interface CopilotCommandInput {
   cwd: string;
   model: string;
   prompt: string;
+  /** The providers.json this run gets, when the model is one of its own. */
+  localProvider?: ProvidersConfig;
+}
+
+/**
+ * The value for --model. A model from providers.json has to be named with its provider: Copilot CLI 1.0.129 answers a
+ * bare id with `Model "<id>" is not available.` (measured 2026-12-31). A model hosted by GitHub keeps its plain name.
+ */
+export function copilotModelName(model: string, localProvider?: ProvidersConfig): string {
+  const own = localProvider?.models.find((entry) => entry.id === model);
+  return own ? `${own.provider}/${own.id}` : model;
 }
 
 /** Argv after the `copilot` executable. Order is the order documented in docs/build-with-copilot.md. */
 export function buildCopilotArgs(input: CopilotCommandInput): string[] {
   return [
     '-C', input.cwd,
-    '--model', input.model,
+    '--model', copilotModelName(input.model, input.localProvider),
     '--additional-mcp-config', `@${MCP_CONFIG_FILENAME}`,
     '--disable-builtin-mcps',
     '--available-tools', availableToolsArgument(),

@@ -352,7 +352,7 @@ export function containedCopilotError(input: {
 }
 
 export async function runContainedCopilot(request: ContainedCopilotRequest): Promise<CopilotRunResult> {
-  const args = buildCopilotArgs({ cwd: request.cwd, model: request.model, prompt: request.prompt });
+  const args = buildCopilotArgs({ cwd: request.cwd, model: request.model, prompt: request.prompt, localProvider: request.localProvider });
   if (request.timeoutMs <= 0) {
     return {
       commandLine: 'mxc',
