@@ -117,7 +117,7 @@ export function cases({ port, ids, engineDir }) {
     // winget cannot run in here. The core says so (null); the original took it for "not installed".
     { call: 'winget:status', look: (a) => a.value.map((p) => ({ ...p, installed: p.installed === true })) },
     { call: 'startup:status' }, { call: 'startup:last' }, { call: 'copilot:status' },
-    { call: 'updates:get', meant: ['value.signed'] /* unknown until the first check, not "no" */ },
+    { call: 'updates:get', meant: ['value.signed' /* unknown until the first check, not "no" */, 'value.privateEdition' /* not in every Electron app */] },
     { call: 'models:download', args: ['no-such-recipe'] }, { call: 'models:pause', args: ['a', 'b'], meant: ['value'] /* says that there was nothing to pause */ },
     { call: 'models:cancel', args: [ids[0], 'x.gguf'], meant: ['value'] },
     { call: 'models:delete', args: ['no-such-recipe'] }, { call: 'models:delete', args: ['../../x'] },

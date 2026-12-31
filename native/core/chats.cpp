@@ -132,8 +132,8 @@ bool keepTheirs(const wstring& dir, const wstring& full, const Orders::Had& had,
   app::Chat theirs;
   if (!os::readFile(full, raw) || !Json::parse(raw, parsed) || !app::readChat(parsed, theirs)) return true;
   const std::set<string> now = idsOf(mine);
-  if (std::ranges::all_of(theirs.messages, [&](const app::Message& m) { return had.ids.contains(m.id) || now.contains(m.id); }))
-    return true;
+  const auto known = [&](const app::Message& m) { return had.ids.contains(m.id) || now.contains(m.id); };
+  if (std::ranges::all_of(theirs.messages, known)) return true;
   theirs.id = os::newId();
   theirs.title += " (from the other app)";
   return saveChat(os::join(dir, os::wide(theirs.id) + L".json"), theirs);

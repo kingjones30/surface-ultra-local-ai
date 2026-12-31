@@ -17,11 +17,15 @@ else:
 `;
 
 const long = 'x'.repeat(5000);
+// Only the server of an edition (core/edition.h) names a second engine, and only that edition's Electron app reads it.
+const native = path.resolve(import.meta.dirname, '..');
+const edition = fs.readdirSync(native).some((d) => fs.existsSync(path.join(native, d, 'edition.cmake')));
+const second = edition ? 'Second' : '';
 const decision = (more) => ({ at: '2026-12-31T10:05:00Z', kind: 'reasoning', model: 'some/model', loads: false, reason: 'it fits', ...more });
 const answers = {
   ready: {
-    freeGB: 21.44, leaveGB: 11.4, advisedGB: 11.4, low: false, second: 'Second',
-    models: [{ id: 'a', gb: 9.6, busy: true, pinned: true, engine: '' }, { id: 'b', gb: 'x', engine: 'Second' }, 5, null, { id: long }],
+    freeGB: 21.44, leaveGB: 11.4, advisedGB: 11.4, low: false, second,
+    models: [{ id: 'a', gb: 9.6, busy: true, pinned: true, engine: '' }, { id: 'b', gb: 'x', engine: second }, 5, null, { id: long }],
     events: [{ at: 'now', what: 'unloaded', model: 'c', why: long }, 7, ...Array.from({ length: 9 }, (_, i) => ({ at: String(i) }))],
   },
   decisions: { decisions: [decision({ where: 'outside', usd: 0.0042, tokens: [9561, 220, 9546] }), decision({ where: 'outside', usd: 'x', tokens: 'y' }),
