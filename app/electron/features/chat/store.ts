@@ -303,6 +303,31 @@ export function writeChat(fs: ChatFs, input: unknown): ChatRecord {
   return chat;
 }
 
+// The messages of each chat that this app has shown or saved.
+const had = new Map<string, Set<string>>();
+
+/** Reads a chat to show it: from now on its messages are known here. */
+export function openChat(fs: ChatFs, id: string): ChatRecord | null {
+  const chat = readChat(fs, id);
+  if (chat) had.set(chat.id, new Set(chat.messages.map((m) => m.id)));
+  return chat;
+}
+
+/**
+ * Saves the chat on the screen. The native app uses the same files: what it added to this chat since it was opened here
+ * would be lost, so then its version stays as a chat of its own.
+ */
+export function saveChat(fs: ChatFs, input: unknown, newId: () => string = () => crypto.randomUUID()): ChatRecord {
+  const mine = normalizeChat(input);
+  if (!mine) throw new Error('That chat could not be saved.');
+  const known = new Set([...(had.get(mine.id) ?? []), ...mine.messages.map((m) => m.id)]);
+  const theirs = readChat(fs, mine.id);
+  if (theirs?.messages.some((m) => !known.has(m.id))) writeChat(fs, { ...theirs, id: newId(), title: `${theirs.title} (from the other app)` });
+  const saved = writeChat(fs, mine);
+  had.set(mine.id, known);
+  return saved;
+}
+
 export function renameChat(fs: ChatFs, id: string, title: string, now = new Date().toISOString()): ChatRecord {
   const trimmed = title.replace(/[\r\n]+/g, ' ').trim();
   if (!trimmed) throw new Error('Give the chat a name.');
