@@ -1,0 +1,2 @@
+# The same line endings on every PC. A folder below with its own .gitattributes keeps its files as they are.
+* text=auto eol=lf

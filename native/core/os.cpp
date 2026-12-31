@@ -40,6 +40,17 @@ bool sameText(std::wstring_view a, std::wstring_view b) {
       TRUE) == CSTR_EQUAL;
 }
 
+wstring longPath(const wstring& path) {
+  wstring out(GetLongPathNameW(path.c_str(), nullptr, 0), L'\0');
+  const DWORD got = GetLongPathNameW(path.c_str(), out.data(), static_cast<DWORD>(out.size()));
+  if (got == 0 || got >= out.size()) return path;
+  out.resize(got);
+  return out;
+}
+bool samePlace(const wstring& a, const wstring& b) {
+  return sameText(a, b) || sameText(longPath(a), longPath(b));
+}
+
 string errorText(DWORD code) {
   wchar_t* text = nullptr;
   const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;

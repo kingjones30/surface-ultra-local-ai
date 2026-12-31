@@ -60,15 +60,7 @@ wstring lowerWide(wstring s) {
   return s;
 }
 
-wstring canonicalPath(const wstring& file) {
-  DWORD size = GetLongPathNameW(file.c_str(), nullptr, 0);
-  if (size == 0) return lowerWide(file);
-  wstring out(size, L'\0');
-  DWORD got = GetLongPathNameW(file.c_str(), out.data(), size);
-  if (got == 0 || got >= size) return lowerWide(file);
-  out.resize(got);
-  return lowerWide(out);
-}
+wstring canonicalPath(const wstring& file) { return lowerWide(os::longPath(file)); }
 
 bool isAbsoluteArg(const string& arg) {
   if (arg.size() >= 3 && ((arg[0] >= 'a' && arg[0] <= 'z') || (arg[0] >= 'A' && arg[0] <= 'Z')) && arg[1] == ':' &&

@@ -56,6 +56,8 @@ std::wstring programFile();                  // this program
 std::wstring parent(const std::wstring& path);
 std::wstring fileName(const std::wstring& path);
 std::wstring join(const std::wstring& a, std::wstring_view b);
+std::wstring longPath(const std::wstring& path);  // without short names such as RUNNER~1
+bool samePlace(const std::wstring& a, const std::wstring& b);  // also when one of them has short names
 std::wstring fullPath(const std::wstring& path);  // absolute, with . and .. resolved; empty when it is not a path
 
 // ---- files

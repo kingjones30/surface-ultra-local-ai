@@ -524,7 +524,16 @@ void shortcut() {
   check(!dressShortcuts({link}, app, dir, blue) && read(icon()) == blue, "an icon file that was deleted comes back");
 }
 
+// An administrator's shell, such as Git's, hands on rights that pass every lock on a folder. The app has none of them.
+void onlyOrdinaryRights() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) return;
+  AdjustTokenPrivileges(token, TRUE, nullptr, 0, nullptr, nullptr);
+  CloseHandle(token);
+}
+
 int wmain(int argc, wchar_t **argv) {
+  onlyOrdinaryRights();
   setvbuf(stdout, nullptr, _IONBF, 0);  // what was said is there after a crash too
   WSADATA d;
   if (WSAStartup(MAKEWORD(2, 2), &d) != 0) return puts("no network"), 2;

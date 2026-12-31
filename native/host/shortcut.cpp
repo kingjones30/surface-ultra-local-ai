@@ -33,10 +33,10 @@ bool dress(const wstring& shortcut, const wstring& program, const wstring& icon)
   if (!os::isFile(shortcut)
       || FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s)))
       || FAILED(s.As(&f)) || FAILED(f->Load(shortcut.c_str(), STGM_READWRITE))
-      || FAILED(s->GetPath(target, ARRAYSIZE(target), nullptr, SLGP_RAWPATH)) || !os::sameText(target, program))
+      || FAILED(s->GetPath(target, ARRAYSIZE(target), nullptr, SLGP_RAWPATH)) || !os::samePlace(target, program))
     return false;
   s->GetIconLocation(now, ARRAYSIZE(now), &index);
-  if (os::sameText(now, icon)) return false;
+  if (os::samePlace(now, icon)) return false;
   if (FAILED(s->SetIconLocation(icon.c_str(), 0)) || FAILED(f->Save(shortcut.c_str(), TRUE))) return false;
   SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSH, shortcut.c_str(), nullptr);
   return true;
@@ -50,7 +50,7 @@ bool dressShortcuts(const std::vector<wstring>& shortcuts, const wstring& progra
   bool changed = false;
   for (const wstring& s : shortcuts) changed |= dress(s, program, icon);
   for (const os::Entry& e : os::list(folder)) {
-    if (isOurs(e.name) && !os::sameText(os::join(folder, e.name), icon)) os::removeFile(os::join(folder, e.name));
+    if (isOurs(e.name) && !os::sameText(e.name, os::fileName(icon))) os::removeFile(os::join(folder, e.name));
   }
   return changed;
 }
