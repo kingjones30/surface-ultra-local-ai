@@ -7,6 +7,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { put } from './put.mjs';
+
 const native = path.resolve(import.meta.dirname, '..');
 const [rounds, ...apps] = process.argv.slice(2);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -24,9 +26,7 @@ for (const e of entries) {
   if (e.was.includes(Buffer.from('measure-electron', 'utf16le'))) throw new Error(`${e.file} starts a measured copy. Set it right first.`);
 }
 function putBack() {
-  for (const e of entries) {
-    if (!fs.existsSync(e.file) || !fs.readFileSync(e.file).equals(e.was)) fs.writeFileSync(e.file, e.was);
-  }
+  for (const e of entries) put(e.file, e.was);
 }
 process.on('exit', putBack);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
@@ -48,7 +48,9 @@ async function pageOf(port) {
   const waiting = new Map();
   socket.onmessage = (m) => {
     const answer = JSON.parse(m.data);
-    waiting.get(answer.id)?.(answer.result?.result?.value);
+    const done = waiting.get(answer.id);
+    waiting.delete(answer.id);
+    if (typeof done === 'function') done(answer.result?.result?.value);
   };
   return {
     ask: () => new Promise((done) => {

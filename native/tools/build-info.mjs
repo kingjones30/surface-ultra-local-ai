@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { packageFolder } from './packages.mjs';
+import { put } from './put.mjs';
 
 const native = path.resolve(import.meta.dirname, '..');
 const root = path.dirname(native);
@@ -26,19 +27,18 @@ const tracked = execFileSync('git', ['ls-files', '-z', ...folders, seen], { cwd:
 const files = tracked.toString().split('\0').filter((f) => f && (f === seen || !skipped.some((s) => s.test(f)))).sort();
 const wanted = new Set(files.map((f) => path.normalize(f)));
 if (stage && fs.existsSync(path.join(stage, 'repo'))) {
-  for (const f of fs.readdirSync(path.join(stage, 'repo'), { recursive: true })) {
-    const full = path.join(stage, 'repo', f);
-    if (!wanted.has(f) && fs.statSync(full).isFile()) fs.rmSync(full);  // no longer shipped
+  const there = path.join(stage, 'repo');
+  for (const entry of fs.readdirSync(there, { recursive: true, withFileTypes: true })) {
+    const full = path.join(entry.parentPath, entry.name);
+    if (entry.isFile() && !wanted.has(path.relative(there, full))) fs.rmSync(full);  // no longer shipped
   }
 }
 const rows = files.map((file) => {
   const data = fs.readFileSync(path.join(root, file));
   if (stage) {
     const to = path.join(stage, 'repo', file);
-    if (!fs.existsSync(to) || !fs.readFileSync(to).equals(data)) {
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.writeFileSync(to, data);
-    }
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    put(to, data);
   }
   return [file, createHash('sha256').update(data).digest('hex')];
 });
@@ -72,18 +72,15 @@ ${rows.map(([f, h]) => `          {${text(f)}, ${text(h)}},`).join('\n')}
 }
 }  // namespace core
 `;
-const write = (file, now) => {
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== now) fs.writeFileSync(file, now);
-};
-write(out, source);
-write(path.join(path.dirname(out), 'version.h'), `// Written by tools/build-info.mjs. Do not edit.
+put(out, source);
+put(path.join(path.dirname(out), 'version.h'), `// Written by tools/build-info.mjs. Do not edit.
 #define SU_VERSION "${version}"
 #define SU_VERSION_NUMBERS ${version.split('-')[0].split('.').join(',')},0
 `);
 console.log(`build_info.cpp: version ${version}, ${rows.length} files${stage ? ` laid out in ${stage}` : ''}`);
 if (stage) {  // the licences of everything that is inside: the app, one font, the icons
   const licence = (title, file) => `${title}\n${'='.repeat(title.length)}\n\n${fs.readFileSync(file, 'utf8').replace(/\r/g, '').trim()}\n`;
-  write(path.join(stage, 'Licences.txt'), [
+  put(path.join(stage, 'Licences.txt'), [
     licence('Super Ultra', path.join(root, 'LICENSE')),
     licence('Space Grotesk (the font of the headings)', path.join(packageFolder('@fontsource-variable/space-grotesk'), 'LICENSE')),
     licence('Lucide (the icons)', path.join(packageFolder('lucide-react'), 'LICENSE')),

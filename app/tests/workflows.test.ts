@@ -9,7 +9,7 @@ const releaseWorkflows = [...mayBeUnsigned, 'native-beta.yml'];
 
 type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 type Job = { 'runs-on': string; permissions?: Record<string, string>; steps: Step[] };
-type Workflow = { name: string; permissions?: Record<string, string>; jobs: Record<string, Job> };
+type Workflow = { name: string; on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
 function load(file: string): { text: string; doc: Workflow } {
   const text = fs.readFileSync(path.join(workflowsDir, file), 'utf8');
@@ -136,8 +136,8 @@ describe('GitHub Actions workflows', () => {
   });
 
   it('native-beta.yml: is started by hand, never becomes the latest release and stops without the signing settings', () => {
-    const { text } = load('native-beta.yml');
-    expect(text).toMatch(/^on:\n {2}workflow_dispatch:\n\n/m);
+    const { text, doc } = load('native-beta.yml');
+    expect(Object.keys(doc.on)).toEqual(['workflow_dispatch']);
     expect(text).toContain('--prerelease --latest=false');
     expect(text).not.toContain('unsigned build');
   });

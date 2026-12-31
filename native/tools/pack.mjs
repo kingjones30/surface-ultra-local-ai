@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
+import { put } from './put.mjs';
+
 const [out, folder, ...names] = process.argv.slice(2);
 const files = [];
 const add = (name) => {
@@ -33,5 +35,5 @@ for (const name of files) {
 }
 const directory = Buffer.concat(list);
 const zip = Buffer.concat([...parts, directory, u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length), u32(directory.length), u32(at), u16(0)]);
-if (!fs.existsSync(out) || !fs.readFileSync(out).equals(zip)) fs.writeFileSync(out, zip);
+put(out, zip);
 console.log(`${path.basename(out)}: ${files.length} files, ${(zip.length / 1e6).toFixed(1)} MB`);

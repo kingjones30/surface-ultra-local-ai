@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { packageFolder } from './packages.mjs';
+import { put } from './put.mjs';
 
 const app = path.resolve(import.meta.dirname, '..', '..', 'app');
 const outDir = path.resolve(process.argv[2]);
@@ -168,10 +169,10 @@ h += `inline constexpr const char* kSetupSteps[] = {${shared.SETUP_STEPS.map((s)
 // ---- security
 h += `inline constexpr const char* kExternalHosts[] = {${shared.EXTERNAL_HOSTS.map(str).join(', ')}};\n`;
 const file = path.join(outDir, 'assets.h');
-if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== h) fs.writeFileSync(file, h);
+put(file, h);
 
 // ---- the font of the headings, for the .rc files
 const font = path.join(packageFolder('@fontsource-variable/space-grotesk'), 'files/space-grotesk-latin-wght-normal.woff2');
 const fontTo = path.join(outDir, 'font.woff2');
-if (!fs.existsSync(fontTo) || !fs.readFileSync(fontTo).equals(fs.readFileSync(font))) fs.copyFileSync(font, fontTo);
+put(fontTo, fs.readFileSync(font));
 console.log(`assets.h: ${paths.length} icons, ${list.length} pages`);
