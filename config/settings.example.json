@@ -5,5 +5,6 @@
   "ListenAddress": "127.0.0.1",
   "HfCacheDir": "",
   "ServicesDir": "%USERPROFILE%\\models\\surface-ultra\\services",
-  "ServicesPort": 9940
+  "ServicesPort": 9940,
+  "AutoModelPort": 9932
 }

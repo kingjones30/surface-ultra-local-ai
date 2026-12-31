@@ -543,6 +543,7 @@ function Test-RouterRunning { $true }
 function Get-OwnedRouterProcess { $null }
 function Get-RouterRestartReason { $null }
 function Get-RouterBase { 'http://127.0.0.1:9' }
+function Test-AutoModelEnabled { $false }
 '@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
     $start = Join-Path $scripts 'Start-Local-Models.ps1'
     $wide = Invoke-Captured $start '-ListenAddress 0.0.0.0'
@@ -588,6 +589,7 @@ function Test-RouterRunning { $true }
 function Get-OwnedRouterProcess { [pscustomobject]@{ ProcessId = 1; CommandLine = 'llama-server.exe' } }
 function Get-RouterRestartReason { $null }
 function Get-RouterBase { 'http://127.0.0.1:9' }
+function Test-AutoModelEnabled { $false }
 '@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
     $busy = Invoke-Captured (Join-Path $scripts 'Start-Local-Models.ps1') ''
     $restarted = Test-Path -LiteralPath (Join-Path $scripts 'stopped.txt')
@@ -602,7 +604,8 @@ function Get-RouterBase { 'http://127.0.0.1:9' }
 Write-Host "Stop scripts report the truth"
 foreach ($case in @(
         @{ Script = 'Stop-Local-Models.ps1'; Exe = 'llama-server.exe' },
-        @{ Script = 'Stop-AI-Services.ps1'; Exe = 'python.exe' })) {
+        @{ Script = 'Stop-AI-Services.ps1'; Exe = 'python.exe' },
+        @{ Script = 'Stop-Auto-Model.ps1'; Exe = 'python.exe' })) {
     $name = "$($case.Script) reports the truth"
     $stopWork = New-Work
     $victim = $null
@@ -617,10 +620,14 @@ foreach ($case in @(
         Copy-Item (Join-Path $env:SystemRoot 'System32\PING.EXE') $fake
         $pidPath = Join-Path $stopWork 'server.pid'
         $gone = Join-Path $stopWork 'exited.txt'
-        $rule = [regex]::Match((Get-Content -LiteralPath (Join-Path $repo 'scripts\common.ps1') -Raw), '(?ms)^function Test-ProcessRunning\b.*?^\}').Value
+        $common = Get-Content -LiteralPath (Join-Path $repo 'scripts\common.ps1') -Raw
+        $rule = [regex]::Match($common, '(?ms)^function Test-ProcessRunning\b.*?^\}').Value
+        # Stop-Local-Models.ps1 asks for a running Auto model too; only Stop-Auto-Model.ps1's own case has one.
+        $rule += if ($case.Script -eq 'Stop-Auto-Model.ps1') { "`n" + [regex]::Match($common, '(?ms)^function Get-OwnedAutoModelProcess\b.*?^\}').Value }
+                 else { "`nfunction Get-OwnedAutoModelProcess { `$null }" }
         @"
 $rule
-function Get-SurfaceUltraSettings { [pscustomobject]@{ PidPath = '$pidPath'; ServicesPidPath = '$pidPath'; PresetPath = 'preset.ini'; RepoRoot = '$stopWork' } }
+function Get-SurfaceUltraSettings { [pscustomobject]@{ PidPath = '$pidPath'; ServicesPidPath = '$pidPath'; AutoModelPid = '$pidPath'; PresetPath = 'preset.ini'; RepoRoot = '$stopWork' } }
 function Get-RouterBase { 'http://127.0.0.1:9' }
 function Test-CommandOwnsPreset { `$true }
 function Test-CommandRunsScript { `$true }

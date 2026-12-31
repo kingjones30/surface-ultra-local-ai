@@ -78,6 +78,7 @@ function Get-SurfaceUltraSettings {
         HfCacheDir    = ''
         ServicesDir   = '%USERPROFILE%\models\surface-ultra\services'
         ServicesPort  = 9940
+        AutoModelPort = 9932
         # Auto-fit: size each model's context to this PC's GPU memory (see Get-RecipeFit). GpuMemoryGB set to a number
         # replaces the measured GPU memory (dedicated + shared) when the measurement is wrong for a PC.
         AutoFit       = 'true'
@@ -111,6 +112,11 @@ function Get-SurfaceUltraSettings {
         Write-Warning "ServicesPort '$($values.ServicesPort)' is not a port from 1 to 65535, so 9940 is used."
         $servicesPort = 9940
     }
+    $autoModelPort = 0
+    if (-not [int]::TryParse([string]$values.AutoModelPort, [ref]$autoModelPort) -or $autoModelPort -lt 1 -or $autoModelPort -gt 65535) {
+        Write-Warning "AutoModelPort '$($values.AutoModelPort)' is not a port from 1 to 65535, so 9932 is used."
+        $autoModelPort = 9932
+    }
     $listenAddress = [string]$values.ListenAddress
     if ([string]::IsNullOrWhiteSpace($listenAddress)) {
         Write-Warning "ListenAddress is not set, so 127.0.0.1 is used."
@@ -132,6 +138,7 @@ function Get-SurfaceUltraSettings {
         HfCacheDir      = $hfCache
         ServicesDir     = $servicesDir
         ServicesPort    = $servicesPort
+        AutoModelPort   = $autoModelPort
         AutoFit         = ([string]$values.AutoFit -ne 'false')
         GpuMemoryGB     = [string]$values.GpuMemoryGB
         ServicesPidPath = (Join-Path $root 'config\services.pid')
@@ -142,6 +149,8 @@ function Get-SurfaceUltraSettings {
         CatalogPath     = (Get-CatalogPath $root)
         PresetPath      = (Join-Path $root 'config\local-models.ini')
         PidPath         = (Join-Path $root 'config\router.pid')
+        AutoModelPath   = (Join-Path $root 'config\auto-model.json')
+        AutoModelPid    = (Join-Path $root 'config\auto-model.pid')
         LogDir          = (Join-Path $root 'logs')
     }
 }
@@ -392,6 +401,60 @@ function Get-OwnedRouterProcess($Settings) {
 
 # Why a running router must restart to serve these modes, or $null: its --models-max differs from what the modes
 # need, or it was started without --metrics. Only the command line of a router this repo started is read.
+# --- The Auto model (scripts\auto_model.py): one extra model name that picks which installed model answers ---
+$script:AutoModelId = 'super-ultra-auto'
+
+function Get-AutoModelBase($Settings) { "http://127.0.0.1:$($Settings.AutoModelPort)" }
+
+# On only when config\auto-model.json says so (Add-Copilot-Provider.ps1 -Recipe super-ultra-auto writes it).
+function Test-AutoModelEnabled($Settings) {
+    if (-not (Test-Path -LiteralPath $Settings.AutoModelPath)) { return $false }
+    try { return ((Get-Content -LiteralPath $Settings.AutoModelPath -Raw -Encoding UTF8 | ConvertFrom-Json).enabled -eq $true) } catch { return $false }
+}
+
+# Turns it on or off and keeps everything else in the file (the user's "prefer" choices).
+function Set-AutoModelEnabled($Settings, [bool]$Enabled) {
+    $doc = [pscustomobject]@{}
+    if (Test-Path -LiteralPath $Settings.AutoModelPath) {
+        try { $read = Get-Content -LiteralPath $Settings.AutoModelPath -Raw -Encoding UTF8 | ConvertFrom-Json; if ($read -is [pscustomobject]) { $doc = $read } } catch {}
+    }
+    $doc | Add-Member -NotePropertyName enabled -NotePropertyValue $Enabled -Force
+    New-Item -ItemType Directory -Force $Settings.ConfigDir | Out-Null
+    [IO.File]::WriteAllText($Settings.AutoModelPath, ($doc | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
+}
+
+function Test-AutoModelRunning($Settings) {
+    try { return ((Invoke-RestMethod "$(Get-AutoModelBase $Settings)/health" -TimeoutSec 3).model -eq $script:AutoModelId) } catch { return $false }
+}
+
+# The Auto model these scripts started (its saved PID, and only when that PID really runs this repo's auto_model.py).
+function Get-OwnedAutoModelProcess($Settings) {
+    $savedPid = 0
+    if (-not (Test-Path -LiteralPath $Settings.AutoModelPid)) { return $null }
+    if (-not [int]::TryParse(([string](Get-Content -LiteralPath $Settings.AutoModelPid -TotalCount 1)).Trim(), [ref]$savedPid)) { return $null }
+    $info = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
+    if ($info -and $info.Name -match '^python' -and (Test-CommandRunsScript ([string]$info.CommandLine) (Join-Path $Settings.RepoRoot 'scripts\auto_model.py'))) { return $info }
+    return $null
+}
+
+# A Python that can read this script file, or $null. Microsoft's Python Install Manager puts packaged shortcuts (py.exe,
+# python.exe) on PATH; started through those, Python runs with a packaged app's private view of %APPDATA% and cannot
+# open scripts kept there. So ask each candidate for its real interpreter (sys.executable) and run that file directly.
+function Find-Python([string]$ScriptPath) {
+    foreach ($cand in @(@('python'), @('py', '-3'))) {
+        $cmd = Get-Command $cand[0] -ErrorAction SilentlyContinue
+        if (-not $cmd) { continue }
+        # The Store stub 'python' writes 'Python was not found' to stderr: that must not abort the search before 'py -3'.
+        $exe = (Invoke-Native -DropErrors { & $cmd.Source @($cand | Select-Object -Skip 1) -c 'import sys; print(sys.executable)' } | Select-Object -Last 1)
+        foreach ($try in @($exe, $cmd.Source)) {
+            if (-not $try) { continue }
+            Invoke-Native -DropErrors { & $try -c 'import os, sys; sys.exit(0 if os.path.exists(sys.argv[1]) else 3)' $ScriptPath } | Out-Null
+            if ($LASTEXITCODE -eq 0) { return $try }
+        }
+    }
+    return $null
+}
+
 function Get-RouterRestartReason([string]$CommandLine, [int]$ModelsMax) {
     $argv = @(Split-CommandLine $CommandLine)
     $running = $null

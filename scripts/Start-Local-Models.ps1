@@ -151,6 +151,12 @@ if ($needStart) {
     (Invoke-RestMethod "$base/models").data | Where-Object { $_.id -notmatch '/' } | ForEach-Object { Write-Host "  $($_.id)" }
 }
 
+# The Auto model sits in front of this router. It is off until the user adds it to Copilot, and a problem with it must
+# not look like a problem with the router.
+if (Test-AutoModelEnabled $settings) {
+    try { & (Join-Path $PSScriptRoot 'Start-Auto-Model.ps1') | Out-Host } catch { Write-Host "The Auto model did not start: $($_.Exception.Message)" -ForegroundColor Yellow }
+}
+
 # Always-on models load now (a new router already started loading them: load-on-startup) and stay loaded:
 # --models-max leaves them their own slots, and the engine never unloads a load-on-startup model to make room, so a
 # swap load replaces the swap model. An engine without that rule (before engine revision 4) can still unload one.

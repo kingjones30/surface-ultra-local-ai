@@ -21,6 +21,8 @@ Copilot can connect to a custom provider, but it cannot start that provider's se
 
 The router solves both: it is the only server, it loads whichever model a request names, and it unloads the previous one first (`--models-max 1`). Checked end to end: each model loaded on its first request in about 28 s, a request for one model while another was loaded swapped them automatically, and streaming worked throughout. The first reply after a switch starts about 28 s later; later replies run at the recipe's usual speed. [model-swapping.md](model-swapping.md) has the measured swap time of every recipe, what a swap does to replies in flight and to the prompt cache, and how to preload or unload a model by hand.
 
+To let Super Ultra pick the model for each chat, add the **Auto** model: [auto-model.md](auto-model.md).
+
 Two router details worth knowing:
 
 - `--cors-origins localhost` stops web pages open in a browser from calling the router (it can load models). Copilot calls it from its own runtime, which CORS does not restrict.

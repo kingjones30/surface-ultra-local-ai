@@ -15,7 +15,7 @@ Every failure below happened during the original build-out; most came from Windo
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Copilot: "Could not connect to local model provider at `http://127.0.0.1:9932/v1`" after switching models | That model's server was not running: only one model fits in memory, each launcher stopped the others, and Copilot cannot start a custom provider's server | Serve the fast models from the single llama-server router (`.\scripts\Start-Local-Models.ps1`), which loads whichever model a request names. |
+| Copilot: "Could not connect to local model provider at `http://127.0.0.1:9932/v1`" after switching models | That model's server was not running: only one model fits in memory, each launcher stopped the others, and Copilot cannot start a custom provider's server | Serve the fast models from the single llama-server router (`.\scripts\Start-Local-Models.ps1`), which loads whichever model a request names. If the model is **Auto**, it uses this port: start the router on Home, or turn Auto on in Copilot Center ([auto-model.md](auto-model.md)). |
 | Copilot provider error: `error sending request for url (http://localhost:5273/v1/models)` | Foundry Local not installed; every Foundry Local CLI package download returned 404 | Repoint or remove the provider. |
 | Copilot MCP servers report "program not found" (Playwright, MarkItDown) | Node.js and uv missing | Install both (`winget install OpenJS.NodeJS.LTS astral-sh.uv`); use full paths to the installed tool executables in `mcp-config.json`. |
 | Playwright MCP fails to open a browser | It defaults to Chrome, which is not installed | Add `--browser msedge`. |
