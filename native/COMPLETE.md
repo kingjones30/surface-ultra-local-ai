@@ -20,7 +20,7 @@ the check was run on the version it names. `tools/test.sh` runs every check with
 | 13 | Better than the Electron app in every number we publish, measured in turn on the same PC | `tools/measure.mjs`; the numbers are in [README.md](README.md) | done, 2026-12-31 |
 | 14 | Code that reads well: 120 columns, warnings are errors, no finding of the compiler's analysis, layers kept apart | `tools/check.sh`, `SU_ANALYZE=1 tools\make.cmd`, `tests/layers.mjs` | done, 2026-12-30 |
 | 15 | Read by someone else, and every serious finding closed | Three looks on 2026-12-30. First: 25 findings, 16 faults fixed, 9 judged to be none. Second: 12, all handled. PDF reader: 8, of which 4 were faults and are fixed | done, 2026-12-30 |
-| 16 | Words can be read in every skin and with any three colours a user picks; the panel beside the clock shows what runs and swaps it | `ui_test` works out all 17 skins and more than 20,000 random colours; `tests/window/pages/settings.txt` and `tray.txt` use both | done, 2026-12-31 |
+| 16 | Words can be read in every skin and with any three colours a user picks; the panel beside the clock shows what runs, swaps it, keeps it loaded, unloads it or puts it on ice | `ui_test` works out all 17 skins and more than 20,000 random colours; `tests/window/pages/settings.txt` and `tray.txt` use both | done, 2026-12-31 |
 
 ## Rules for the code
 

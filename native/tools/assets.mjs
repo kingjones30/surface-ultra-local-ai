@@ -97,7 +97,8 @@ h += '}\n';
 // ---- icons
 const iconMap = fs.readFileSync(path.join(app, 'src/components/Icon.tsx'), 'utf8').match(/const ICONS = \{([\s\S]*?)\} satisfies/)[1];
 const icons = [...iconMap.matchAll(/(\w+): (\w+)/g)].map((m) => [m[1], m[2]]);
-icons.push(['spinner', 'Loader2']);
+// Only the native app has these: for the panel beside the clock.
+icons.push(['spinner', 'Loader2'], ['snow', 'Snowflake'], ['pin', 'Pin'], ['swap', 'ArrowLeftRight'], ['play', 'Play'], ['power', 'Power'], ['eject', 'Eject']);
 const lucide = path.join(packageFolder('lucide-react'), 'dist/esm');
 const index = fs.readFileSync(path.join(lucide, 'lucide-react.mjs'), 'utf8');
 const n = (v) => Number(v);

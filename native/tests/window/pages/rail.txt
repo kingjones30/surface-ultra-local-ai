@@ -14,6 +14,8 @@ key escape
 gone Doctor
 focused System
 open Build
+wait Benchmark Lab
+sleep 300
 key tab
 focused Benchmark Lab
 click Copilot Center

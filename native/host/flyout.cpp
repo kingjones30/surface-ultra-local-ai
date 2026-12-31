@@ -53,7 +53,7 @@ bool Flyout::make() {
   window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kClass, L"Super Ultra models", WS_POPUP, 0, 0, 100, 100, nullptr,
       nullptr, instance, this);
   if (!window_) return false;
-  const DWM_WINDOW_CORNER_PREFERENCE round = DWMWCP_ROUND;
+  const DWM_WINDOW_CORNER_PREFERENCE round = DWMWCP_DONOTROUND;  // it stands in a corner of the screen
   DwmSetWindowAttribute(window_, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof round);
   if (!ui_.create(window_, true)) {  // drawn by the processor: it is small and still, and starts at once that way
     DestroyWindow(window_);
@@ -64,20 +64,17 @@ bool Flyout::make() {
   return true;
 }
 
-// Above the icon, or on the other side of it when the taskbar is elsewhere; never over the edge of the screen.
+// In the corner of the screen that is nearest to the icon, right against the taskbar: part of it, not above it.
 void Flyout::place() {
   MONITORINFO monitor{sizeof monitor};
   const POINT middle{(icon_.left + icon_.right) / 2, (icon_.top + icon_.bottom) / 2};
   GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &monitor);
-  const RECT& work = monitor.rcWork;
+  const RECT &work = monitor.rcWork, &all = monitor.rcMonitor;
   const float scale = static_cast<float>(GetDpiForWindow(window_)) / 96 * ui_.zoom;
   const auto pixels = [&](float v) { return static_cast<LONG>(std::ceil(v * scale)); };
-  const LONG gap = pixels(10);
-  const LONG wide = pixels(app::Glimpse::kWidth), tall = std::min(pixels(tall_), work.bottom - work.top - 2 * gap);
-  const LONG x = std::clamp(middle.x - wide / 2, work.left + gap, std::max(work.left + gap, work.right - wide - gap));
-  LONG y = icon_.top - tall - gap;                  // the taskbar at the bottom, or the hidden icons' own little window
-  if (y < work.top + gap) y = icon_.bottom + gap;   // at the top
-  y = std::clamp(y, work.top + gap, std::max(work.top + gap, work.bottom - tall - gap));
+  const LONG wide = pixels(app::Glimpse::kWidth), tall = std::min(pixels(tall_), work.bottom - work.top);
+  const LONG x = middle.x >= (all.left + all.right) / 2 ? work.right - wide : work.left;
+  const LONG y = middle.y >= (all.top + all.bottom) / 2 ? work.bottom - tall : work.top;
   SetWindowPos(window_, HWND_TOPMOST, x, y, wide, tall, SWP_NOACTIVATE);
 }
 
@@ -100,7 +97,7 @@ void Flyout::toggle(const RECT& icon) {
   ShowWindow(window_, SW_SHOW);
   SetForegroundWindow(window_);
   SetTimer(window_, kTick, 500, nullptr);
-  glimpse_.tick();
+  glimpse_.opened();
   redraw();
 }
 

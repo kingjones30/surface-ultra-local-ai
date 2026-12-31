@@ -60,6 +60,8 @@ struct Access::State : std::enable_shared_from_this<Access::State> {
         for (int m = 0; m < static_cast<int>(all.size()); m++) {
           const Item& o = all[m];
           if (o.words || o.layer != i.layer || o.name.empty() || !inside(i.rect, o.rect)) continue;
+          // What a list has scrolled away lies, in numbers, under what stands above or below the list.
+          if ((o.hidden || i.hidden) && o.scroll != i.scroll) continue;
           covered = true;
           const bool said = o.name.find(i.name) != std::string::npos || o.value.find(i.name) != std::string::npos;
           if (!said && (o.role == Role::button || o.role == Role::link)) help[m] += (help[m].empty() ? "" : " ")

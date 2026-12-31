@@ -47,7 +47,7 @@ Super Ultra comes as two apps. They have the same pages and features, and they u
 | Space on the disk | 506 MB | about 8 MB |
 | PDF, Word files and pictures from outside | Read inside the app | Read by a separate process that has no rights on your PC |
 | Skins | Dark and light | 17, and your own from a colour picker |
-| Models from the icon beside the clock | A menu | A small panel: what is running, how much memory is free, switch with one click |
+| Models from the icon beside the clock | A menu | A small panel: what is running and how much memory is free, with swap, keep loaded, unload and ice on every model |
 | Get it | [Newest stable release](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest) | [Native beta](https://github.com/kingjones30/surface-ultra-local-ai/releases/tag/native-beta) |
 
 **Not sure? Take the standard app.** You can install the native one beside it at any time: nothing is downloaded twice, and removing one leaves the other alone. The memory it saves is small next to a model, which takes 7 GB and more. What you notice is how fast it opens and reacts.

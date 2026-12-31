@@ -22,8 +22,8 @@ chip has been idle, Windows holds up the window of *any* program for up to 1.4 s
 longer than it says here.
 
 What only this app has: 17 skins and a colour picker (`ui/skin.h` works out every colour from three, and keeps words
-readable with any of them), and a panel beside the clock that shows the running models and swaps them
-(`app/glimpse.h`, `host/flyout.h`).
+readable with any of them), and a panel beside the clock that shows the running models, swaps them, keeps them loaded
+or puts them on ice (`app/glimpse.h`, `host/flyout.h`).
 
 ## How it is built
 
