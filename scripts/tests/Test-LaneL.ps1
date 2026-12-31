@@ -153,6 +153,36 @@ try {
     if ($null -eq $same -and $other -match 'now need 2' -and $noMetrics -match 'without --metrics' -and $noMax -match 'default number') { Pass 'router restart reason' }
     else { Fail 'router restart reason' "same=[$same] other=[$other] noMetrics=[$noMetrics] noMax=[$noMax]" }
 
+    # Several models ready (config\ready-models.json): one at a time unless the file says otherwise.
+    $readyFile = Join-Path $config 'ready-models.json'
+    $none = Get-ReadyModels $settings
+    Set-Content -LiteralPath $readyFile -Value '{"mode":"everything","most":9}' -Encoding utf8
+    $odd = Get-ReadyModels $settings
+    Set-Content -LiteralPath $readyFile -Value '{"mode":"auto","most":99,"leaveGB":1}' -Encoding utf8
+    $wide = Get-ReadyModels $settings
+    Set-Content -LiteralPath $readyFile -Value '{"mode":"auto","most":2}' -Encoding utf8
+    $two = Get-ReadyModels $settings
+    if ($none.Mode -eq 'one' -and $odd.Mode -eq 'one' -and $wide.Most -eq 8 -and $wide.LeaveGB -eq 4 -and $two.LeaveGB -ge 6 -and $two.LeaveGB -le 12 `
+            -and (Get-ModelsMax $modes $ready $none) -eq 2 -and (Get-ModelsMax $modes $ready $wide) -eq 8 -and (Get-ModelsMax $modes $ready $two) -eq 2) { Pass 'ready models settings and limits' }
+    else { Fail 'ready models settings and limits' "$none / $odd / $wide / $two" }
+    [void]@(Write-LocalModelsIni $settings $catalog)
+    $with = Get-Content -LiteralPath $settings.PresetPath -Raw
+    Remove-Item -LiteralPath $readyFile
+    if ($with -match '(?m)^cache-ram = \d+\s*$' -and $ini -notmatch 'cache-ram') { Pass 'several models share the memory for earlier chats' } else { Fail 'several models share the memory for earlier chats' $with }
+    $margin = '"C:\e\llama-server.exe" --models-max 3 --metrics --models-memory-margin 7629'
+    if ($null -eq (Get-RouterRestartReason $margin 3 7629) -and (Get-RouterRestartReason $margin 3) -match 'leave free' -and (Get-RouterRestartReason $cmd 3 7629) -match 'leave free') { Pass 'router restarts for another memory limit' }
+    else { Fail 'router restarts for another memory limit' $margin }
+    $settings | Add-Member -NotePropertyName AutoModelPath -NotePropertyValue (Join-Path $config 'auto-model.json')
+    $needed = @((Test-AutoModelNeeded $settings))
+    Set-Content -LiteralPath (Join-Path $config 'outside.json') -Value '{"on":true}' -Encoding utf8
+    $needed += Test-AutoModelNeeded $settings
+    Set-Content -LiteralPath (Join-Path $config 'outside.json') -Value '{broken' -Encoding utf8
+    $needed += Test-AutoModelNeeded $settings
+    Set-Content -LiteralPath $readyFile -Value '{"mode":"pick"}' -Encoding utf8
+    $needed += Test-AutoModelNeeded $settings
+    Remove-Item -LiteralPath $readyFile, (Join-Path $config 'outside.json')
+    if (($needed -join ',') -eq 'False,True,False,True') { Pass 'the Auto server runs when one of its three jobs is on' } else { Fail 'the Auto server runs when one of its three jobs is on' ($needed -join ',') }
+
     Set-Content -LiteralPath (Join-Path $config 'model-modes.json') -Value '{broken' -Encoding utf8
     [void]@(Write-LocalModelsIni $settings $catalog)
     $ini = Get-Content -LiteralPath $settings.PresetPath -Raw

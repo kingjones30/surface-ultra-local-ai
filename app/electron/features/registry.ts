@@ -27,10 +27,11 @@ import * as doctor from './doctor';
 import * as local from './local';
 import * as dashboard from './dashboard';
 import * as hermes from './hermes';
+import * as routing from './routing';
 
 const modules = [
   welcome, check, essentials, engine, models, copilot, build, voice, docs, home, chat,
-  settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor, local, dashboard, hermes,
+  settings, script, shell, library, copilotCenter, palette, tour, monitor, bench, doctor, local, dashboard, hermes, routing,
 ];
 
 export function registerAll(ipc: IpcMain, ctx: Host, senderUrlAllowed: SenderUrlCheck) {

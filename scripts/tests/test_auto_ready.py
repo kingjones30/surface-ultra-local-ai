@@ -156,7 +156,7 @@ class Pc:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Router)
         self.server.daemon_threads = True
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
 
     def free(self) -> float:
         return self.total - self.other - sum(r.needs for r in self.rows.values() if r.live)

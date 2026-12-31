@@ -98,7 +98,7 @@ else {
 $code = $LASTEXITCODE
 if ($auto -and $code -eq 0) {
     Set-AutoModelEnabled $settings (-not $Remove)
-    if ($Remove) { & (Join-Path $PSScriptRoot 'Stop-Auto-Model.ps1') } else { & (Join-Path $PSScriptRoot 'Start-Auto-Model.ps1') }
+    if ($Remove -and -not (Test-AutoModelNeeded $settings)) { & (Join-Path $PSScriptRoot 'Stop-Auto-Model.ps1') } else { & (Join-Path $PSScriptRoot 'Start-Auto-Model.ps1') }
     $code = $LASTEXITCODE
 }
 exit $code

@@ -6,7 +6,7 @@ const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), '
 
 describe('packaged-app paths (regressions found by running the built app)', () => {
   it('runs Python by its real interpreter path, trying python before the packaged py launcher', () => {
-    const src = read('electron/features/copilot-center/index.ts');
+    const src = read('electron/python.ts');
     const order = src.indexOf("cmd: 'python'");
     const launcher = src.indexOf("cmd: 'py'");
     expect(order).toBeGreaterThan(-1);

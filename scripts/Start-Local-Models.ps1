@@ -29,7 +29,11 @@ $log = Join-Path $settings.LogDir 'local-models.log'
 $ready = @(Write-LocalModelsIni $settings $catalog)
 $modes = Get-ModelModes $settings
 $alwaysIds = @($ready | Where-Object { $modes[$_] -eq 'always' })
-$modelsMax = Get-ModelsMax $modes $ready
+$keep = Get-ReadyModels $settings
+$modelsMax = Get-ModelsMax $modes $ready $keep
+# The engine's own check, behind the one in scripts\auto_memory.py. It counts its models only, not other programs.
+$marginMiB = 0
+if ($keep.Mode -eq 'auto' -and (Test-EngineOption $settings '--models-memory-margin')) { $marginMiB = [int]($keep.LeaveGB * 1e9 / 1MB) }
 if ($ready.Count -eq 0) {
     Write-Host "No recipe has all its files yet, so the presets file has no models. Download one first:" -ForegroundColor Yellow
     Write-Host "  .\scripts\Get-Model.ps1 -List"
@@ -47,7 +51,7 @@ if (-not $needStart) { $ownedRouter = Get-OwnedRouterProcess $settings }
 if ($ownedRouter) {
     # --models-max and --metrics are fixed when the router starts. A router this repo started with other values (the
     # model modes changed, or an older version started it) restarts, so an always-on model gets its own slot.
-    $restartWhy = Get-RouterRestartReason ([string]$ownedRouter.CommandLine) $modelsMax
+    $restartWhy = Get-RouterRestartReason ([string]$ownedRouter.CommandLine) $modelsMax $marginMiB
     if ($restartWhy) {
         Write-Host "Restarting the local model router: $restartWhy." -ForegroundColor Yellow
         & (Join-Path $PSScriptRoot 'Stop-Local-Models.ps1') | Out-Host
@@ -126,6 +130,7 @@ if ($needStart) {
     # --no-slots: /slots would show the text of every conversation in the router's slots; nothing here uses it.
     # --metrics: per-model token counters at /metrics?model=<id>, which the Dashboard reads. Counts only, no text.
     $routerArgs = @('--host', $settings.ListenAddress, '--port', "$($settings.RouterPort)", '--models-preset', $settings.PresetPath, '--models-max', "$modelsMax", '--cors-origins', 'localhost', '--no-cors-credentials', '--no-slots', '--metrics')
+    if ($marginMiB) { $routerArgs += @('--models-memory-margin', "$marginMiB") }
     Write-Host "Starting the local model router on $($settings.ListenAddress):$($settings.RouterPort) ..."
     # One quoted string: Windows PowerShell 5.1 joins an array without quoting, so a path with spaces would split.
     $proc = Start-Process -FilePath $settings.LlamaServer -ArgumentList (Format-ProcessArgumentList $routerArgs) -RedirectStandardError $log -WindowStyle Hidden -PassThru
@@ -153,9 +158,10 @@ if ($needStart) {
 
 # The Auto model sits in front of this router. It is off until the user adds it to Copilot, and a problem with it must
 # not look like a problem with the router.
-if (Test-AutoModelEnabled $settings) {
+if (Test-AutoModelNeeded $settings) {
     try { & (Join-Path $PSScriptRoot 'Start-Auto-Model.ps1') | Out-Host } catch { Write-Host "The Auto model did not start: $($_.Exception.Message)" -ForegroundColor Yellow }
 }
+elseif (Get-OwnedAutoModelProcess $settings) { & (Join-Path $PSScriptRoot 'Stop-Auto-Model.ps1') | Out-Host }
 
 # Always-on models load now (a new router already started loading them: load-on-startup) and stay loaded:
 # --models-max leaves them their own slots, and the engine never unloads a load-on-startup model to make room, so a
@@ -202,7 +208,7 @@ if ($Model) {
     $state = Get-LoadedModelState $settings $Model
     if (-not $state) { Write-Host "The router has no model named '$Model'. Check recipes\catalog.json." -ForegroundColor Red; exit 1 }
     if ($state -ne 'loaded') {
-        Write-Host "Loading $Model (unloads any other model) ..."
+        Write-Host "Loading $Model $(if ($keep.Mode -eq 'auto') { '(other models stay while there is room)' } else { '(unloads any other model)' }) ..."
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $nextNote = 15
         try { Invoke-RestMethod "$base/models/load" -Method Post -ContentType 'application/json' -Body (@{ model = $Model } | ConvertTo-Json) | Out-Null } catch {}

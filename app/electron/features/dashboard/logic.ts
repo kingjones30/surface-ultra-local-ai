@@ -23,8 +23,9 @@ export function modeOf(modes: Record<string, ModelMode>, id: string): ModelMode 
 }
 
 /** Router --models-max for these modes: one slot per always-on model, plus one swap slot. */
-export function modelsMaxFor(modes: Record<string, ModelMode>, ids: readonly string[]): number {
+export function modelsMaxFor(modes: Record<string, ModelMode>, ids: readonly string[], ready?: { mode: string; most: number }): number {
   const always = ids.filter((id) => modeOf(modes, id) === 'always').length;
+  if (ready?.mode === 'auto') return Math.max(ready.most, always + 1); // the user lets Super Ultra decide (Router page)
   return always + 1;
 }
 

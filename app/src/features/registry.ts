@@ -20,11 +20,12 @@ import { feature as doctor } from './doctor';
 import { feature as palette } from './palette';
 import { feature as tour } from './tour';
 import { feature as hermes } from './hermes';
+import { feature as routing } from './routing';
 import type { FeatureGroup, FeatureModule } from './types';
 
 export const features: FeatureModule[] = [
   welcome, check, essentials, engine, home, chat, models, copilot, voice, docs,
-  build, bench, copilotCenter, settings, library, monitor, doctor, palette, tour, dashboard, hermes,
+  build, bench, copilotCenter, settings, library, monitor, doctor, palette, tour, dashboard, hermes, routing,
 ];
 
 /** Sidebar order. `setup` is drawn as its own collapsible section with progress, the rest as plain groups. */
