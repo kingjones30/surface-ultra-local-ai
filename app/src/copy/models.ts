@@ -1,7 +1,7 @@
 export const modelsCopy = {
   eyebrow: 'Workspace',
   title: 'Models',
-  desc: (free: string | null) => `Every recipe was measured on this laptop. One model loads at a time, and the router swaps on demand.${free ? ` ${free} free.` : ''}`,
+  desc: (free: string | null) => `Every recipe was measured on this laptop. The router loads the one you ask for.${free ? ` ${free} free.` : ''}`,
   emptyTitle: 'No local models to show',
   emptyBody: 'No recipes could be read. In the app this list comes from the recipe catalog that ships with it.',
   updated: (when: string) => `Recipes updated ${when}`,
