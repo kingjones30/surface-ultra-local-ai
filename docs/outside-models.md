@@ -27,7 +27,7 @@ Everything is answered here unless your rules allow a question out.
 
 | Rule | How it decides |
 |---|---|
-| **Your own description** | Write it the way you would say it: "Hard maths and long design questions about my open-source projects. Never anything about customers, money or health." A model on this PC compares each question with it (the first 6,000 and the last 2,000 letters of what you wrote in the chat). What does not clearly fit stays, also when a rule below would allow it. |
+| **Your own description** | Write it the way you would say it: "Hard maths and long design questions about my open-source projects. Never anything about customers, money or health." A model on this PC compares each question with it and with what you wrote before in the same chat. What does not clearly fit stays, also when a rule below would allow it. So does a chat with more than 24,000 letters of yours, because it is too long to compare. Files that a tool read are not compared, so put names that matter on the never list too. |
 | **Kinds of question** | Only the ones you tick: hard thinking, coding, long chats, everyday questions, images, by the same signs Auto uses. With none ticked, your description alone decides. |
 | **When no model here can do it** | For example a chat that has become too long for every model on this PC. The whole chat then goes out. |
 
@@ -73,7 +73,7 @@ terms of your account decide, so read them before you send work there.
 | DeepSeek | `https://api.deepseek.com` | Type the prices in. |
 | MiniMax | `https://api.minimax.io/v1` | Type the prices in. |
 | GLM (Z.ai) | `https://api.z.ai/api/paas/v4` | Has no list: type the model's name and prices. This is the normal API, not the Coding Plan, whose terms name the tools it is for. |
-| Ollama on this PC | `http://127.0.0.1:11434/v1` | No key, no limits: it stays here. Models whose name ends in `cloud` run at Ollama and count as outside. |
+| Ollama on this PC | `http://127.0.0.1:11434/v1` | No key, no limits: it stays here. Models whose name ends in `cloud` run at Ollama and count as outside. If you copied one under a new name without that ending, do not add it here. |
 | Ollama Cloud | `https://ollama.com/v1` | Type the prices in. |
 | Another one | yours | It must answer `/chat/completions` in the OpenAI format. |
 

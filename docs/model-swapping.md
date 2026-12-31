@@ -218,7 +218,20 @@ The settings are in `config\ready-models.json`: `{ "mode": "auto", "most": 3, "l
 ready, each keeps less Windows memory for earlier chats (`cache-ram`: 2 GB on PCs up to 32 GB, 4 GB up to 64 GB, else 8 GB).
 The prompt cache itself stays on for every model.
 
-@@MEASURED@@
+**Measured** on the test PC (69 GB of the 128 GB belong to Windows), 31 December 2026, engine b12974, Gemma 4 E4B and
+Gemma 4 12B at 32K context, their files already in Windows' file cache:
+
+| | One at a time | Both kept ready |
+|---|---|---|
+| First word after changing to the other model (4 changes) | 3.8 to 4.2 s | 0.11 to 0.25 s |
+| Memory that both keep while they wait | one model's | about 24 GB |
+| Speed when only one answers, E4B and 12B | the same | 105 and 51 tok/s, with both loaded |
+| Speed when both answer at the same moment | not possible | 37 and 28 tok/s |
+
+Turn 2 of a chat with a 7,550-token first question still came from the prompt cache after the other model had answered in
+between: 7,555 and 7,545 tokens reused, first word after 0.15 and 0.51 s. With room for only one of the two, both models were
+asked at the same time, three times each: they took turns, all six answers came, and 28 GB or more stayed free (24 GB was
+the reserve set for this test).
 
 ## Swap by hand
 

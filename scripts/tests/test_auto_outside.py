@@ -381,7 +381,16 @@ class ThroughTheServer(unittest.TestCase):
         for odd in ("", "Yes, because", "maybe", None):
             self.here["judge"] = odd
             self.assertEqual(self.who(talk(f"A question {odd}")), "here", odd)
+        self.here["judge"] = "yes"
+        self.assertEqual(self.who(talk("entropy " * 3100)), "here")
+        self.assertIn("too long", self.stays())
         self.assertEqual(len(self.sent), 1)
+
+    def test_the_whole_chat_is_compared_not_only_its_last_question(self):
+        self.rules(wish="Only physics", whenLocalCannot=True)
+        self.here["context"] = 16
+        self.ask(talk("Explain entropy", {"role": "user", "content": "My divorce diary"}, {"role": "assistant", "content": "ok"}))
+        self.assertTrue(self.local and all("divorce diary" in q[2]["messages"][1]["content"] for q in self.local))
 
     def test_when_no_model_here_can(self):
         long = talk("word " * 40_000)

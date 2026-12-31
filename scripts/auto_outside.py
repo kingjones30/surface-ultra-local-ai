@@ -296,6 +296,8 @@ def strings(value: object) -> Iterator[str]:
             stack.extend(k for k in item if isinstance(k, str))
         elif isinstance(item, list):
             stack.extend(item)
+        elif isinstance(item, (int, float)):
+            yield str(item)
 
 
 def unreadable(messages: object) -> bool:
@@ -485,7 +487,7 @@ class Outside:
         if rules.wish and not target.here:
             answer = ask(rules.wish)
             if answer is None:
-                return Verdict(None, "no model here could check it against your description")
+                return Verdict(None, "it could not be compared with your description (no model here is ready for that, or the chat is too long)")
             if not answer:
                 return Verdict(None, "it does not match your description of what may go")
         how = ("this chat's model" if target is there else "your description allows it" if by_wish
