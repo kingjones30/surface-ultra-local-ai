@@ -22,6 +22,7 @@ Theme themeOf(const Skin& s);
 double contrast(Rgba a, Rgba b);  // 1 to 21, as WCAG 2 measures it; both without transparency
 Rgba standsOut(Rgba c, Rgba ground, double least);  // c, moved towards white or black until it does by this much
 unsigned rgbOf(Rgba c);
+Rgba colourOf(unsigned rgb);
 
 struct Hsv { float h = 0, s = 0, v = 0; };  // each 0 to 1
 Hsv hsvOf(unsigned rgb);

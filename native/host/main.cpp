@@ -23,6 +23,7 @@
 #include "looks.h"
 #include "readers.h"
 #include "resource.h"
+#include "shortcut.h"
 #include "system.h"
 #include "tray.h"
 #include "trust.h"
@@ -39,7 +40,7 @@ const wstring kMutex = L"Local\\com.kingjones.superultra.native";
 // nobody, changes nothing and ends after that picture.
 constexpr wchar_t kStarted[] = L"--started", kTrial[] = L"--trial";
 bool started(const wchar_t* how) { return __argc == 3 && wcscmp(__wargv[1], how) == 0; }
-constexpr UINT_PTR kEnd = 1, kFrame = 2, kTick = 3, kUpdates = 4;  // timers
+constexpr UINT_PTR kEnd = 1, kFrame = 2, kTick = 3, kUpdates = 4, kDress = 5, kRenew = 6;  // timers
 constexpr int kLeastWidth = 940, kLeastHeight = 620, kStartWidth = 1180, kStartHeight = 780, kTickMs = 500;
 constexpr int kUpdatesMs = 15 * 60 * 1000;  // how often the core may look whether it is time to ask for updates
 
@@ -66,25 +67,55 @@ void redraw() { InvalidateRect(g_window, nullptr, FALSE); }
 float px(int v) { return v / g_ui.scale(); }
 bool down(int key) { return GetKeyState(key) < 0; }
 
-// The icons in the colours of the skin. The window's: the standard skins have the program's own. Beside the clock it is
-// flat and quiet, as Windows' own signs there are: one blade white, or dark on a light taskbar, the other in the main
-// colour while the engine runs.
+// The colour of the taskbar, more or less: Windows lets the desktop shine through.
+Rgba taskbar() { return g_looks.lightTaskbar ? Rgba{.93f, .93f, .94f, 1} : Rgba{.11f, .11f, .12f, 1}; }
+
+// The mark in the colours of the skin, as strong as it takes to be seen on the taskbar. Standard skins: its own.
+MarkColours mark() {
+  const unsigned* wing = g_app->colours().logo;
+  if (!*wing) return {{kBlades[0].from, kBlades[0].to}, {kBlades[1].from, kBlades[1].to}};
+  const auto seen = [](unsigned rgb, double least) {
+    return ui::rgbOf(ui::standsOut(ui::colourOf(rgb), taskbar(), least));
+  };
+  return {{seen(wing[3], 4.5), seen(wing[2], 9)}, {seen(wing[4], 2.6), seen(wing[0], 4)}};
+}
+
+void renewSoon(bool anew) {
+  constexpr UINT kAfterMs[] = {3500, 5500, 9000};
+  static size_t next = 0;
+  if (anew) next = 0;
+  if (next < std::size(kAfterMs)) SetTimer(g_window, kRenew, kAfterMs[next++], nullptr);
+}
+
+// Our shortcuts, and with them the button on the taskbar, a moment after the last change of colour.
+void dress() {
+  os::work([ico = markFile(mark()), folder = g_core->places.data] {
+    constexpr wchar_t kLink[] = L"Super Ultra Native.lnk";  // setup/install.cpp makes them
+    const std::vector<wstring> ours{os::join(os::folder(FOLDERID_Programs), kLink),
+        os::join(os::folder(FOLDERID_Desktop), kLink)};
+    if (!dressShortcuts(ours, os::programFile(), folder, ico)) return;
+    // The taskbar hears of it late: a button made one second later had the old icon, one after two to nine seconds the
+    // new one. Nothing tells when, so it is made three times.
+    sys::post([] { renewSoon(true); });
+  });
+}
+
+// The icons in the colours of the skin. Beside the clock it is flat and quiet, as Windows' own signs there are: one
+// blade white, or dark on a light taskbar, the other in the main colour while the engine runs.
 void useIcons() {
   static HICON worn[2] = {};
   const Theme& c = g_app->colours();
-  const unsigned* wing = c.logo;
   for (const int which : {ICON_SMALL, ICON_BIG}) {
     const int size = GetSystemMetricsForDpi(which == ICON_BIG ? SM_CXICON : SM_CXSMICON, GetDpiForWindow(g_window));
-    const HICON made = *wing ? markIcon(size, {{wing[3], wing[2]}, {wing[4], wing[0]}}) : nullptr;
-    const HICON before = std::exchange(worn[which], made);
-    if (made || before) SendMessageW(g_window, WM_SETICON, which, reinterpret_cast<LPARAM>(made));
+    const HICON before = std::exchange(worn[which], markIcon(size, mark()));
+    SendMessageW(g_window, WM_SETICON, which, reinterpret_cast<LPARAM>(worn[which]));
     if (before) DestroyIcon(before);
   }
+  SetTimer(g_window, kDress, 1500, nullptr);
   if (!g_tray) return;
   const unsigned plain = g_looks.lightTaskbar ? 0x1F1F23 : 0xFFFFFF, rest = g_looks.lightTaskbar ? 0x8A8A90 : 0x8E8E95;
-  const Rgba bar = g_looks.lightTaskbar ? Rgba{.93f, .93f, .94f, 1} : Rgba{.11f, .11f, .12f, 1};
   const bool runs = g_store.router.known && g_store.router.running;
-  const unsigned lit = runs ? ui::rgbOf(ui::standsOut(c.accent, bar, 3.5)) : rest;
+  const unsigned lit = runs ? ui::rgbOf(ui::standsOut(c.accent, taskbar(), 3.5)) : rest;
   g_tray->wear(markIcon(GetSystemMetrics(SM_CXSMICON), {{plain, plain}, {lit, lit}}));
 }
 
@@ -328,6 +359,15 @@ void timer(WPARAM id) {
       g_store.tick(visible(), g_app->routerEvery());
       if (visible()) g_app->tick();
       if (sys::runPosted()) redraw();  // should a wake-up message ever have been lost
+      break;
+    case kDress:
+      KillTimer(g_window, kDress);
+      dress();
+      break;
+    case kRenew:
+      KillTimer(g_window, kRenew);
+      renewButton(g_window);
+      renewSoon(false);
       break;
     case kUpdates:  // also while the window is hidden
       g_core->call("updates:tick", {});

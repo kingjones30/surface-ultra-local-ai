@@ -486,6 +486,7 @@ int main(int argc, char** argv) {
     tree();
     return 1;
   }
+  if (!count) return printf("FAIL there is nothing to do in %s\n", argv[2]), 1;
   printf("window: %d steps passed\n", count);
   return 0;
 }

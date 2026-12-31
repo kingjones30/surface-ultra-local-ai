@@ -8,7 +8,7 @@ run() {  # program, name, section (the name when it is left out)
   timeout 60 "$bin/$1.exe" "$work/$2" ${3-$2} > "$work/$2.txt" 2>&1 || echo "FAILED $2: exit code $? (124: longer than a minute)" >> "$work/failed"
 }
 for s in files paths programs links values patterns net archive trust updates download; do run core_test $s & done
-for s in settings adopts scripts sign-in full engine; do run state_test $s & done
+for s in settings adopts scripts sign-in full engine shortcut; do run state_test $s & done
 run sandbox_test sandbox &
 run contain_test contain &
 run library_test library &

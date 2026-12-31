@@ -5,6 +5,8 @@
 #include <wrl/client.h>
 #include <map>
 #include <set>
+#include "../../host/icon.h"
+#include "../../host/shortcut.h"
 #include "build_info.h"
 #include "logic.h"
 #include "trust.h"
@@ -482,6 +484,46 @@ void engine() {
 
 }  // namespace
 
+// The shortcut takes the colours of a skin; one to another program is left alone.
+void shortcut() {
+  const wstring dir = os::join(g_work, L"shortcut"), link = os::join(dir, L"App.lnk"), app = os::join(dir, L"app.exe");
+  os::makeFolders(dir);
+  os::writeFile(app, "x");
+  const auto icon = [&] {
+    ComPtr<IShellLinkW> s;
+    ComPtr<IPersistFile> f;
+    wchar_t at[4096] = L"";
+    int index = 0;
+    CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s));
+    s.As(&f);
+    f->Load(link.c_str(), STGM_READ);
+    s->GetIconLocation(at, ARRAYSIZE(at), &index);
+    return wstring(at);
+  };
+  const auto icons = [&] {
+    int n = 0;
+    for (const os::Entry& e : os::list(dir)) n += e.name.ends_with(L".ico");
+    return n;
+  };
+  const string red = markFile({{0x222222, 0x777777}, {0x881111, 0xE3202C}}), blue = markFile({{1, 2}, {3, 4}});
+  check(!dressShortcuts({link}, app, dir, red), "without a shortcut nothing happens");
+  ComPtr<IShellLinkW> s;
+  ComPtr<IPersistFile> f;
+  CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s));
+  s->SetPath(app.c_str());
+  s.As(&f);
+  check(SUCCEEDED(f->Save(link.c_str(), TRUE)), "a shortcut is there");
+  check(!dressShortcuts({link}, os::join(dir, L"other.exe"), dir, red) && icon().empty(), "another program's is left alone");
+  check(dressShortcuts({link}, app, dir, red) && read(icon()) == red, "the shortcut has the icon of the skin");
+  check(!dressShortcuts({link}, app, dir, red), "the same skin again changes nothing");
+  check(dressShortcuts({link}, app, dir, blue) && read(icon()) == blue && icons() == 1, "another skin, and one file only");
+  const HANDLE loaded = LoadImageW(nullptr, icon().c_str(), IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+  check(loaded != nullptr, "Windows can read the icon file");
+  if (loaded) DestroyIcon(static_cast<HICON>(loaded));
+  os::removeFile(icon());
+  check(!dressShortcuts({link}, app, dir, blue) && read(icon()) == blue, "an icon file that was deleted comes back");
+}
+
 int wmain(int argc, wchar_t **argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);  // what was said is there after a crash too
   WSADATA d;
@@ -492,7 +534,7 @@ int wmain(int argc, wchar_t **argv) {
   const wstring only = argc > 2 ? argv[2] : L"";
   const std::pair<const wchar_t*, void (*)()> sections[] = {
       {L"settings", settings}, {L"adopts", adopts}, {L"scripts", scripts}, {L"sign-in", signIn},
-      {L"full", full}, {L"engine", engine}};
+      {L"full", full}, {L"engine", engine}, {L"shortcut", shortcut}};
   for (const auto& [name, run] : sections) {
     if (only.empty() || only == name) run();
   }

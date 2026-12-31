@@ -134,10 +134,13 @@ const hex = (c) => `0x${c.replace('#', '')}`;
 h += `struct LogoPart { const char* path; bool vertical; unsigned from, to; };\ninline constexpr LogoPart kLogo[] = {${polys.map((p) => `{${str(p.d)}, ${p.g.vertical}, ${hex(p.g.stops[0])}, ${hex(p.g.stops.at(-1))}}`).join(', ')}};\n`;
 
 // ---- the mark for small places: two blades of four corners (host/mark.svg)
-const mark = [...fs.readFileSync(path.join(import.meta.dirname, '../host/mark.svg'), 'utf8').matchAll(/<polygon points="([^"]+)" fill="url\(#(\w+)\)"/g)]
-  .map((m) => m[1].split(' ').map((p) => p.split(',').map(Number)));
-if (mark.length !== 2 || mark.some((p) => p.length !== 4)) throw new Error('host/mark.svg is not two shapes of four corners');
-h += `struct Blade { float points[4][2]; };\ninline constexpr Blade kBlades[] = {${mark.map((p) => `{{${p.map((q) => `{${q.join(', ')}}`).join(', ')}}}`).join(', ')}};\n`;
+const small = fs.readFileSync(path.join(import.meta.dirname, '../host/mark.svg'), 'utf8');
+const ends = Object.fromEntries([...small.matchAll(/<linearGradient id="(\w+)"[\s\S]*?<\/linearGradient>/g)]
+  .map((m) => [m[1], [...m[0].matchAll(/stop-color="([^"]+)"/g)].map((s) => hex(s[1]))]));
+const blades = [...small.matchAll(/<polygon points="([^"]+)" fill="url\(#(\w+)\)"/g)]
+  .map((m) => ({ points: m[1].split(' ').map((p) => p.split(',').map(Number)), ends: ends[m[2]] }));
+if (blades.length !== 2 || blades.some((p) => p.points.length !== 4 || p.ends?.length !== 2)) throw new Error('host/mark.svg is not two shapes of four corners and two colours');
+h += `struct Blade { float points[4][2]; unsigned from, to; };\ninline constexpr Blade kBlades[] = {${blades.map((p) => `{{${p.points.map((q) => `{${q.join(', ')}}`).join(', ')}}, ${p.ends.join(', ')}}`).join(', ')}};\n`;
 
 // ---- colours
 const css = fs.readFileSync(path.join(app, 'src/theme/tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');

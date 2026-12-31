@@ -149,6 +149,7 @@ Theme themeOf(const Skin& s) {
   return t;
 }
 
+Rgba colourOf(unsigned rgb) { return of(rgb); }
 unsigned rgbOf(Rgba c) {
   const auto part = [](float v) { return static_cast<unsigned>(std::lround(std::clamp(v, 0.f, 1.f) * 255)); };
   return part(c.r) << 16 | part(c.g) << 8 | part(c.b);

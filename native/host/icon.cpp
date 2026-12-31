@@ -19,10 +19,8 @@ bool inside(const Blade& m, float x, float y) {
   return left != right;
 }
 
-}  // namespace
-
-HICON markIcon(int size, const MarkColours& colours) {
-  if (size < 8 || size > 256) return nullptr;
+// size by size pixels from the top left, each 0xAARRGGBB.
+std::vector<uint32_t> draw(int size, const MarkColours& colours) {
   constexpr int kFine = 6;  // steps per pixel, each way
   const float unit = 512 / static_cast<float>(size);  // of the drawing, for one pixel
   const auto step = [&](int pixel, int k) {
@@ -55,6 +53,14 @@ HICON markIcon(int size, const MarkColours& colours) {
     }
   }
 
+  return pixels;
+}
+
+}  // namespace
+
+HICON markIcon(int size, const MarkColours& colours) {
+  if (size < 8 || size > 256) return nullptr;
+  const std::vector<uint32_t> pixels = draw(size, colours);
   BITMAPINFO info{};
   info.bmiHeader = {sizeof info.bmiHeader, size, -size, 1, 32, BI_RGB};
   void* bits = nullptr;
@@ -69,4 +75,32 @@ HICON markIcon(int size, const MarkColours& colours) {
   if (icon.hbmColor) DeleteObject(icon.hbmColor);
   if (icon.hbmMask) DeleteObject(icon.hbmMask);
   return made;
+}
+
+std::string markFile(const MarkColours& colours) {
+  constexpr int kSizes[] = {16, 20, 24, 32, 40, 48, 64, 96, 128};
+  std::string head, pictures;
+  const auto put = [](std::string& to, const auto& value) {
+    to.append(reinterpret_cast<const char*>(&value), sizeof value);
+  };
+  const auto number = [&](std::string& to, uint16_t v) { put(to, v); };
+  number(head, 0);
+  number(head, 1);
+  number(head, static_cast<uint16_t>(std::size(kSizes)));
+  for (const int size : kSizes) {
+    const std::vector<uint32_t> pixels = draw(size, colours);
+    std::string one;
+    put(one, BITMAPINFOHEADER{sizeof(BITMAPINFOHEADER), size, 2 * size, 1, 32, BI_RGB});  // twice as tall: with a mask
+    for (int y = size - 1; y >= 0; y--) {
+      for (int x = 0; x < size; x++) put(one, pixels[static_cast<size_t>(y) * size + x]);
+    }
+    one.append(static_cast<size_t>((size + 31) / 32 * 4) * size, '\0');  // the mask: the pixels say it better
+    head += {static_cast<char>(size), static_cast<char>(size), 0, 0};
+    number(head, 1);
+    number(head, 32);
+    put(head, static_cast<uint32_t>(one.size()));
+    put(head, static_cast<uint32_t>(6 + 16 * std::size(kSizes) + pictures.size()));
+    pictures += one;
+  }
+  return head + pictures;
 }

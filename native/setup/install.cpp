@@ -215,6 +215,8 @@ bool makeShortcut(const wstring& file, const wstring& program) {
   ComPtr<IPropertyStore> store;
   ComPtr<IPersistFile> f;
   if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s)))) return false;
+  // One that is there keeps the icon that a skin gave it (host/shortcut.h).
+  if (SUCCEEDED(s.As(&f)) && os::isFile(file)) f->Load(file.c_str(), STGM_READWRITE);
   s->SetPath(program.c_str());
   s->SetWorkingDirectory(os::parent(program).c_str());
   s->SetDescription(L"Fast, private AI on your own PC");
@@ -227,7 +229,11 @@ bool makeShortcut(const wstring& file, const wstring& program) {
     store->SetValue(id, v);
     store->Commit();
   }
-  return SUCCEEDED(s.As(&f)) && SUCCEEDED(f->Save(file.c_str(), TRUE));
+  if (!f || FAILED(f->Save(file.c_str(), TRUE))) return false;
+  // Windows keeps the pictures of programs it has seen, also when a new version brings another one.
+  SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, program.c_str(), nullptr);
+  SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, file.c_str(), nullptr);
+  return true;
 }
 
 void put(HKEY key, const wchar_t* name, const wstring& value) {
