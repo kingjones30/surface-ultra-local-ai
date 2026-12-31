@@ -21,6 +21,7 @@ from pathlib import Path
 MODES = ("one", "auto", "pick")
 MOST = (2, 8)               # how many models "auto" may keep: the least and the most a user can set
 LEAST_FREE = 4.0            # GB that always stay free, whatever the settings say
+LAST_FREE = 2.0             # GB that even a model on its own never takes
 EXTRA = 1.5                 # GB a model takes from Windows beyond its measured need (engine, driver)
 
 
@@ -183,9 +184,9 @@ def plan(need: float, held: list[Held], room: Room, leave: float, most: int) -> 
     if wait:
         return Plan(True, tuple(out), True, why="waits for a reply to finish")
     if missing(freed) > 0:
-        # Nothing else can go. The model on its own is what this PC could always do, so then only memory that is really
-        # not there stops it, not the wish to keep some free.
-        alone = need - room.chips - freed
+        # Nothing else can go. One model on its own is what this PC could always do, so it may use the reserve, but not
+        # the last of the memory: then Windows would have to refuse memory to every other program.
+        alone = max(need + LAST_FREE - room.chips - freed, need + EXTRA + LAST_FREE - room.commit - freed)
         if count == 0 and alone <= 0:
             return Plan(True, tuple(out), why="needs nearly all of the memory")
         return Plan(False, tuple(out), short=round(max(alone if count == 0 else missing(freed), 0.1), 1))

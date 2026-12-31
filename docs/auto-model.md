@@ -2,11 +2,12 @@
 
 **Auto** is one extra name in GitHub Copilot's model list. Pick it, and Super Ultra decides for each chat which of your
 downloaded models answers. It is off until you turn it on, the models you pick by name work as before, and everything
-stays on this PC.
+stays on this PC, unless you turn on [outside models](outside-models.md) and your rules let a question out.
 
 It exists for one reason: a swap is expensive. Loading another model takes about half a minute
 ([measured times](model-swapping.md#measured-swap-times)) and the new model has to read the whole chat again. So Auto does
-not look for the perfect model for every question. It uses the one that is loaded whenever that one is good enough.
+not look for the perfect model for every question. It uses the one that is loaded whenever that one is good enough. With
+[several models kept ready](model-swapping.md#keep-several-models-ready) there is more to choose from without a swap.
 
 ## Turn it on
 
@@ -83,4 +84,5 @@ reads the request, writes the chosen model's id into it and passes the reply thr
 loads, unloads and runs the models; llama.cpp is not changed. When you press Stop in a chat, the model stops writing at once. Requests from web
 pages are refused ([security.md](security.md)). The port is `AutoModelPort` in `config\settings.json`, 9932 by default.
 
-What it does not do: judge replies, use several models for one reply, or ask a model which model to use.
+What it does not do: judge replies, or use several models for one reply. It asks a model on this PC only one thing, and only
+when you wrote a description of what may go to an outside model: whether a question fits that description.

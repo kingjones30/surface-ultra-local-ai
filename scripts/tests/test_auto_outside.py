@@ -76,15 +76,28 @@ class NeverLeaves(unittest.TestCase):
         never = ("Contoso", "C:\\Users\\me\\Taxes", "project x")
         for text in ("mail to CONTOSO.", '{"path": "c:\\\\users\\\\me\\\\taxes\\\\2026.pdf"}', "c:/users/me/taxes/a", "project\n  X"):
             self.assertTrue(outside.on_never_list([text], never), text)
-        for text in ("contosoft", "c:\\users\\me\\photos", "projects"):
+        for text in ("contoso_invoice.xlsx", "getContosoData", "Contoso2026", "Con\u200btoso", "\uff23ontoso", "data: Contoso"):
+            self.assertTrue(outside.on_never_list(list(outside.strings(text)), never), text)
+        for text in ("conto so", "c:\\users\\me\\photos", "projects"):
             self.assertFalse(outside.on_never_list([text], never), text)
+        self.assertFalse(outside.on_never_list(["a channel, annual"], ("Ann",)))
+        self.assertTrue(outside.on_never_list(["ask Ann_2 now"], ("Ann",)))
         self.assertFalse(outside.on_never_list(["anything"], ("", "  ")))
 
     def test_it_is_found_wherever_it_is_in_the_chat(self):
         call = {"role": "assistant", "content": None, "tool_calls": [{"function": {"name": "read", "arguments": '{"path":"C:\\\\Taxes\\\\a"}'}}]}
         parts = {"role": "user", "content": [{"type": "text", "text": "about Contoso"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,Contoso"}}]}
-        for message in (call, parts, {"role": "tool", "content": "Contoso"}, {"role": "system", "content": "contoso"}):
+        escaped = {"role": "assistant", "tool_calls": [{"function": {"arguments": '{"to":"Cont\\u006fso"}'}}]}
+        for message in (call, parts, escaped, {"role": "tool", "content": "Contoso"}, {"role": "system", "content": "contoso"}):
             self.assertTrue(outside.on_never_list(list(outside.strings([message])), ("Contoso", "C:\\Taxes")), message)
+
+
+    def test_only_text_and_images_can_be_checked(self):
+        for content in ([{"type": "file", "file": {"file_data": "data:application/pdf;base64,AAAA"}}], [{"type": "input_audio"}], [{"text": "x"}], ["x"], {"a": 1}, 5):
+            self.assertTrue(outside.unreadable([{"role": "user", "content": content}]), content)
+        for content in ("x", None, [], [{"type": "text", "text": "x"}, {"type": "image_url", "image_url": {"url": "x"}}]):
+            self.assertFalse(outside.unreadable([{"role": "user", "content": content}]), content)
+        self.assertTrue(outside.unreadable(["x"]))
 
 
 class Settings(unittest.TestCase):
@@ -140,6 +153,26 @@ class Money(unittest.TestCase):
         self.assertIn("of this month's $1.50", s.reserve(0.9, rules))
         self.now = dt.date(2027, 1, 1)
         self.assertIsNone(s.reserve(0.9, rules))
+
+    def test_midnight_between_question_and_answer(self):
+        s, rules = self.spent(), outside.Rules(day_usd=1, month_usd=10)
+        s.reserve(0.8, rules)
+        self.now = dt.date(2026, 12, 31)
+        self.assertIsNone(s.reserve(0.9, rules))
+        s.settle(0.8, 0.1, dt.date(2026, 12, 30))
+        self.assertEqual((s.state()["dayUSD"], s.state()["monthUSD"]), (0.9, 1.0))
+        self.now = dt.date(2027, 1, 1)
+        s.reserve(0.5, rules)
+        s.settle(0.9, 0.1, dt.date(2026, 12, 31))
+        self.assertEqual((s.state()["dayUSD"], s.state()["monthUSD"]), (0.5, 0.5))
+
+    def test_other_scripts_and_thinking_count_in_full(self):
+        there = outside.Outside(None)
+        target = outside.Target("openai", "m", "https://api.openai.com/v1", cost_in=1.0, cost_out=0.0)
+        for text in ("\u4f60\u597d\u4e16\u754c" * 5000, "\U0001f600" * 5000, "word " * 5000):
+            body = talk(text)
+            _, usd = there.most(target, body, auto.read_request(body), outside.Rules())
+            self.assertGreater(usd * 1e6, len(text) * (1 if not text.isascii() else 0.3), text[:4])
 
     def test_many_at_once_never_pass_the_limit(self):
         s, rules, passed = self.spent(), outside.Rules(day_usd=1, month_usd=10, day_requests=1000), []
@@ -207,14 +240,16 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.seen.append((self.path, dict(self.headers), body))
-        if "response_format" in body and "may_go" in json.dumps(body["response_format"]):
-            return self.reply(200, {"choices": [{"message": {"content": self.mode.get("judge", '{"may_go": true}')}}]})
+        if "grammar" in body:
+            return self.reply(200, {"choices": [{"message": {"content": self.mode.get("judge", "yes")}}]})
         if self.mode.get("status"):
             return self.reply(self.mode["status"], {"error": {"message": f"bad key {self.headers.get('Authorization', '').split(' ')[-1]}"}}, Location="http://127.0.0.1:1/")
         usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 900}}
         if not body.get("stream"):
             return self.reply(200, {"model": body["model"], "choices": [{"message": {"content": self.mode["name"]}}], "usage": usage})
         events = [{"choices": [{"delta": {"content": self.mode["name"]}}], "usage": None}, {"choices": [], "usage": usage}]
+        if self.mode.get("cut"):
+            return self.reply(200, b"data: " + json.dumps(events[0]).encode() + b"\n\n", "text/event-stream")
         self.reply(200, b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events) + b"data: [DONE]\n\n", "text/event-stream")
 
 
@@ -272,6 +307,9 @@ class ThroughTheServer(unittest.TestCase):
         return self.auto.recent[0]
 
     def stays(self) -> str:
+        end = time.monotonic() + 2
+        while not self.row().get("stays") and time.monotonic() < end:
+            time.sleep(0.01)
         return self.row().get("stays") or ""
 
     def test_the_rules_send_it_out_with_the_key_and_without_the_rest(self):
@@ -337,10 +375,10 @@ class ThroughTheServer(unittest.TestCase):
         self.assertEqual(self.who(talk("Explain entropy")), "outside")
         asked = self.local[0][2]
         self.assertIn("Only hard questions about physics", asked["messages"][1]["content"])
-        self.here["judge"] = '{"may_go": false}'
+        self.here["judge"] = "no"
         self.assertEqual(self.who(talk("My diary")), "here")
         self.assertIn("does not match your description", self.stays())
-        for odd in ("yes", "{}", '{"may_go": "true"}', "[]"):
+        for odd in ("", "Yes, because", "maybe", None):
             self.here["judge"] = odd
             self.assertEqual(self.who(talk(f"A question {odd}")), "here", odd)
         self.assertEqual(len(self.sent), 1)
@@ -376,6 +414,26 @@ class ThroughTheServer(unittest.TestCase):
         self.assertNotIn("prompt_tokens", text)
         self.assertEqual(self.row()["tokens"], (1000, 100, 900))
         self.assertIn("prompt_tokens", self.ask(talk("Fix a.py", stream=True, stream_options={"include_usage": True}))[1])
+
+    def test_a_stopped_answer_counts_in_full(self):
+        self.mode["cut"] = True
+        self.ask(talk(stream=True))
+        row = self.row()
+        self.assertGreater(row["usd"], 0.08)        # 8,192 tokens at $10 a million, not the few that arrived
+        self.assertIsNone(row["tokens"])
+
+    def test_tools_that_cost_extra_and_files_do_not_go(self):
+        tools = [{"type": "function", "function": {"name": "f"}}, {"type": "web_search"}]
+        self.rules(kinds=["coding", "general"])
+        self.assertEqual(self.who(talk(tools=tools)), "outside")
+        self.assertEqual(self.sent[0][2]["tools"], tools[:1])
+        self.assertTrue(self.row()["where"])     # its entry is there before the next question
+        self.assertEqual(self.who(talk([{"type": "text", "text": "Fix main.py"}, {"type": "file", "file": {"file_data": "x"}}])), "here")
+        self.assertIn("only text and images", self.stays())
+
+    def test_the_router_of_openrouter_gets_the_price_limit(self):
+        target = outside.Target("openrouter", "a/b", "https://openrouter.ai/api/v1", cost_in=1.0, cost_out=2.0)
+        self.assertEqual(self.auto.outside.request(target, talk(), 9)["provider"], {"max_price": {"prompt": 1.0, "completion": 2.0}, "data_collection": "deny"})
 
     def test_explain_sends_nothing(self):
         status, text, _ = self.ask(talk(), "/auto/explain")

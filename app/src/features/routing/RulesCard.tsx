@@ -46,6 +46,7 @@ export function RulesCard({ state, value, onChange, saved, children }: {
             </label>
           ))}
         </div>
+        <span className="fine muted" style={{ display: 'block', marginTop: 8 }}>{copy.kindsNote}</span>
       </fieldset>
       {line('whenLocalCannot', copy.whenLocalCannot, copy.whenLocalCannotNote)}
       <Field label={copy.never} note={copy.neverNote}>

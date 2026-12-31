@@ -114,12 +114,12 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m unittest -v test_copilot_security
-      - name: Auto model tests (rules, server, refused web pages; no engine or model needed)
+      - name: Auto model tests (rules, memory guard, outside models, refused web pages; no engine, model or provider needed)
         shell: pwsh
         working-directory: scripts/tests
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -W error::ResourceWarning -m unittest -v test_auto_model
+          python -W error::ResourceWarning -m unittest -v test_auto_model test_auto_ready test_auto_outside
 
   services:
     runs-on: windows-11-arm

@@ -26,6 +26,7 @@ import re
 import ssl
 import sys
 import threading
+import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Callable, Iterator
@@ -271,19 +272,42 @@ def _luhn(text: str) -> bool:
     return len(digits) in (15, 16) and sum(d if i % 2 == 0 else sum(divmod(d * 2, 10)) for i, d in enumerate(digits)) % 10 == 0
 
 
+_IMAGE = re.compile(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=\s]*")
+TEXT_PARTS, IMAGE_PARTS = ("text", "input_text", "output_text", "refusal"), ("image_url", "input_image", "image")
+
+
 def strings(value: object) -> Iterator[str]:
-    """Every text in the messages: also tool results, file contents and what a tool was called with. Not image data."""
+    """Every text in a request: also tool results, file contents, and what a tool was called with, which is JSON inside a
+    text and can spell a letter as \\u00e4. Not image data."""
     stack = [value]
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if not item.startswith("data:"):
-                yield item
+            if _IMAGE.fullmatch(item):
+                continue
+            yield item
+            if item.lstrip()[:1] in ("{", "[") and "\\" in item:
+                try:
+                    stack.append(json.loads(item))
+                except (ValueError, RecursionError):
+                    pass
         elif isinstance(item, dict):
             stack.extend(item.values())
             stack.extend(k for k in item if isinstance(k, str))
         elif isinstance(item, list):
             stack.extend(item)
+
+
+def unreadable(messages: object) -> bool:
+    """A part that is neither text nor an image, such as a PDF or a recording. Nothing here can check what is in it."""
+    for message in messages if isinstance(messages, list) else [None]:
+        content = message.get("content") if isinstance(message, dict) else 0
+        if isinstance(content, list):
+            if not all(isinstance(p, dict) and p.get("type") in (*TEXT_PARTS, *IMAGE_PARTS) for p in content):
+                return True
+        elif content is not None and not isinstance(content, str):
+            return True
+    return False
 
 
 def looks_secret(texts: list[str]) -> str | None:
@@ -295,16 +319,22 @@ def looks_secret(texts: list[str]) -> str | None:
     return None
 
 
+_UNSEEN = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")      # soft hyphens and signs without width
+
+
 def _flat(text: str) -> str:
+    text = _UNSEEN.sub("", unicodedata.normalize("NFKC", text))
     return re.sub(r"\s+", " ", re.sub(r"[\\/]+", "/", text)).casefold()
 
 
 def on_never_list(texts: list[str], never: tuple[str, ...]) -> bool:
-    """Words, names or folders. Upper and lower case, the kind of slash and line breaks make no difference."""
+    """Words, names or folders, also inside a longer word such as contoso_invoice; up to three letters only as a word of
+    their own. Upper and lower case, the kind of slash and line breaks make no difference."""
     terms = [t for t in (_flat(n).strip() for n in never) if t]
     if not terms:
         return False
-    found = re.compile("|".join((r"(?<!\w)" if t[0].isalnum() else "") + re.escape(t) + (r"(?!\w)" if t[-1].isalnum() else "") for t in terms))
+    letter = r"[^\W\d_]"
+    found = re.compile("|".join(re.escape(t) if len(t) > 3 else f"(?<!{letter}){re.escape(t)}(?!{letter})" for t in terms))
     return any(found.search(_flat(text)) for text in texts)
 
 
@@ -360,11 +390,16 @@ class Spent:
             except (OSError, ValueError):
                 return "the record of what was spent (config\\outside-spent.json) cannot be read or written"
 
-    def settle(self, reserved: float, real: float) -> None:
+    def settle(self, reserved: float, real: float, day: dt.date | None = None) -> None:
+        """day: when it was written down. After midnight it is no longer part of the day's sum, nor of a new month's."""
         with self.lock:
             try:
-                data = self._read()
-                self._write({**data, "dayUSD": round(max(data["dayUSD"] - reserved + real, 0), 6), "monthUSD": round(max(data["monthUSD"] - reserved + real, 0), 6)})
+                data, day = self._read(), (day or self.today()).isoformat()
+                if data["day"] == day:
+                    data["dayUSD"] = round(max(data["dayUSD"] - reserved + real, 0), 6)
+                if data["month"] == day[:7]:
+                    data["monthUSD"] = round(max(data["monthUSD"] - reserved + real, 0), 6)
+                self._write(data)
             except (OSError, ValueError):
                 pass    # it stays written down at its highest cost
 
@@ -414,7 +449,9 @@ class Outside:
             return None
         if need.vision and not rules.images:
             return "images may not leave this PC"
-        texts = list(strings([body.get("messages"), body.get("tools")]))
+        if unreadable(body.get("messages")):
+            return "it holds a file or a recording, and only text and images can be checked"
+        texts = list(strings({k: body.get(k) for k in FIELDS}))     # everything that would be sent
         if on_never_list(texts, rules.never):
             return "it holds something from your never list"
         if rules.check_secrets and (found := looks_secret(texts)):
@@ -459,20 +496,29 @@ class Outside:
         """The longest reply this request may get, and the most it can cost."""
         asked = next((body[k] for k in ("max_completion_tokens", "max_tokens") if isinstance(body.get(k), int) and body[k] > 0), rules.max_reply)
         reply = min(asked, rules.max_reply)
-        # A quarter more than the estimate: how many tokens a text has differs between models.
-        return reply, target.cost(need.tokens * 1.25, reply)
+        # A quarter more than the estimate: how many tokens a text has differs between models. Letters outside ASCII can
+        # take a token for each byte. Room for the reply is in need.tokens too; that errs on the safe side.
+        wide = sum(len(t.encode("utf-8", "surrogatepass")) - len(t) for t in strings({k: body.get(k) for k in FIELDS}) if not t.isascii())
+        return reply, target.cost(need.tokens * 1.25 + wide * 1.5, reply)
 
     def request(self, target: Target, body: dict, reply: int) -> dict:
         """The request as this provider wants it, with nothing in it that it does not need."""
         out = {k: body[k] for k in FIELDS if body.get(k) is not None and k not in target.kind.drop}
+        if isinstance(out.get("tools"), list):      # other kinds, such as a provider's web search, cost extra
+            out["tools"] = [t for t in out["tools"] if isinstance(t, dict) and t.get("type") == "function"]
+            if not out["tools"]:
+                for k in ("tools", "tool_choice", "parallel_tool_calls"):
+                    out.pop(k, None)
         out["model"] = target.model
         out[target.kind.limit] = reply
         if target.provider == "glm" and isinstance(out.get("temperature"), (int, float)):
             out["temperature"] = min(max(out["temperature"], 0), 1)
         if out.get("stream") and target.kind.usage:
             out["stream_options"] = {"include_usage": True}
-        if target.provider == "openrouter" and self.setup().rules.no_training:
-            out["provider"] = {"data_collection": "deny"}
+        if target.provider == "openrouter":     # it picks who runs the model: nobody dearer than the prices the limits count with
+            out["provider"] = {"max_price": {"prompt": target.cost_in, "completion": target.cost_out}}
+            if self.setup().rules.no_training:
+                out["provider"]["data_collection"] = "deny"
         return out
 
     def headers(self, target: Target) -> dict[str, str]:

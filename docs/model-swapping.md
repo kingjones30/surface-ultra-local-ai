@@ -175,7 +175,7 @@ The app's **Dashboard** and its **tray icon** set a mode for each downloaded mod
 | **Iced** | Leaves the model out: the router does not serve it and Copilot's model list does not show it. Thaw it to bring it back. |
 
 Every always-on model gets a slot of its own, and the on-demand models share one more slot (`--models-max` = always-on
-models + 1). Engine revision 4 never unloads an always-on model to make room, so the on-demand models only replace
+models + 1, or the number on the [Router page](#keep-several-models-ready)). Engine revision 4 never unloads an always-on model to make room, so the on-demand models only replace
 each other ([the always-on patch](building-llama-cpp.md#the-always-on-patch)). Always on is offered only when the
 always-on models and the largest on-demand model fit this PC's GPU memory together. Changing how many models are always
 on restarts the router, so the models it had loaded load again. Changing a mode while the engine is stopped keeps it
@@ -184,6 +184,41 @@ stopped; the new mode applies when it starts.
 Before a model loads, the Dashboard asks the voice and search services to unload their idle models when the model
 needs more GPU memory than is free. The GPU and the NPU share one memory pool on these PCs, and those models load
 again on their next request.
+
+## Keep several models ready
+
+A swap costs time because the new model has to load. If this PC has the memory, several models can stay loaded, and
+changing between them costs nothing. Choose it on the app's **Router** page:
+
+| Choice | What stays loaded |
+|---|---|
+| **One at a time** (the default) | One on-demand model, as described above. The safest choice, and the usual one for 16 and 32 GB. |
+| **Super Ultra decides** | As many as fit, up to the number you set (2 to 8). |
+| **I pick** | The models you set to **Always on**, and one more place for the others. |
+
+> [!CAUTION]
+> A model that waits does no work and does not slow the others, but it **keeps its memory** the whole time. If you leave too
+> little free, Windows and other programs run short: the PC becomes slow, and programs can close without saving. Two models
+> that answer at the same moment share the speed.
+
+**How the memory is guarded.** Before a load, Super Ultra measures what is really free: Windows memory, what Windows can
+still promise to programs (graphics memory counts against it on these PCs), and the graphics memory itself. The smallest
+of the three counts. From it, the reserve for your other programs stays free: a sixth of the memory, 6 to 12 GB, or the
+amount you set (at least 4 GB). If a model needs more than the rest, the one unused for longest is unloaded first, never
+one that is answering. If it still does not fit, it is not loaded, and you get a text that says how much is missing. (One
+model on its own may use part of the reserve, as with one at a time, but never the last 2 GB.) While
+the models wait, the memory is checked every five seconds. When another program takes more than half of the reserve,
+waiting models are unloaded, always-on ones last.
+
+This works for the **Auto** model, for the app's Chat and Load button, and for apps that use `http://127.0.0.1:9932/v1`.
+Models you pick by name in Copilot go straight to the router on port 9930. There the engine's own limit
+(`--models-memory-margin`), the number of models and the check every five seconds apply.
+
+The settings are in `config\ready-models.json`: `{ "mode": "auto", "most": 3, "leaveGB": null, "preload": true }`. With several models
+ready, each keeps less Windows memory for earlier chats (`cache-ram`: 2 GB on PCs up to 32 GB, 4 GB up to 64 GB, else 8 GB).
+The prompt cache itself stays on for every model.
+
+@@MEASURED@@
 
 ## Swap by hand
 

@@ -27,7 +27,7 @@ export const copilotCenterCopy = {
   repairDone: 'Every downloaded recipe was added.',
   reopenedFail: 'Saved, but GitHub Copilot could not be opened again. Open it from the Start menu.',
   auto: 'Auto: let Super Ultra pick the model',
-  autoLead: 'Adds one more name, “Auto”, to Copilot’s model list. It uses the model that is already loaded whenever that one is good enough, and loads another only for an image, a longer chat, or coding that a small model should not do. Everything stays on this PC.',
+  autoLead: 'Adds one more name, “Auto”, to Copilot’s model list. It uses the model that is already loaded whenever that one is good enough, and loads another only for an image, a longer chat, or coding that a small model should not do. Everything stays on this PC, unless you turn on outside models on the Router page.',
   autoSwitch: 'Auto model',
   autoOnDone: 'Auto is on. Pick “Auto” in Copilot’s model list.',
   autoOffDone: 'Auto is off.',

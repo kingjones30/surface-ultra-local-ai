@@ -10,7 +10,7 @@ Measured speeds live in the [README](../README.md) and in `docs/recipes/`. They 
 |---|---|---|
 | Model router (`llama-server`) | `scripts\Start-Local-Models.ps1`, or the optional sign-in shortcut from `scripts\Install-Startup.ps1` | `127.0.0.1` and port 9930 by default (`ListenAddress` and `RouterPort` in `config\settings.json`) |
 | Embeddings, re-ranking, speech-to-text, text-to-speech | `scripts\Start-AI-Services.ps1` runs `services\server.py` | `127.0.0.1` and port 9940 by default (`ServicesPort`) |
-| Auto model (off until turned on) | `scripts\Start-Auto-Model.ps1` runs `scripts\auto_model.py`; the router's start script calls it when Auto is on | `127.0.0.1` only, port 9932 by default (`AutoModelPort`). Refuses any other `Host`, a foreign `Origin` and cross-site browser requests; logs which model was chosen and why, never text |
+| Auto model (off until turned on) | `scripts\Start-Auto-Model.ps1` runs `scripts\auto_model.py`; the router's start script calls it when Auto is on | `127.0.0.1` only, port 9932 by default (`AutoModelPort`). Refuses any other `Host`, a foreign `Origin` and cross-site browser requests; logs which model was chosen and why, never text. It is also the only part that can send a chat to an [outside model](outside-models.md), and only when the user turned that on |
 | NPU setup | `scripts\Setup-NPU.ps1` | Does not listen. It unpacks runtimes under `bin\` and downloads weights into the services folder. |
 | Model download | `scripts\Get-Model.ps1` | Does not listen. It writes GGUF files into the models folder. |
 | Copilot provider | `scripts\copilot_provider.py` (from `scripts\Add-Copilot-Provider.ps1`) | Does not listen. It edits the Copilot app database. |
@@ -23,6 +23,8 @@ Measured speeds live in the [README](../README.md) and in `docs/recipes/`. They 
 - The AI services always bind `127.0.0.1`. `AI_SERVICES_HOST` is ignored when it is anything else. A request is refused unless its `Host` header is `127.0.0.1` or `localhost` with the service port (a DNS rebinding name that happens to resolve to loopback is refused). A foreign `Origin`, or a browser `Sec-Fetch-Site: cross-site` request, is refused. Responses never send `Access-Control-Allow-Origin: *` and never send credentials. A program on this PC that does not send those browser headers can still call the service.
 - Downloads go out over HTTPS to `huggingface.co` (redirects may stay on `huggingface.co`, `*.huggingface.co`, `hf.co`, or `*.hf.co`) and, for the CUDA cuDLA redistributable only, to `developer.download.nvidia.com` (redirects may stay on that host or `*.download.nvidia.com`). A redirect onto another scheme is refused. The script tests are the only path that may use plain HTTP, and only to `127.0.0.1` or `localhost` when `SURFACE_ULTRA_ALLOW_LOOPBACK_DOWNLOAD` is `1`. Nothing that was downloaded is executed.
 
+- Outside models (off until turned on) are the only feature that sends chat text off this PC. `scripts\auto_outside.py` connects only to the addresses in `config\outside.json`: https with the certificate checked, plain http only to this PC, or to a private network address the user allowed. It follows no redirect. The rules, the never list, the search for keys and passwords, and the dollar limits are checked before anything is sent; settings or spending records that cannot be read stop everything.
+
 ## What is stored
 
 - GGUF weights in the models folder, default `%USERPROFILE%\models\surface-ultra`.
@@ -30,6 +32,7 @@ Measured speeds live in the [README](../README.md) and in `docs/recipes/`. They 
 - `config\settings.json` (paths and ports), `config\local-models.ini` (router presets), `config\overrides.json`, and `config\custom-recipes.json`.
 - Router and script logs under `logs\`.
 - The Copilot app database at `%USERPROFILE%\.copilot\data.db`. A dated `data.db.backup-*` file is written beside it before an add or a remove. `--list` does not write a backup and opens the file read-only.
+- Keys for outside models in Windows Credential Manager (`Super Ultra/outside/<provider>`), each with the address it may be sent to. The app passes a key to the script on standard input, so it is in no command line, settings file or log. Programs that run under the same Windows account can read these entries, as with every generic credential, and can use the paid models through port 9932 within the user's limits.
 - Built binaries under `bin\llama.cpp\`, and the TensorRT and cuDLA files `Setup-NPU.ps1` extracts under `bin\`.
 
 No script prints or writes an API token. The prompt-cache check takes an optional bearer token and, if the request fails, replaces that token with `<redacted>` in the error text.

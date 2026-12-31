@@ -52,8 +52,11 @@ class Plan(unittest.TestCase):
         self.assertEqual((got.ok, got.unload), (False, ()))
         self.assertGreater(got.short, 0)
 
-    def test_a_single_model_may_use_what_was_to_stay_free(self):
-        self.assertTrue(plan(18, [Held("a", 5, 1)], room(15, 15), 8, 4).ok)
+    def test_a_single_model_may_use_what_was_to_stay_free_but_not_the_last_of_it(self):
+        self.assertTrue(plan(16, [Held("a", 5, 1)], room(15, 15), 8, 4).ok)
+        self.assertFalse(plan(19, [Held("a", 5, 1)], room(15, 60), 8, 4).ok)
+        self.assertFalse(plan(17, [Held("a", 5, 1)], room(60, 15), 8, 4).ok)     # Windows has promised the rest to others
+        self.assertTrue(plan(17, [Held("a", 5, 1)], room(60, 16), 8, 4).ok)
         self.assertFalse(plan(25, [Held("a", 5, 1)], room(15, 15), 8, 4).ok)
 
     def test_relief_keeps_the_last_model_and_takes_always_on_ones_last(self):
@@ -224,7 +227,7 @@ class Loading(unittest.TestCase):
     def test_too_large_is_said_and_a_broken_model_is_not_waited_for(self):
         pc, r = self.pc([Row("a", 80), Row("b", 10)])
         self.assertEqual(set(r.without_room(pc.models())), {"a"})
-        with self.assertRaisesRegex(ready.NoRoom, "a needs about 80 GB, and 20 GB of memory are missing"):
+        with self.assertRaisesRegex(ready.NoRoom, "a needs about 80 GB, and 22 GB of memory are missing"):
             r.prepare("a")
         pc.broken.add("b")
         self.assertFalse(r.prepare("b"))

@@ -19,7 +19,7 @@
   <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases/latest"><b>Download the app</b></a>
 </p>
 
-**Super Ultra** runs capable chat, vision and speech models entirely on your Surface Laptop Ultra: no account, no uploads, and nothing leaves the PC. Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
+**Super Ultra** runs capable chat, vision and speech models entirely on your Surface Laptop Ultra: no account, no uploads, and nothing leaves the PC unless you turn on [outside models](docs/outside-models.md). Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
 
 Every speed and size below was measured on this hardware (RTX Spark N1X, driver 621.24) with llama.cpp's own timings. This page is the map; the detail lives in [docs/model-swapping.md](docs/model-swapping.md), [docs/hardware.md](docs/hardware.md), [docs/copilot.md](docs/copilot.md) and [docs/npu.md](docs/npu.md).
 
@@ -96,6 +96,10 @@ One chat model fits on the GPU at a time (4.3–41 GB each of the 55 GB of GPU m
 The full guide covers what happens inside a swap, the measured swap time of every recipe, what a swap costs (the prompt cache, replies in flight), swapping by hand and over HTTP, and fixes: **[docs/model-swapping.md](docs/model-swapping.md)**.
 
 **Or let Super Ultra pick.** Turn on **Auto** in the app's Copilot Center and choose “Auto” in Copilot: it stays on the loaded model whenever that one is good enough, and loads another only for an image, a longer chat, or coding that a small model should not do. How it decides, and what it costs (20 to 30 ms a request): [docs/auto-model.md](docs/auto-model.md).
+
+**Or keep several models ready.** On the app's **Router** page, choose how many models may stay loaded. Changing between them then needs no load, and Super Ultra measures the free memory before each load so that Windows and your other programs keep theirs: [how it works, with a caution](docs/model-swapping.md#keep-several-models-ready).
+
+**Or send some questions out.** The same page can pass questions to OpenRouter, OpenAI, DeepSeek, MiniMax, GLM or Ollama with your own key, only what your rules allow and within your spending limits. Off by default, because it leaves this PC and costs money: [docs/outside-models.md](docs/outside-models.md).
 
 ## Which models fit your PC
 
