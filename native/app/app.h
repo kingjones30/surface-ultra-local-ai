@@ -26,6 +26,8 @@ std::string upper(std::string_view s);  // headings that the page shows in capit
 std::string when(const std::string& iso);  // a date and time as Windows writes them here
 std::string clock(const std::string& iso);  // only the time
 std::string thousands(double v);            // 12,345
+// The letters of a model's family on their colours; without a recipe those of its title on the skin's own.
+void tileOf(ui::Ui& u, const Recipe* r, const std::string& title, float x, float y, float size);
 struct Talk;
 class App {
  public:
@@ -34,6 +36,9 @@ class App {
   ~App();
   ui::Ui& u;
   Store& s;
+  // The colours in use: Windows' contrast theme, or the skin. True: another skin than at the last picture.
+  const Theme& colours() const { return contrast ? *contrast : theme_; }
+  bool dress();
   // ---- to the host
   std::function<void(const char *)> window;  // "min", "max", "close"
   // ---- from the host
@@ -53,7 +58,7 @@ class App {
   void header(float& y, float x, float w, const char* eyebrow, const char* title, const std::string& desc,
       float below = 20);
   void card(Rect r, float radius = 12, bool lift = false);
-  void tile(const Recipe& r, float x, float y, float size);  // the letters of its family on their colours
+  void tile(const Recipe& r, float x, float y, float size) { tileOf(u, &r, r.title, x, y, size); }
   float paragraph(std::string_view text, float x, float y, float w, const Type& type, Color c, int lines = 0) {
     auto& t = u.text(text, type, w, lines);
     u.draw(t, x, y, c);
@@ -72,7 +77,10 @@ class App {
   void logsDrawer();
   void guideDrawer();
   void palette();
+  void logo(float x, float y, float size) { u.logo(x, y, size, u.t->logo); }
  private:
+  Theme theme_ = kDark;
+  std::string dressed_;
   std::string page_ = "home", open_;
   Rect content_{}, drag_{};
   std::map<std::string, std::unique_ptr<Page>> pages_;

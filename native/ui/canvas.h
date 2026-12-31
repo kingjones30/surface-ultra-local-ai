@@ -95,6 +95,7 @@ class Canvas {
   // slow the first time (it loads the graphics driver); fine on any thread
   static ComPtr<ID3D11Device> gpu();
   void use(ComPtr<ID3D11Device> gpu);  // draw with it from now on
+  void sleep() { letGo(); }  // nothing is to be seen for a while: gives the memory back; the next picture makes it anew
   int devices() const { return devices_; }  // goes up when pictures made earlier can no longer be drawn
   void begin(Color clear);
   void end();
@@ -107,6 +108,8 @@ class Canvas {
   void fill(Rect r, Color c, float radius = 0);
   void border(Rect r, Color c, float radius = 0, float width = 1);  // inside the rectangle, as a CSS border
   void gradient(Rect r, Color from, Color to, float radius, bool diagonal);
+  void rainbow(Rect r, float radius);  // every hue from left to right
+  void sideways(Rect r, Color from, Color to, float radius);
   void glow(float x, float y, float rx, float ry, Color c, Rect area);  // the page's soft light at the top
   // A round spot of light on the circle x, y, r: strongest at lx, ly, and gone at the distance far from there.
   void light(float x, float y, float r, float lx, float ly, float far_, Color c);
@@ -117,7 +120,7 @@ class Canvas {
   // part of a circle, from the top
   void ring(float x, float y, float radius, float width, float part, Color c);
   void icon(Icon i, float x, float y, float size, Color c, float stroke = 1.75f, float turn = 0);
-  void logo(float x, float y, float size);
+  void logo(float x, float y, float size, const unsigned* colours = nullptr);  // six; null or 0: its own
   void image(ID2D1Bitmap1* b, Rect r, float radius = 0);
   ComPtr<ID2D1Bitmap1> bitmap(const void* data, size_t size);  // PNG, JPEG, WebP, GIF
   Text& text(std::string_view s, const Type& t, float width = kAnyWidth, int maxLines = 0,
@@ -135,6 +138,7 @@ class Canvas {
  protected:
   virtual void drawn(const Text &, float, float) {}  // every text, as it is drawn
  private:
+  void letGo();
   bool device(ComPtr<ID3D11Device> ready = {});
   bool target();
   ID2D1SolidColorBrush* brush(Color c);

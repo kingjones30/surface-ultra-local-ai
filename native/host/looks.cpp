@@ -24,7 +24,7 @@ Theme contrastTheme() {
   t.accentSoft = t.accentSofter = t.okSoft = t.warnSoft = t.dangerSoft = t.infoSoft = back;
   t.text = t.text2 = t.muted = t.subtle = t.border = t.borderStrong = t.n500 = t.n600 = ink;
   t.ok = t.warn = t.danger = ink;
-  t.info = t.accentText = link;
+  t.info = t.accentText = t.a3 = link;
   t.accent = t.accentHover = t.accentPress = t.borderFocus = picked;
   t.onAccent = onPicked;
   t.dark = back.r + back.g + back.b < 1.5f;
@@ -46,6 +46,12 @@ Looks read() {
   RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", RRF_RT_REG_DWORD, nullptr,
       &percent, &size);
   out.text = static_cast<float>(std::clamp<DWORD>(percent, 100, 225)) / 100;
+
+  DWORD light = 0;
+  size = sizeof light;
+  RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme",
+      RRF_RT_REG_DWORD, nullptr, &light, &size);
+  out.lightTaskbar = light != 0;
 
   // The tests of the pages ask for these without changing the PC: "contrast calm large".
   const std::wstring asked = os::env(L"SUPER_ULTRA_LOOKS");

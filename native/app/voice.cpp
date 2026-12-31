@@ -641,7 +641,7 @@ void VoicePage::orb(Flow& f) {
   }
   const bool live = mode_ == Mode::listening || mode_ == Mode::speaking;
   const auto& c = *a.u.t;
-  const Color white{1, 1, 1, 1}, sky = fade(c.info, 1), rose = c.dark ? ui::hex(0xD77AB8) : ui::hex(0xB0457F);
+  const Color white{1, 1, 1, 1}, sky = fade(c.info, 1), rose = c.a3;
   const float d = std::min(240.f, f.w), top = f.place(d, d).y;
   f.gap(24);
   // At rest it breathes slowly, faster while it thinks.

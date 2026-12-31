@@ -12,6 +12,8 @@
 //   pick NAME = TEXT              opens a list and picks an entry
 //   focus NAME | focused NAME
 //   key NAME                      tab, enter, escape, space, up, down, home, end, f6, plus, minus, 0, k; ctrl+NAME
+//   tray                          clicks the icon beside the clock; what follows is about the panel that opens
+//   window                        back to the window
 //   size WIDTH HEIGHT             of the window, in CSS pixels
 //   shot FILE.png | tree | sleep MS
 //   letters NAME                  each word of a text can be pointed at and has its own place (Narrator, Magnifier)
@@ -22,6 +24,7 @@
 #include <algorithm>
 
 #include <objidl.h>
+#include <shellapi.h>
 
 namespace Gdiplus {  // its header counts on names that windows.h no longer makes
 using std::max;
@@ -329,6 +332,8 @@ bool audit() {
   return ok;
 }
 
+BOOL CALLBACK pickWindow(HWND h, LPARAM process);
+
 bool run(const string& line) {
   const size_t gap = line.find(' ');
   const string what = line.substr(0, gap);
@@ -395,7 +400,7 @@ bool run(const string& line) {
         {"tab", VK_TAB},   {"enter", VK_RETURN}, {"escape", VK_ESCAPE}, {"space", VK_SPACE}, {"up", VK_UP},
         {"down", VK_DOWN}, {"home", VK_HOME},    {"end", VK_END}, {"pagedown", VK_NEXT}, {"f6", VK_F6},       {"plus", VK_OEM_PLUS},
         {"minus", VK_OEM_MINUS}, {"0", '0'},     {"k", 'K'},
-        {"z", 'Z'}, {"backspace", VK_BACK}, {"left", VK_LEFT}};
+        {"z", 'Z'}, {"backspace", VK_BACK}, {"left", VK_LEFT}, {"right", VK_RIGHT}};
     const bool ctrl = rest.starts_with("ctrl+");
     for (const auto& [n, vk] : keys) {
       if (n == rest.substr(ctrl ? 5 : 0)) return press(vk, ctrl);
@@ -408,6 +413,25 @@ bool run(const string& line) {
     const int dpi = static_cast<int>(GetDpiForWindow(g_window));
     return SetWindowPos(g_window, nullptr, 0, 0, MulDiv(w, dpi, 96), MulDiv(h, dpi, 96),
         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  if (what == "tray") {
+    static const HWND main = g_window;
+    PostMessageW(main, WM_APP + 2, 0, MAKELPARAM(NIN_SELECT, 1));  // as Windows tells the app (host/tray.h)
+    DWORD process = 0;
+    GetWindowThreadProcessId(main, &process);
+    return within(5, [&] {
+      for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"SuperUltraGlimpse", nullptr)) != nullptr;) {
+        DWORD id = 0;
+        GetWindowThreadProcessId(h, &id);
+        if (id == process && IsWindowVisible(h)) return g_window = h, true;
+      }
+      return false;
+    });
+  }
+  if (what == "window") {
+    DWORD process = 0;
+    GetWindowThreadProcessId(g_window, &process);
+    return EnumWindows(pickWindow, process), true;
   }
   if (what == "shot") return Sleep(250), picture(wide(rest));
   if (what == "tree") return tree(), true;

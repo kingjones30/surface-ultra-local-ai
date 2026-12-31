@@ -1,6 +1,11 @@
 // The drawing kit in a window that is never shown: what a key does that holds a button down.
 #include <windows.h>
+#include <algorithm>
 #include <cstdio>
+#include <string>
+#include <vector>
+#include "../host/icon.h"
+#include "skin.h"
 #include "ui.h"
 
 namespace {
@@ -9,6 +14,73 @@ int g_ok = 0, g_bad = 0;
 void check(bool ok, const char* what) {
   ok ? g_ok++ : g_bad++;
   if (!ok) printf("FAIL %s\n", what);
+}
+
+// The words of every skin can be read, on every ground they stand on. "" when all is well.
+std::string unreadable(const ui::Skin& s) {
+  const Theme t = ui::themeOf(s);
+  const Rgba grounds[] = {t.bg, t.bgSubtle, t.surface, t.surface2, t.surface3, t.overlay};
+  const auto worst = [&](Rgba c) {
+    double least = 21;
+    for (const Rgba& g : grounds) least = std::min(least, ui::contrast(c, g));
+    return least;
+  };
+  struct { const char* what; double is, least; } rules[] = {
+      {"text", worst(t.text), 9}, {"text2", worst(t.text2), 6.5}, {"muted", worst(t.muted), 4.5},
+      {"accentText", worst(t.accentText), 4.5}, {"ok", worst(t.ok), 4.5}, {"warn", worst(t.warn), 4.5},
+      {"danger", worst(t.danger), 4.5}, {"info", worst(t.info), 4.5},
+      {"onAccent", ui::contrast(t.onAccent, t.accent), 4.5}, {"on hover", ui::contrast(t.onAccent, t.accentHover), 4.5},
+      {"on press", ui::contrast(t.onAccent, t.accentPress), 4.5}, {"accent", ui::contrast(t.accent, t.surface), 2.9},
+      {"subtle", ui::contrast(t.subtle, t.surface2), 3.4}};
+  for (const auto& r : rules) {
+    if (r.is < r.least) return std::string(r.what) + " " + std::to_string(r.is) + " of " + std::to_string(r.least);
+  }
+  return {};
+}
+
+void skins() {
+  for (const ui::Skin& s : ui::skins()) {
+    if (ui::standard(s)) continue;
+    const std::string wrong = unreadable(s);
+    check(wrong.empty(), (std::string("the skin ") + s.name + " can be read: " + wrong).c_str());
+    const Theme t = ui::themeOf(s);
+    check(ui::rgbOf(t.bg) == s.ground, (std::string(s.name) + " keeps its background").c_str());
+    check(ui::rgbOf(t.danger) != ui::rgbOf(t.accent), (std::string(s.name) + ": a warning is no button").c_str());
+    check(t.logo[0] && t.logo[5], (std::string(s.name) + " has a logo").c_str());
+  }
+  // A user may pick anything: all corners, and 20,000 by chance (always the same ones).
+  int bad = 0;
+  std::string first;
+  const auto attempt = [&](unsigned ground, unsigned main, unsigned second) {
+    const std::string wrong = unreadable({"own", "", ground, main, second});
+    if (!wrong.empty() && !bad++) first = ui::hexOf(ground) + " " + ui::hexOf(main) + ": " + wrong;
+  };
+  constexpr unsigned kEdge[] = {0x000000, 0xFFFFFF, 0x808080, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0x00FFFF,
+      0xFF00FF};
+  for (const unsigned g : kEdge) for (const unsigned m : kEdge) attempt(g, m, 0);
+  unsigned long long x = 88172645463325252ull;
+  const auto chance = [&] {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return static_cast<unsigned>(x >> 20) & 0xFFFFFFu;
+  };
+  for (int k = 0; k < 20000; k++) {
+    const unsigned g = chance(), m = chance();
+    attempt(g, m, chance());
+  }
+  check(!bad, ("any colours can be read; not: " + first + ", and " + std::to_string(bad) + " in all").c_str());
+
+  bool same = true;
+  for (int k = 0; k < 5000; k++) {
+    const unsigned c = chance();
+    unsigned back = 0;
+    same &= ui::rgbOf(ui::hsvOf(c)) == c && ui::readHex(ui::hexOf(c), back) && back == c;
+  }
+  check(same, "a colour goes to the picker and back unchanged");
+  unsigned c = 5;
+  check(ui::readHex(" e32 ", c) && c == 0xEE3322 && !ui::readHex("#12345", c) && !ui::readHex("#12345g", c)
+      && !ui::readHex("", c) && c == 0xEE3322, "a colour as text is read, and nothing else");
 }
 
 const ui::Id kTalk = ui::hash("talk"), kOther = ui::hash("other"), kBox = ui::hash("box");
@@ -156,7 +228,39 @@ void fits(HWND window) {
 
 }  // namespace
 
+// The icon for small places, at every size Windows asks for: two blades in their colours, nothing around them.
+void icons() {
+  for (const int size : {16, 20, 24, 32, 40, 48, 64, 256}) {
+    const HICON icon = markIcon(size, {{0xFFFFFF, 0xFFFFFF}, {0xE3202C, 0xE3202C}});
+    ICONINFO info{};
+    check(icon && GetIconInfo(icon, &info), "an icon is made");
+    std::vector<unsigned> pixels(static_cast<size_t>(size) * size);
+    BITMAPINFO want{};
+    want.bmiHeader = {sizeof want.bmiHeader, size, -size, 1, 32, BI_RGB};
+    const HDC screen = GetDC(nullptr);
+    const UINT rows = static_cast<UINT>(size);
+    const int lines = GetDIBits(screen, info.hbmColor, 0, rows, pixels.data(), &want, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, screen);
+    check(lines == size, "its picture has the size that was asked for");
+    const auto at = [&](float x, float y) {  // in the 512 by 512 of host/mark.svg
+      const float scale = static_cast<float>(size) / 512;
+      return pixels[static_cast<size_t>(y * scale) * size + static_cast<size_t>(x * scale)];
+    };
+    const std::string name = " at " + std::to_string(size);
+    check(at(290, 170) == 0xFFFFFFFF, ("the upper blade is white" + name).c_str());
+    check(at(222, 342) == 0xFFE3202C, ("the lower blade is red" + name).c_str());
+    check(at(2, 2) >> 24 == 0 && at(510, 2) >> 24 == 0 && at(2, 510) >> 24 == 0 && at(510, 510) >> 24 == 0,
+        ("nothing in the corners" + name).c_str());
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    DestroyIcon(icon);
+  }
+  check(!markIcon(0, {}) && !markIcon(4096, {}), "no icon of a size nobody asks for");
+}
+
 int main() {
+  skins();
+  icons();
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   const HWND window = CreateWindowExW(0, L"STATIC", L"ui_test", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr,
       GetModuleHandleW(nullptr), nullptr);

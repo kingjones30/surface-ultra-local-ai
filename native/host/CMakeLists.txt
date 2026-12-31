@@ -29,15 +29,15 @@ file(GLOB APP_FILES CONFIGURE_DEPENDS ../app/*.cpp)
 if(EDITIONS)
   list(FILTER APP_FILES EXCLUDE REGEX edition_none)
 endif()
-add_executable(SuperUltra WIN32 main.cpp hardening.cpp looks.cpp sound.cpp system.cpp tray.cpp app.rc ${APP_FILES} ${EDITION_APP} ${GEN}/build_info.cpp)
+add_executable(SuperUltra WIN32 main.cpp flyout.cpp hardening.cpp icon.cpp looks.cpp sound.cpp system.cpp tray.cpp app.rc ${APP_FILES} ${EDITION_APP} ${GEN}/build_info.cpp)
 target_include_directories(SuperUltra PRIVATE . ../app ${GEN})
-set_property(SOURCE app.rc ../setup/setup.rc ../setup/setup_full.rc APPEND PROPERTY OBJECT_DEPENDS "${GEN}/version.h;${CMAKE_CURRENT_SOURCE_DIR}/version.rc")
+set_property(SOURCE app.rc ../setup/setup.rc ../setup/setup_full.rc APPEND PROPERTY OBJECT_DEPENDS "${GEN}/version.h;${CMAKE_CURRENT_SOURCE_DIR}/version.rc;${CMAKE_CURRENT_SOURCE_DIR}/app.ico")
 # DEPENDENTLOADFLAG: the libraries this program is linked with come from System32 only, not from its own folder.
 target_link_options(SuperUltra PRIVATE /guard:cf /MANIFEST:NO /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 target_link_libraries(SuperUltra PRIVATE uikit core dwmapi imm32 iphlpapi)
 
 # The drawing kit (ui/). Colours, icons and wording are generated from the app's own files by tools/assets.mjs.
-add_library(uikit STATIC ../ui/access.cpp ../ui/canvas.cpp ../ui/flow.cpp ../ui/ui.cpp)
+add_library(uikit STATIC ../ui/access.cpp ../ui/canvas.cpp ../ui/flow.cpp ../ui/skin.cpp ../ui/ui.cpp)
 target_include_directories(uikit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../ui ${CMAKE_BINARY_DIR}/gen)
 target_link_libraries(uikit PUBLIC d2d1 d3d11 dwrite dxgi windowscodecs mscms gdi32 ole32 oleaut32 uiautomationcore user32)
 
@@ -63,7 +63,7 @@ target_link_libraries(logic_test PRIVATE core logic engine)
 add_executable(sound_test ../tests/sound_test.cpp sound.cpp)   # WAV files, without a microphone or a speaker
 target_include_directories(sound_test PRIVATE ${CORE} ${CMAKE_BINARY_DIR}/gen)
 target_link_libraries(sound_test PRIVATE ole32)
-add_executable(ui_test ../tests/ui_test.cpp)
+add_executable(ui_test ../tests/ui_test.cpp icon.cpp)
 target_link_libraries(ui_test PRIVATE uikit)
 add_executable(guard_test ../tests/guard_test.cpp hardening.cpp)   # the security properties
 target_include_directories(guard_test PRIVATE ${CMAKE_BINARY_DIR}/gen)

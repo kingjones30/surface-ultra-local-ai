@@ -1,7 +1,7 @@
 #include <winver.h>
 #include "resource.h"
 #include "version.h"
-1 ICON "../../app/build/icon.ico"
+1 ICON "../host/app.ico"
 IDR_FONT RCDATA "font.woff2"
 #ifdef SU_PAYLOAD
 100 RCDATA SU_PAYLOAD

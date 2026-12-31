@@ -1,9 +1,10 @@
-// Settings: folders, port, theme and tray; updates; and the tab of an edition, when it has one (edition_ui.h).
+// Settings: folders, port and tray; skins (skins.h); updates; the tab of an edition, when it has one (edition_ui.h).
 // What is typed is checked by the core when it is saved ("settings:save").
 #include "app.h"
 #include "beta.h"
 #include "edition_ui.h"
 #include "flow.h"
+#include "skins.h"
 #include "system.h"
 
 using std::string;
@@ -31,13 +32,13 @@ struct SavedField {
 
 class SettingsPage : public Page {
  public:
-  using Page::Page;
+  explicit SettingsPage(App& a) : Page(a), skins_(a) {}
   void open() override;
   void show(const string& tab) override;
   float draw(float x, float y, float w) override;
 
  private:
-  enum Tab { general, updates, more };
+  enum Tab { general, skins, updates, more };
 
   void drawGeneral(Flow& f);
   void report();
@@ -50,6 +51,7 @@ class SettingsPage : public Page {
   void saveTyped();
   void save(std::vector<Json::Member> change);
 
+  Skins skins_;
   int tab_ = general;
   SavedField models_, engine_, port_;
   string said_;
@@ -63,7 +65,7 @@ void SettingsPage::open() {
   a.s.update->refresh();
 }
 
-void SettingsPage::show(const string& tab) { tab_ = tab == "updates" ? updates : general; }
+void SettingsPage::show(const string& tab) { tab_ = tab == "updates" ? updates : tab == "skins" ? skins : general; }
 
 void SettingsPage::save(std::vector<Json::Member> change) {
   said_.clear();
@@ -107,12 +109,6 @@ void SettingsPage::drawGeneral(Flow& f) {
   entered |= f.field(port, text::routerPort, port_.field, {}, 220);
   entered |= f.field(engine, text::engineFolder, engine_.field);
 
-  const int now = a.s.settings.light;
-  const int theme = f.segmented(hash("theme"), text::theme, {text::dark, text::light}, now);
-  if (theme >= 0 && theme != now) {
-    a.s.settings.light = theme == 1;
-    save({{"theme", theme == 1 ? "light" : "dark"}});
-  }
   if (f.toggle(hash("keep-tray"), text::keepInTray, text::keepInTrayNote, a.s.settings.keepInTray)) {
     a.s.settings.keepInTray = !a.s.settings.keepInTray;
     save({{"keepInTray", a.s.settings.keepInTray}});
@@ -187,7 +183,7 @@ float SettingsPage::draw(float x, float y, float w) {
 
   const char* extra = edition().settingsTab();
   if (!extra && tab_ == more) tab_ = general;
-  std::vector<string> tabs = {text::general, text::updates};
+  std::vector<string> tabs = {text::general, "Skins", text::updates};
   if (extra) tabs.push_back(extra);
 
   Flow f(a.u, x, y, w);
@@ -197,6 +193,7 @@ float SettingsPage::draw(float x, float y, float w) {
   }
   f.card(hash("settings-card"), [&](Flow& c) {
     if (tab_ == general) drawGeneral(c);
+    if (tab_ == skins) skins_.draw(c);
     if (tab_ == updates) drawUpdates(c);
     if (tab_ == more) edition().settings(a, c);
   });

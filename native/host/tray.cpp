@@ -1,5 +1,7 @@
 #include "tray.h"
 
+#include <utility>
+
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -63,18 +65,41 @@ void Tray::remove() {
   there_ = false;
 }
 
+void Tray::wear(HICON icon) {
+  const HICON before = std::exchange(icon_, icon);
+  update();
+  if (before) DestroyIcon(before);
+}
+
+// Where the icon is. Behind the arrow for hidden icons Windows does not always say; then where the mouse is.
+RECT Tray::place() const {
+  NOTIFYICONIDENTIFIER id{sizeof id, window_, 1};
+  RECT r{};
+  if (SUCCEEDED(Shell_NotifyIconGetRect(&id, &r))) return r;
+  POINT p{};
+  GetCursorPos(&p);
+  return {p.x - 8, p.y - 8, p.x + 8, p.y + 8};
+}
+
 void Tray::send(DWORD what) {
   NOTIFYICONDATAW n{sizeof n};
   n.hWnd = window_;
   n.uID = 1;
   n.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
   n.uCallbackMessage = kMessage;
-  n.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
-                                          GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+  n.hIcon = icon_ ? icon_
+      : static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
   const app::Router& r = store_.router;
   wstring tip = L"Super Ultra";
   if (r.known && r.running) tip += L": engine running on port " + std::to_wstring(store_.settings.port);
   if (r.known && !r.running) tip += L": engine stopped";
+  if (r.known && r.running) {
+    for (const string& id : r.loaded()) {
+      const app::Recipe* recipe = store_.recipe(id);
+      tip += L"\n" + os::wide(recipe ? recipe->title : id);
+    }
+  }
   wcsncpy_s(n.szTip, tip.c_str(), _TRUNCATE);
   const bool ok = Shell_NotifyIconW(what, &n);
   if (what != NIM_ADD) return;
@@ -87,6 +112,9 @@ void Tray::message(WPARAM w, LPARAM l) {
   switch (LOWORD(l)) {
     case NIN_SELECT:
     case NIN_KEYSELECT:
+      panel_(place());
+      break;
+    case WM_LBUTTONDBLCLK:
       open_();
       break;
     case WM_CONTEXTMENU: {

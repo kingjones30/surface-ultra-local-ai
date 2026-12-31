@@ -1,6 +1,7 @@
 // What this copy of the app draws beyond the public one; the other half of core/edition.h. The public app has this
 // class as it is: no page more, no engine more (edition_none.cpp).
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -42,6 +43,8 @@ class Edition {
     return none;
   }
   virtual std::shared_ptr<Engine> engine() { return nullptr; }
+  virtual void refresh() {}  // something outside the pages shows its models: ask for them, no more often than useful
+  virtual void load(const std::string&, std::function<void(const std::string& problem)>) {}  // "" when it worked
   virtual std::string beside(const std::string&) const { return {}; }  // on the Router page, while it runs: its name
 
   // ---- a tab in Settings

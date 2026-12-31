@@ -18,6 +18,7 @@
 #include "engine_care.h"
 #include "hermes_care.h"
 #include "logic.h"
+#include "skin.h"
 
 namespace app {
 
@@ -99,6 +100,7 @@ class Store {
   std::string buildWith;  // who repairs a failed build: copilot, local (a model on this PC) or script (nobody)
   std::optional<bool> copilotLive;
   double zoom = 1;  // Ctrl with plus and minus
+  unsigned own[3] = {0x0B0C0F, 0x7D6EF7, 0xD77AB8};  // the user's own skin: background, main and second colour
 
   std::unique_ptr<EngineCare> care;    // getting and updating the engine
   std::unique_ptr<AppUpdate> update;   // and the app itself
@@ -118,6 +120,13 @@ class Store {
   }
   void askEngine();  // its version and who started the running router; once per change
   void log(std::string_view line);
+
+  // ---- skins (ui/skin.h)
+  std::string skinId() const;
+  ui::Skin ownSkin() const { return {"own", "My own", own[0], own[1], own[2]}; }
+  ui::Skin skin() const;
+  void useSkin(const std::string& id);
+  void ownFrom(const std::string& id);  // the user's own starts with the colours of this one
 
   // ---- questions about it
   bool isDone(const Recipe& r) const;
@@ -168,6 +177,7 @@ class Store {
   std::set<std::string> running_;
   std::vector<std::string> order_;  // the running actions, newest last
   Json state_;
+  std::string skin_;  // empty: Dark or Light, as settings.json says
   std::string asked_;  // what askEngine asked about last
   int servicesPort_ = 9940;
   ULONGLONG routerAt_ = 0, servicesAt_ = 0, startupAt_ = 0, copilotAt_ = 0, wingetAt_ = 0;

@@ -321,7 +321,7 @@ void Canvas::use(ComPtr<ID3D11Device> g) {
   }
 }
 
-bool Canvas::device(ComPtr<ID3D11Device> ready) {
+void Canvas::letGo() {
   devices_++;
   texts_.clear();
   icons_.clear();
@@ -337,6 +337,10 @@ bool Canvas::device(ComPtr<ID3D11Device> ready) {
     c->Flush();
   }
   d3d_.Reset();  // a window takes a new swap chain only once the old one is really gone
+}
+
+bool Canvas::device(ComPtr<ID3D11Device> ready) {
+  letGo();
   auto make = [&](D3D_DRIVER_TYPE t) {
     return D3D11CreateDevice(nullptr, t, nullptr,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, nullptr, 0, D3D11_SDK_VERSION,
@@ -457,6 +461,26 @@ void Canvas::gradient(Rect r, Color from, Color to, float radius, bool diagonal)
   if (b) dc_->FillRoundedRectangle({d2(r), radius, radius}, b.Get());
 }
 
+void Canvas::sideways(Rect r, Color from, Color to, float radius) {
+  D2D1_GRADIENT_STOP s[] = {{0, d2(from)}, {1, d2(to)}};
+  ComPtr<ID2D1GradientStopCollection> g;
+  ComPtr<ID2D1LinearGradientBrush> b;
+  dc_->CreateGradientStopCollection(s, 2, &g);
+  dc_->CreateLinearGradientBrush({{r.x, r.y}, {r.r(), r.y}}, g.Get(), &b);
+  if (b) dc_->FillRoundedRectangle({d2(r), radius, radius}, b.Get());
+}
+
+void Canvas::rainbow(Rect r, float radius) {
+  constexpr unsigned kHues[] = {0xFF0000, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0xFF00FF, 0xFF0000};
+  D2D1_GRADIENT_STOP s[7];
+  for (int i = 0; i < 7; i++) s[i] = {static_cast<float>(i) / 6, d2(hex(kHues[i]))};
+  ComPtr<ID2D1GradientStopCollection> g;
+  ComPtr<ID2D1LinearGradientBrush> b;
+  dc_->CreateGradientStopCollection(s, 7, &g);
+  dc_->CreateLinearGradientBrush({{r.x, r.y}, {r.r(), r.y}}, g.Get(), &b);
+  if (b) dc_->FillRoundedRectangle({d2(r), radius, radius}, b.Get());
+}
+
 void Canvas::glow(float x, float y, float rx, float ry, Color c, Rect area) {
   D2D1_GRADIENT_STOP s[] = {{0, d2(c)}, {.7f, {c.r, c.g, c.b, 0}}};
   ComPtr<ID2D1GradientStopCollection> g;
@@ -566,16 +590,19 @@ void Canvas::icon(Icon i, float x, float y, float size, Color c, float stroke, f
   dc_->SetTransform(was);
 }
 
-void Canvas::logo(float x, float y, float size) {
+void Canvas::logo(float x, float y, float size, const unsigned* colours) {
+  if (colours && !*colours) colours = nullptr;
   D2D1_MATRIX_3X2_F was;
   dc_->GetTransform(&was);
   dc_->SetTransform(D2D1::Matrix3x2F::Scale(size / 512, size / 512) * D2D1::Matrix3x2F::Translation(x,
       y) **D2D1::Matrix3x2F::ReinterpretBaseType(&was));
-  for (auto& p : kLogo) {
+  for (int i = 0; i < 3; i++) {
+    const LogoPart& p = kLogo[i];
     auto* g = shape(p.path);
     D2D1_RECT_F b;
     g->GetBounds(nullptr, &b);
-    D2D1_GRADIENT_STOP s[] = {{0, d2(hex(p.from))}, {1, d2(hex(p.to))}};
+    D2D1_GRADIENT_STOP s[] = {{0, d2(hex(colours ? colours[2 * i] : p.from))},
+        {1, d2(hex(colours ? colours[2 * i + 1] : p.to))}};
     ComPtr<ID2D1GradientStopCollection> stops;
     ComPtr<ID2D1LinearGradientBrush> br;
     dc_->CreateGradientStopCollection(s, 2, &stops);

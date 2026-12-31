@@ -75,6 +75,8 @@ void Store::open() {
   engineThere = state_["engineThere"].boolean();
   colours = state_["colours"].string();
   buildWith = state_["buildWith"].string();
+  skin_ = state_["skin"].string();
+  for (int i = 0; i < 3; i++) ui::readHex(state_["ownSkin"][i].string(), own[i]);
   if (state_["copilotLive"].is(Json::Bool)) copilotLive = state_["copilotLive"].boolean();
   hermes->keep = state_["hermesKeep"].boolean();
   if (state_["hermesFor"].is(Json::String)) hermes->published = state_["hermesFor"].string();
@@ -133,10 +135,38 @@ void Store::saveState() {
       .set("engineThere", engineThere)
       .set("colours", colours)
       .set("buildWith", buildWith)
+      .set("skin", skin_)
+      .set("ownSkin", Json::array({ui::hexOf(own[0]), ui::hexOf(own[1]), ui::hexOf(own[2])}))
       .set("copilotLive", copilotLive ? Json(*copilotLive) : Json())
       .set("hermesKeep", hermes->keep)
       .set("hermesFor", hermes->published ? Json(*hermes->published) : Json());
   os::writeFile(os::join(core->places.data, L"state.json"), state_.dump(2) + "\n");
+}
+
+string Store::skinId() const {
+  if (skin_ == "own" || (ui::skin(skin_) && !ui::standard(*ui::skin(skin_)))) return skin_;
+  return settings.light ? "light" : "dark";
+}
+ui::Skin Store::skin() const {
+  const ui::Skin* s = ui::skin(skinId());
+  return s ? *s : ownSkin();
+}
+// settings.json knows only dark and light: it is told which of the two this skin comes closest to.
+void Store::useSkin(const string& id) {
+  skin_ = id;
+  const ui::Skin* s = ui::skin(id);
+  const bool light = !ui::themeOf(s ? *s : ownSkin()).dark;
+  saveState();
+  if (light == settings.light) return;
+  settings.light = light;
+  saveSettings({{"theme", light ? "light" : "dark"}}, {});
+}
+void Store::ownFrom(const string& id) {
+  const ui::Skin* s = ui::skin(id);
+  if (!s) return;
+  own[0] = ui::standard(*s) ? ui::rgbOf(ui::themeOf(*s).bg) : s->ground;
+  own[1] = s->main;
+  own[2] = s->second;
 }
 
 void Store::readSettings() {

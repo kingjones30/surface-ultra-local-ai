@@ -133,11 +133,17 @@ if (polys.length !== 3) throw new Error(`The logo has ${polys.length} coloured s
 const hex = (c) => `0x${c.replace('#', '')}`;
 h += `struct LogoPart { const char* path; bool vertical; unsigned from, to; };\ninline constexpr LogoPart kLogo[] = {${polys.map((p) => `{${str(p.d)}, ${p.g.vertical}, ${hex(p.g.stops[0])}, ${hex(p.g.stops.at(-1))}}`).join(', ')}};\n`;
 
+// ---- the mark for small places: two blades of four corners (host/mark.svg)
+const mark = [...fs.readFileSync(path.join(import.meta.dirname, '../host/mark.svg'), 'utf8').matchAll(/<polygon points="([^"]+)" fill="url\(#(\w+)\)"/g)]
+  .map((m) => m[1].split(' ').map((p) => p.split(',').map(Number)));
+if (mark.length !== 2 || mark.some((p) => p.length !== 4)) throw new Error('host/mark.svg is not two shapes of four corners');
+h += `struct Blade { float points[4][2]; };\ninline constexpr Blade kBlades[] = {${mark.map((p) => `{{${p.map((q) => `{${q.join(', ')}}`).join(', ')}}}`).join(', ')}};\n`;
+
 // ---- colours
 const css = fs.readFileSync(path.join(app, 'src/theme/tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const vars = (block) => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 const dark = vars(css.match(/:root\s*\{([\s\S]*?)\n\}/)[1]); const light = { ...dark, ...vars(css.match(/\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)[1]) };
-const roles = ['bg', 'bg-subtle', 'surface', 'surface-2', 'surface-3', 'overlay', 'border', 'border-strong', 'border-focus', 'text', 'text-2', 'muted', 'subtle', 'accent', 'accent-hover', 'accent-press', 'accent-soft', 'accent-softer', 'accent-text', 'on-accent', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'n-500', 'n-600'];
+const roles = ['bg', 'bg-subtle', 'surface', 'surface-2', 'surface-3', 'overlay', 'border', 'border-strong', 'border-focus', 'text', 'text-2', 'muted', 'subtle', 'accent', 'accent-hover', 'accent-press', 'accent-soft', 'accent-softer', 'accent-text', 'on-accent', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'a3', 'n-500', 'n-600'];
 function colour(set, key) {
   let v = set[key]; for (let m; (m = v.match(/^var\(--([\w-]+)\)$/));) v = set[m[1]];
   const f = (x) => { const s = `${Number(x.toFixed(5))}`; return s.includes(".") ? `${s}f` : s; }; let m = v.match(/^#([0-9a-f]{6})$/i);
@@ -145,7 +151,7 @@ function colour(set, key) {
   m = v.match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/); if (!m) throw new Error(`--${key}: ${v} is not a colour this reads`);
   return `{${[m[1], m[2], m[3]].map((c) => f(c / 255)).join(', ')}, ${f(Number(m[4]))}}`;
 }
-h += `struct Rgba { float r, g, b, a; };\nstruct Theme {\n  Rgba ${roles.map((r) => name(r)).join(', ')};\n  bool dark;\n  bool contrast = false;  // a Windows contrast theme; then off is its colour for what cannot be used\n  Rgba off{};\n};\n`;
+h += `struct Rgba { float r, g, b, a; };\nstruct Theme {\n  Rgba ${roles.map((r) => name(r)).join(', ')};\n  bool dark;\n  bool contrast = false;  // a Windows contrast theme; then off is its colour for what cannot be used\n  Rgba off{};\n  unsigned logo[6]{};  // of a skin (ui/skin.h): from and to of each part; 0: the logo's own colours\n};\n`;
 h += `inline constexpr Theme kDark = {${roles.map((r) => colour(dark, r)).join(', ')}, true};\ninline constexpr Theme kLight = {${roles.map((r) => colour(light, r)).join(', ')}, false};\n`;
 h += `struct FamilyColours { const char* family; unsigned from, to; };\ninline constexpr FamilyColours kFamilies[] = {${Object.entries(shared.familyGradients).map(([k, [a, b]]) => `{${str(k)}, ${hex(a)}, ${hex(b)}}`).join(', ')}};\n`;
 h += `inline constexpr unsigned kFamilyFrom = ${hex(shared.colours.primary)}, kFamilyTo = ${hex(shared.colours.secondary)};\n`;

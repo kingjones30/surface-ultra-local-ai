@@ -145,6 +145,7 @@ CONTROLTYPEID controlType(Role r) {
     case Role::list: return UIA_ComboBoxControlTypeId;
     case Role::item: return UIA_ListItemControlTypeId;
     case Role::progress: return UIA_ProgressBarControlTypeId;
+    case Role::slider: return UIA_SliderControlTypeId;
     case Role::picture: return UIA_ImageControlTypeId;
     case Role::text:
     case Role::note:
@@ -370,7 +371,7 @@ class Element : public RuntimeClass < RuntimeClassFlags<ClassicCom>, IRawElement
         if (r == Role::toggle || r == Role::check) p = static_cast<IToggleProvider*>(this);
         break;
       case UIA_ValuePatternId:
-        if (r == Role::edit || r == Role::list) p = static_cast<IValueProvider*>(this);
+        if (r == Role::edit || r == Role::list || r == Role::slider) p = static_cast<IValueProvider*>(this);
         break;
       case UIA_SelectionItemPatternId:
         if (r == Role::tab || r == Role::item) p = static_cast<ISelectionItemProvider*>(this);
@@ -435,7 +436,7 @@ class Element : public RuntimeClass < RuntimeClassFlags<ClassicCom>, IRawElement
         {
           const bool said = i->value.empty() || i->value == "selected" || i->role == Role::edit
               || i->role == Role::toggle || i->role == Role::check || i->role == Role::list
-              || i->role == Role::progress;
+              || i->role == Role::progress || i->role == Role::slider;
         return said ? S_OK : giveText(out, i->value);
       }
     }

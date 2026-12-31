@@ -11,6 +11,7 @@ mid-answer, anything else answers at once.
 """
 
 import json
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -163,7 +164,13 @@ def flip(model_id, state):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 9991), Handler)
+    # fake_router.py [PORT MODEL ...]: the first of these models is loaded
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 9991
+    if len(sys.argv) > 2:
+        MODELS.clear()
+        for place, name in enumerate(sys.argv[2:]):
+            MODELS[name] = {"state": "unloaded" if place else "loaded", "vision": False}
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
-    print("fake router on 127.0.0.1:9991", flush=True)
+    print(f"fake router on 127.0.0.1:{port}", flush=True)
     server.serve_forever()

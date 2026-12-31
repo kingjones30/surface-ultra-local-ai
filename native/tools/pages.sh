@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.." || exit 1
 out=.try/pages; mkdir -p "$out" .build/try
 python -B tests/window/fake_router.py > "$out/router.log" 2>&1 & router=$!
 python -B tests/window/fake_auto.py 9994 > "$out/auto.log" 2>&1 & auto=$!
-trap 'kill $router $auto 2>/dev/null' EXIT
+# another router for the panel beside the clock, with models that have a recipe
+python -B tests/window/fake_router.py 9992 gemma-4-e4b-fast gemma-4-12b-fast muse-glimmer-30b-fast > "$out/router2.log" 2>&1 & router2=$!
+trap 'kill $router $auto $router2 2>/dev/null' EXIT
 one() {
   rm -rf "$out/$1"; mkdir -p "$out/$1"
   bash tools/drive.sh "tests/window/pages/$1.txt" "$out/$1" > "$out/$1.txt" 2>&1 || echo "$1" >> "$out/failed"
@@ -18,10 +20,10 @@ rm -f "$out/failed"
 pages=("$@")
 [ $# -gt 0 ] || for f in tests/window/pages/*.txt; do n=$(basename "$f" .txt); [[ $n == *_reopen ]] || pages+=("$n"); done
 for p in "${pages[@]}"; do
-  while [ "$(jobs -rp | wc -l)" -gt 4 ]; do wait -n; done   # two of these jobs are the played servers
+  while [ "$(jobs -rp | wc -l)" -gt 5 ]; do wait -n; done   # three of these jobs are the played servers
   one "$p" &
 done
-while [ "$(jobs -rp | wc -l)" -gt 2 ]; do wait -n; done
+while [ "$(jobs -rp | wc -l)" -gt 3 ]; do wait -n; done
 if [ $# -eq 0 ]; then
   pwsh -NoProfile -File tests/window/again.ps1 .build/SuperUltra.exe "$out/again" > "$out/again.txt" 2>&1 || echo again >> "$out/failed"
   pages+=(again)

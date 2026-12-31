@@ -31,6 +31,29 @@ Run the installer, then let the app set the PC up: it checks the PC, installs th
 
 The installer is signed: Windows shows **Myron Jones** as the publisher. While the signature is new, SmartScreen may still ask before the first run. If it does, check that the publisher is Myron Jones, then choose **More info** and **Run anyway**. If it shows no publisher or another one, do not run the file.
 
+## Two apps: which one?
+
+Super Ultra comes as two apps. They have the same pages and features, and they use the same models, AI engine, chats and documents on your PC. A model answers equally fast in both, because the same engine runs it. What differs is the program around it.
+
+| | Standard app (Electron) | Native app (beta) |
+|---|---|---|
+| Pick it if | you want the proven one | you want the light, fast one and will tell us when something is wrong |
+| How far it is | Stable, with a release for everybody | New, tried on few PCs so far |
+| What it is made of | A web page in its own copy of the Chromium browser | One Windows program, no browser inside |
+| Opens in | 0.63 s | 0.16 s |
+| Knows what is running after | 0.92 s | 0.21 s |
+| Memory of the app itself | 159 MB in 4 processes | 19 MB in 1 process |
+| Size of the download | 156 MB | 4 MB |
+| Space on the disk | 506 MB | about 8 MB |
+| PDF, Word files and pictures from outside | Read inside the app | Read by a separate process that has no rights on your PC |
+| Skins | Dark and light | 17, and your own from a colour picker |
+| Models from the icon beside the clock | A menu | A small panel: what is running, how much memory is free, switch with one click |
+| Get it | [Newest stable release](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest) | [Native beta](https://github.com/kingjones30/surface-ultra-local-ai/releases/tag/native-beta) |
+
+**Not sure? Take the standard app.** You can install the native one beside it at any time: nothing is downloaded twice, and removing one leaves the other alone. The memory it saves is small next to a model, which takes 7 GB and more. What you notice is how fast it opens and reacts.
+
+Measured on 2026-12-31 on a Surface Laptop Ultra with 128 GB: middle of five starts of each app, in turn, while another job kept the graphics chip busy. On a quiet PC both open faster. The models and the engine need the same space with either app and are not counted.
+
 ## Watch it
 
 Two short recordings from this laptop. Model loading is shown faster than real time, and the caption under the picture gives the real time.

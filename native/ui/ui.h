@@ -6,7 +6,8 @@
 #include <functional>
 namespace ui {
 // note: words with an explanation that comes up when the pointer rests on them.
-enum class Role : uint8_t{button, link, tab, toggle, edit, list, item, text, check, heading, progress, note, picture};
+enum class Role : uint8_t{button, link, tab, toggle, edit, list, item, text, check, heading, progress, note,
+                           picture, slider};
 enum class Look : uint8_t{primary, secondary, ghost, danger};
 struct Item {  // one thing on screen that can be pointed at or focused; also what a screen reader is told
   Id id;
@@ -123,6 +124,7 @@ class Ui : public Canvas {
       std::string_view value = {}, bool focusable = true);  // true when clicked or pressed with the keyboard
   bool hot(Id id) const { return hot_ == id && id; }
   bool held(Id id) const { return id && ((held_ == id && hot_ == id) || keyHeld_ == id); }
+  bool drags(Id id) const { return id && held_ == id; }  // pressed there, wherever the pointer is now
   // While this key is down, it holds that button, unless an edit box or another control has the focus. Asked for anew
   // with each picture.
   void holdBy(int vk, Id id) { holdKey_ = {vk, id}; }

@@ -158,7 +158,7 @@ void App::titleBar(bool maximised, bool active) {
   auto& c = *u.t;
   u.fill({0, 0, w, kTitle}, c.bgSubtle);
   u.fill({0, kTitle - 1, w, 1}, c.border);
-  u.logo(16, 9.5f, 20);
+  logo(16, 9.5f, 20);
   const float name = u.label("Super Ultra", 45, 9.4f, {13.5f, 600, Face::display, 0, -.1f}, active ? c.text2 : c.muted);
   if (core::build().beta) {
     const ui::Type tiny{11, 600};
@@ -312,17 +312,17 @@ void App::groupRow(float& y, float x, float w, Group g, bool folded) {
   y = box.b() + (pending ? (tiny ? 4 : 6) : 0);
 }
 
-void App::tile(const Recipe& r, float x, float y, float size) {
+void tileOf(ui::Ui& u, const Recipe* r, const string& title, float x, float y, float size) {
   unsigned from = kFamilyFrom, to = kFamilyTo;
   for (const auto& f : kFamilies) {
-    if (r.family != f.family) continue;
+    if (!r || r->family != f.family) continue;
     from = f.from;
     to = f.to;
   }
   const float radius = size / 4, letters = size / 3;
   u.shadow({x, y, size, size}, radius, 2, 8, {0, 0, 0, .25f});
   u.gradient({x, y, size, size}, ui::hex(from), ui::hex(to), radius, true);
-  ui::Text& t = u.text(monogramOf(r), {letters, 700, Face::display, 0, letters / 50});
+  ui::Text& t = u.text(r ? monogramOf(*r) : title.substr(0, 2), {letters, 700, Face::display, 0, letters / 50});
   u.draw(t, x + (size - t.w) / 2, y + (size - t.h) / 2, {1, 1, 1, 1});
 }
 
@@ -848,9 +848,19 @@ void App::zoomKeys() {
   u.again();
 }
 
+bool App::dress() {
+  const ui::Skin now = s.skin();
+  const string mark = string(now.id) + ui::hexOf(now.ground) + ui::hexOf(now.main) + ui::hexOf(now.second);
+  if (mark == dressed_) return false;
+  dressed_ = mark;
+  theme_ = ui::themeOf(now);
+  u.dropText();
+  return true;
+}
+
 // ---- one picture
 void App::frame(bool maximised, bool active) {
-  u.start(contrast ? *contrast : s.settings.light ? kLight : kDark);
+  u.start(colours());
   auto& c = *u.t;
   const float want = s.collapsed || cramped() ? kFolded : kSide;
   if (u.calm || std::fabs(want - slide_) <= .5f) { slide_ = want; } else {
@@ -860,8 +870,7 @@ void App::frame(bool maximised, bool active) {
   zoomKeys();
   content_ = {slide_, kTitle, u.width() - slide_, u.height() - kTitle};
   if (!contrast)
-    u.glow(u.width() * .7f, -260, 1200, 520, ui::hex(c.dark ? 0x7D6EF7 : 0x6352E8, c.dark ? .10f : .07f),
-        content_);
+    u.glow(u.width() * .7f, -260, 1200, 520, fade(c.accent, c.dark ? .10f : .07f), content_);
   if (u.shortcut('K', true)) palette();
   u.area(ui::Area::page, info(page_) ? info(page_)->title : page_, content_);
   if (Page* page = at(page_)) {

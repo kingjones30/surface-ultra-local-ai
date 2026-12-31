@@ -2,6 +2,7 @@
 // What the app can do is in core/, what it shows is in app/, how it draws is in ui/. This file only connects them to
 // the window: it turns Windows' messages into calls and makes the parts at the start.
 #include <algorithm>
+#include <utility>
 #include <windows.h>
 #include <windowsx.h>
 
@@ -16,7 +17,9 @@
 #include "core.h"
 #include "edition.h"
 #include "edition_ui.h"
+#include "flyout.h"
 #include "hardening.h"
+#include "icon.h"
 #include "looks.h"
 #include "readers.h"
 #include "resource.h"
@@ -44,7 +47,7 @@ HWND g_window = nullptr;
 HMONITOR g_monitor = nullptr;  // the one whose colours are in use
 constexpr LRESULT kShown = 0x5355;  // the answer to a second start: the window is in front
 UINT g_showMessage = 0, g_quitMessage = 0, g_taskbarMessage = 0;
-bool g_ending = false, g_active = true, g_light = false, g_painted = false, g_mouseIn = false;
+bool g_ending = false, g_active = true, g_painted = false, g_mouseIn = false;
 LONG g_panY = 0;
 string g_texts;
 
@@ -54,6 +57,7 @@ app::Store& g_store = *new app::Store;
 ui::Ui& g_ui = *new ui::Ui;
 app::App* g_app = nullptr;
 Tray* g_tray = nullptr;
+Flyout* g_flyout = nullptr;
 ui::Access* g_access = nullptr;
 looks::Looks g_looks;
 
@@ -62,11 +66,34 @@ void redraw() { InvalidateRect(g_window, nullptr, FALSE); }
 float px(int v) { return v / g_ui.scale(); }
 bool down(int key) { return GetKeyState(key) < 0; }
 
+// The icons in the colours of the skin. The window's: the standard skins have the program's own. Beside the clock it is
+// flat and quiet, as Windows' own signs there are: one blade white, or dark on a light taskbar, the other in the main
+// colour while the engine runs.
+void useIcons() {
+  static HICON worn[2] = {};
+  const Theme& c = g_app->colours();
+  const unsigned* wing = c.logo;
+  for (const int which : {ICON_SMALL, ICON_BIG}) {
+    const int size = GetSystemMetricsForDpi(which == ICON_BIG ? SM_CXICON : SM_CXSMICON, GetDpiForWindow(g_window));
+    const HICON made = *wing ? markIcon(size, {{wing[3], wing[2]}, {wing[4], wing[0]}}) : nullptr;
+    const HICON before = std::exchange(worn[which], made);
+    if (made || before) SendMessageW(g_window, WM_SETICON, which, reinterpret_cast<LPARAM>(made));
+    if (before) DestroyIcon(before);
+  }
+  if (!g_tray) return;
+  const unsigned plain = g_looks.lightTaskbar ? 0x1F1F23 : 0xFFFFFF, rest = g_looks.lightTaskbar ? 0x8A8A90 : 0x8E8E95;
+  const Rgba bar = g_looks.lightTaskbar ? Rgba{.93f, .93f, .94f, 1} : Rgba{.11f, .11f, .12f, 1};
+  const bool runs = g_store.router.known && g_store.router.running;
+  const unsigned lit = runs ? ui::rgbOf(ui::standsOut(c.accent, bar, 3.5)) : rest;
+  g_tray->wear(markIcon(GetSystemMetrics(SM_CXSMICON), {{plain, plain}, {lit, lit}}));
+}
+
 void useTheme() {
-  g_light = g_store.settings.light;
-  const BOOL dark = g_app->contrast ? g_app->contrast->dark : !g_light;
+  g_app->dress();
+  const BOOL dark = g_app->colours().dark;
   DwmSetWindowAttribute(g_window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
   g_ui.dropText();
+  useIcons();
 }
 
 // Windows' own settings, at the start and whenever they change.
@@ -120,7 +147,7 @@ void useZoom() {
 void paint() {
   static const wstring textFile = os::env(L"SUPER_ULTRA_TEXTS");  // tests read here what is on screen
   static const bool timing = !os::env(L"SUPER_ULTRA_FRAMES").empty();
-  if (g_light != g_store.settings.light) useTheme();
+  if (g_app->dress()) useTheme();
   useZoom();
   LARGE_INTEGER began, done, second;
   QueryPerformanceCounter(&began);
@@ -162,6 +189,12 @@ void showWindow() {
   SetTimer(g_window, kTick, kTickMs, nullptr);
   g_store.refreshFiles();
   redraw();
+}
+
+void showPage(const string& page) {
+  const size_t part = page.find(':');  // "settings:skins"
+  if (!page.empty()) g_app->go(page.substr(0, part), part == page.npos ? "" : page.substr(part + 1));
+  showWindow();
 }
 
 // The app ends: pages save, running downloads and programs stop, a waiting update installs.
@@ -606,8 +639,11 @@ void connectCore() {
     static int before = -1;
     g_ui.again();
     if (g_window && visible()) redraw();
-    const int now = g_store.router.known ? g_store.router.running : -1;
-    if (now != before && g_tray) g_tray->update();
+    if (g_flyout) g_flyout->redraw();
+    // How many models are loaded counts too: the words at the icon name them.
+    const app::Router& r = g_store.router;
+    const int now = r.known ? r.running + 2 * static_cast<int>(r.loaded().size()) : -1;
+    if (now != before) useIcons();
     before = now;
   };
 }
@@ -729,8 +765,10 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
   ShowWindow(g_window, SW_SHOW);
   UpdateWindow(g_window);
   sys::trace("window shown");
-  g_tray = new Tray(g_store, showWindow, quit);
+  g_flyout = new Flyout(*g_app, showPage, quit);
+  g_tray = new Tray(g_store, showWindow, [](const RECT& icon) { g_flyout->toggle(icon); }, quit);
   g_tray->add(g_window);
+  useIcons();
   g_store.begin();
   g_store.tick(true, 0);
   app::edition().begin(*g_app);
