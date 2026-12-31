@@ -3,7 +3,15 @@
 export const AUTO_MODEL_ID = 'super-ultra-auto';
 const DEFAULT_PORT = 9932;
 
-export interface AutoDecision { at: string; kind: string; model: string; reason: string; loads: boolean }
+export interface AutoDecision {
+  at: string; kind: string; model: string; reason: string; loads: boolean;
+  /** Answered by an outside model, and what that cost. */
+  outside?: boolean; usd?: number;
+  /** Tokens of the question, and how many of them the provider still had. */
+  tokens?: number; cached?: number;
+  /** Why it stayed on this PC although outside models are on. */
+  stays?: string;
+}
 
 export interface AutoStatus {
   /** The user turned it on (config/auto-model.json). */
@@ -35,7 +43,13 @@ export function autoDecisions(body: string, most = 5): AutoDecision[] {
   const rows = parse(body).decisions;
   if (!Array.isArray(rows)) return [];
   const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, 300) : '');
-  return rows.slice(0, most).filter((row) => row && typeof row === 'object').map((row: Record<string, unknown>) => ({
-    at: text(row.at), kind: text(row.kind), model: text(row.model), reason: text(row.reason), loads: row.loads === true,
-  }));
+  const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+  return rows.slice(0, most).filter((row) => row && typeof row === 'object').map((row: Record<string, unknown>) => {
+    const tokens = Array.isArray(row.tokens) ? row.tokens : [];
+    return {
+      at: text(row.at), kind: text(row.kind), model: text(row.model), reason: text(row.reason), loads: row.loads === true,
+      ...(row.where === 'outside' ? { outside: true, usd: number(row.usd), tokens: number(tokens[0]), cached: number(tokens[2]) } : {}),
+      ...(row.stays ? { stays: text(row.stays) } : {}),
+    };
+  });
 }

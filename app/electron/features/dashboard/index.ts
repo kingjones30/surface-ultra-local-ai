@@ -9,6 +9,7 @@ import { parseNvidiaSmiCsv, parseServicesHealth, type GpuReading, type ServicesV
 import { routerMemory } from '../monitor/index';
 import { runCaptured } from '../monitor/proc';
 import { readEngineVersion } from '../models/settings';
+import { guardedLoad, readySettings } from '../routing';
 import {
   analyticsFromModelMetrics, checkAlwaysFit, gpuBudgetFrom, lastRouterLogError, modeOf, modelsMaxFor, needGB, parseRouterModelStates,
   planLoad, servicesShouldUnload, togetherCombo, tokensPerSecFromSlots,
@@ -261,7 +262,7 @@ export async function dashboardSnapshot(ctx: Host): Promise<DashboardSnapshot> {
     services,
     servicesRawLoaded: services.loaded,
     together: togetherCombo(recipes.filter((r) => modeOf(settings.modelModes, r.id) !== 'iced'), budget?.budgetGB ?? null),
-    modelsMax: modelsMaxFor(settings.modelModes, recipes.map((r) => r.id)),
+    modelsMax: modelsMaxFor(settings.modelModes, recipes.map((r) => r.id), readySettings(ctx)),
   };
 }
 
@@ -320,6 +321,17 @@ export async function dashboardLoad(ctx: Host, id: unknown): Promise<{ ok: boole
   if (!model) return { ok: false, detail: `${id} is not downloaded.` };
   if (!snapshot.engine.running) return { ok: false, detail: 'The engine is stopped. Start it first.' };
   if (model.loaded) return { ok: true, detail: `${id} is already loaded.` };
+  // Several models may stay: the guard makes room only when memory is short, and says no rather than fill it up.
+  const guarded = await guardedLoad(ctx, id);
+  if (guarded?.ok) {
+    lastLoadErrors.delete(id);
+    return { ok: true, detail: `${id} is loaded.` };
+  }
+  if (guarded) {
+    const detail = guarded.error ?? (lastRouterLogError(routerLogTail(ctx.repoRoot()), id) || `${id} did not load.`);
+    lastLoadErrors.set(id, detail);
+    return { ok: false, detail };
+  }
   const port = settings.routerPort;
   const loaded = snapshot.models.filter((m) => m.loaded).map((m) => ({ id: m.id, mode: m.mode }));
   const plan = planLoad({ targetId: id, targetMode: mode, loaded, modelsMax: snapshot.modelsMax });

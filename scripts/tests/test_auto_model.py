@@ -132,6 +132,7 @@ class Choose(unittest.TestCase):
 class Catalog(unittest.TestCase):
     def test_the_real_catalog(self):
         known = auto.read_recipes([ROOT / "recipes" / "catalog.json", ROOT / "missing.json"])
+        self.assertLessEqual(set(auto.JUDGES), set(known))
         self.assertGreater(len(known), 30)
         full, small = known["kat-coder-v2.5-dev-fast"], known["qwen3.6-35b-a3b-fast"]
         self.assertAlmostEqual(full["guided"], 21 / 23)
@@ -144,7 +145,7 @@ class Catalog(unittest.TestCase):
                                                                 "off", "--model", "C:\\none.gguf"]}}
         cached = {"id": "owner/name", "status": {"value": "unloaded", "args": ["llama-server.exe", "--hf-repo", "owner/name"]}}
         got = auto.read_models({"data": [row, cached, {"id": "b"}, None]}, {"a": {"memory": 12.0, "guided": None, "agent": None}})
-        self.assertEqual(got, [auto.Model("a", True, 65536, True, False, False, 12.0)])
+        self.assertEqual(got, [auto.Model("a", True, 65536, True, False, False, 12.0, needs=3.0)])
 
 
 class Router(BaseHTTPRequestHandler):

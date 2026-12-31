@@ -3,6 +3,9 @@ config/settings.json
 config/sign-in.json
 config/local-models.ini
 config/auto-model.json
+config/ready-models.json
+config/outside.json
+config/outside-spent.json
 config/*.pid
 *.gguf
 *.part

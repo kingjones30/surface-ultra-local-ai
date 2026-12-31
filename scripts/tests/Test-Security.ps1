@@ -543,7 +543,9 @@ function Test-RouterRunning { $true }
 function Get-OwnedRouterProcess { $null }
 function Get-RouterRestartReason { $null }
 function Get-RouterBase { 'http://127.0.0.1:9' }
-function Test-AutoModelEnabled { $false }
+function Test-AutoModelNeeded { $false }
+function Get-OwnedAutoModelProcess { $null }
+function Get-ReadyModels { [pscustomobject]@{ Mode = 'one' } }
 '@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
     $start = Join-Path $scripts 'Start-Local-Models.ps1'
     $wide = Invoke-Captured $start '-ListenAddress 0.0.0.0'
@@ -589,7 +591,9 @@ function Test-RouterRunning { $true }
 function Get-OwnedRouterProcess { [pscustomobject]@{ ProcessId = 1; CommandLine = 'llama-server.exe' } }
 function Get-RouterRestartReason { $null }
 function Get-RouterBase { 'http://127.0.0.1:9' }
-function Test-AutoModelEnabled { $false }
+function Test-AutoModelNeeded { $false }
+function Get-OwnedAutoModelProcess { $null }
+function Get-ReadyModels { [pscustomobject]@{ Mode = 'one' } }
 '@ | Set-Content -LiteralPath (Join-Path $scripts 'common.ps1') -Encoding ascii
     $busy = Invoke-Captured (Join-Path $scripts 'Start-Local-Models.ps1') ''
     $restarted = Test-Path -LiteralPath (Join-Path $scripts 'stopped.txt')

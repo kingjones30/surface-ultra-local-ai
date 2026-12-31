@@ -15,7 +15,7 @@ export const settingsCopy = {
   save: 'Save settings',
   saved: 'Saved.',
   previewSave: 'Preview: settings are not saved here.',
-  privacy: 'Super Ultra stores no tokens or keys, sends no telemetry, and only talks to GitHub, Hugging Face and winget sources.',
+  privacy: 'Super Ultra sends no telemetry and talks only to GitHub, Hugging Face and winget sources. If you add an outside model, it also talks to that provider, and the key is kept in Windows Credential Manager.',
   current: 'Current version',
   unknown: '—',
   channel: 'Channel',

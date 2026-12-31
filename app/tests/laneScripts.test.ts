@@ -188,7 +188,7 @@ con.execute("insert into provider_models values ('m1','p1','my-model','my-model'
 con.execute("insert into provider_models values ('m2','p2','cloud','cloud','Cloud',8192,1024,NULL,'t','t',NULL,0)")
 con.commit()
 listed = cp.list_providers(con)
-removed = cp.remove_providers(con, name='Local')
+removed = cp.remove_providers(con, name='Local', base_url='http://127.0.0.1:9930/v1')
 con.commit()
 left = cp.list_providers(con)
 open(out, "w", encoding="utf-8").write(json.dumps({"listed": listed, "removed": removed, "left": [row["id"] for row in left]}))

@@ -35,7 +35,7 @@ describe('starting other programs', () => {
     const read = (rel: string) => fs.readFileSync(path.join(electronDir, rel), 'utf8');
     expect(read('host.ts')).toContain('execFile(toolPath(cmd), args, { timeout, windowsHide: true, cwd: safeCwd(), env: childEnv()');
     expect(read('features/monitor/proc.ts')).toContain('spawn(toolPath(command), args, { windowsHide: true, cwd: opts.cwd ?? safeCwd(), env: (opts.env ?? childEnv())');
-    expect(read('features/copilot-center/index.ts')).toContain('execFile(toolPath(cmd), args, { timeout: 20000, windowsHide: true, cwd: safeCwd(), env: childEnv()');
+    expect(read('python.ts')).toContain('execFile(toolPath(cmd), args, { timeout: 20000, windowsHide: true, cwd: safeCwd(), env: childEnv()');
   });
 
   it('finds a program on PATH by its full path, never in the current folder', () => {

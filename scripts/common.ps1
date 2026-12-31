@@ -412,6 +412,42 @@ function Test-AutoModelEnabled($Settings) {
     try { return ((Get-Content -LiteralPath $Settings.AutoModelPath -Raw -Encoding UTF8 | ConvertFrom-Json).enabled -eq $true) } catch { return $false }
 }
 
+# Its server also keeps several models ready (config\ready-models.json) and sends to outside models (config\outside.json),
+# so it runs when any of the three is on.
+function Test-AutoModelNeeded($Settings) {
+    if (Test-AutoModelEnabled $Settings) { return $true }
+    if ((Get-ReadyModels $Settings).Mode -ne 'one') { return $true }
+    $path = Join-Path $Settings.ConfigDir 'outside.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    try { return ((Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).on -eq $true) } catch { return $false }
+}
+
+# How many models may stay loaded, from config\ready-models.json (docs\model-swapping.md): one at a time (the default, and
+# what a missing or broken file means), auto (as many as fit, up to Most) or pick (the always-on models). The limits are
+# those of scripts\auto_memory.py, which decides what is unloaded; the engine's own margin is the second net.
+function Get-ReadyModels($Settings) {
+    $keep = [pscustomobject]@{ Mode = 'one'; Most = 3; LeaveGB = $null }
+    $path = Join-Path $Settings.ConfigDir 'ready-models.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $keep }
+    try { $doc = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $keep }
+    if (@('auto', 'pick') -notcontains [string]$doc.mode) { return $keep }
+    $keep.Mode = [string]$doc.mode
+    $most = ConvertTo-InvariantDouble $doc.most
+    if ($null -ne $most) { $keep.Most = [int][math]::Min([math]::Max([math]::Floor($most), 2), 8) }
+    $ramGB = 32.0
+    try { $ramGB = [double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1e9 } catch {}
+    $leave = ConvertTo-InvariantDouble $doc.leaveGB
+    $keep.LeaveGB = if ($null -ne $leave) { [math]::Min([math]::Max($leave, 4), 512) } else { [math]::Round([math]::Min([math]::Max($ramGB / 6, 6), 12), 1) }
+    # Each model keeps earlier chats in Windows memory, up to 8 GB by default. Several models share that.
+    $keep | Add-Member -NotePropertyName CacheMiB -NotePropertyValue $(if ($ramGB -le 40) { 2048 } elseif ($ramGB -le 80) { 4096 } else { 8192 })
+    return $keep
+}
+
+# Whether this engine knows an option (an older one would not start with it).
+function Test-EngineOption($Settings, [string]$Option) {
+    try { return ((Invoke-Native -DropErrors { & $Settings.LlamaServer --help } | Out-String) -match [regex]::Escape($Option)) } catch { return $false }
+}
+
 # Turns it on or off and keeps everything else in the file (the user's "prefer" choices).
 function Set-AutoModelEnabled($Settings, [bool]$Enabled) {
     $doc = [pscustomobject]@{}
@@ -455,13 +491,18 @@ function Find-Python([string]$ScriptPath) {
     return $null
 }
 
-function Get-RouterRestartReason([string]$CommandLine, [int]$ModelsMax) {
+function Get-RouterRestartReason([string]$CommandLine, [int]$ModelsMax, [int]$MarginMiB = 0) {
     $argv = @(Split-CommandLine $CommandLine)
     $running = $null
-    for ($i = 0; $i -lt $argv.Count - 1; $i++) { if ($argv[$i] -eq '--models-max') { $running = $argv[$i + 1] } }
+    $margin = 0
+    for ($i = 0; $i -lt $argv.Count - 1; $i++) {
+        if ($argv[$i] -eq '--models-max') { $running = $argv[$i + 1] }
+        if ($argv[$i] -eq '--models-memory-margin') { $margin = $argv[$i + 1] }
+    }
     if ("$running" -ne "$ModelsMax") {
         return "it keeps up to $(if ($running) { $running } else { 'the default number of' }) model(s) loaded and the model modes now need $ModelsMax"
     }
+    if ("$margin" -ne "$MarginMiB") { return 'the amount of memory to leave free changed' }
     if ($argv -notcontains '--metrics') { return 'it was started without --metrics, which the Dashboard reads' }
     return $null
 }
@@ -686,8 +727,11 @@ function Get-ModelModes($Settings) {
 # The router's --models-max for these modes: one loaded slot per always-on model, plus one swap slot. Always-on models
 # carry load-on-startup in the presets, and the engine never picks one of those to unload, so a swap load replaces
 # the swap model instead.
-function Get-ModelsMax($Modes, $ReadyIds) {
+# When the user lets Super Ultra decide (config\ready-models.json), the user's number counts, and the always-on models
+# still leave one slot for the others.
+function Get-ModelsMax($Modes, $ReadyIds, $Keep = $null) {
     $always = @($ReadyIds | Where-Object { $Modes[$_] -eq 'always' }).Count
+    if ($Keep -and $Keep.Mode -eq 'auto') { return [math]::Max([int]$Keep.Most, $always + 1) }
     return $always + 1
 }
 
@@ -721,6 +765,8 @@ function Write-LocalModelsIni($Settings, $Catalog) {
             $lines += "$($prop.Name) = $(ConvertTo-IniValue $prop.Value)"
         }
     }
+    $keep = Get-ReadyModels $Settings
+    if ($keep.Mode -ne 'one') { $lines += "cache-ram = $($keep.CacheMiB)" }
     $ready = @()
     # A 'part' file (name-00002-of-0000N.gguf of a split model) gets no line: llama.cpp opens the other parts itself
     # from next to the first one, which the 'model' file names.
