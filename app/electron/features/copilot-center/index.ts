@@ -11,6 +11,8 @@ import { redactSecrets } from '../../redact';
 import { childEnv, safeCwd, toolPath } from '../../childProcess';
 import { customRecipesPath, downloadedRecipeIds, readCustomRecipes, type CatalogRecipeLike } from '../library/files';
 import { applyMcpMerge, readMcpText, serverNames } from './mcpFile';
+import { autoModelOn } from '../copilot';
+import { AUTO_MODEL_ID } from '../copilot/auto';
 import { INSTALL_TOOLS, decorateProviders, parseProviderListJson, type InstallTool } from './logic';
 
 export const prefixes = ['copilot-center'] as const;
@@ -127,6 +129,7 @@ export function register(ipc: IpcMain, ctx: Host) {
   ipc.handle('copilot-center:repair-all', async () => {
     const ids = [...recipeSets(ctx).downloadedIds];
     if (!ids.length) return { ok: false, error: 'No downloaded recipe to add.' };
+    if (autoModelOn(ctx)) ids.push(AUTO_MODEL_ID); // its prompt limit follows the downloaded models
     let guarded: { result: { id: string; code: number }[]; reopened: boolean };
     try {
       // The provider script refuses while the app runs (it would overwrite the change): close it first, as the

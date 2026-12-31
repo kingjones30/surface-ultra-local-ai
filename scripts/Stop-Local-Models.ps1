@@ -18,6 +18,9 @@ if ($Model) {
     exit 0
 }
 
+# Nothing is left for the Auto model to choose from. Start-Local-Models.ps1 starts it again.
+if (Get-OwnedAutoModelProcess $settings) { & (Join-Path $PSScriptRoot 'Stop-Auto-Model.ps1') | Out-Host }
+
 if (-not (Test-Path -LiteralPath $settings.PidPath)) {
     Write-Host "No saved router PID ($($settings.PidPath)), so nothing was stopped. The router is only stopped by its saved PID."
     exit 0

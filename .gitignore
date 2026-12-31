@@ -2,6 +2,7 @@ bin/
 config/settings.json
 config/sign-in.json
 config/local-models.ini
+config/auto-model.json
 config/*.pid
 *.gguf
 *.part

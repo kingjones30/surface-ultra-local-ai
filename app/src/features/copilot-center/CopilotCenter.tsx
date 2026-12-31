@@ -4,8 +4,10 @@ import { Button } from '../../components/Button';
 import { Chip, EmptyState, SectionHeader } from '../../components/Card';
 import { Skeleton } from '../../components/Feedback';
 import { useShell } from '../shell';
+import { AutoCard } from './AutoCard';
 import { copilotCenterCopy as copy } from './copy';
 import type { DecoratedProvider } from '../../../electron/features/copilot-center/logic';
+import { AUTO_MODEL_ID, type AutoStatus } from '../../../electron/features/copilot/auto';
 
 interface ToolsPayload {
   ok: boolean;
@@ -30,6 +32,7 @@ export function CopilotCenter() {
   const [tools, setTools] = useState<ToolsPayload | null>(null);
   const [busy, setBusy] = useState('');
   const [log, setLog] = useState('');
+  const [auto, setAuto] = useState<AutoStatus | null>(null);
 
   const load = useCallback(async () => {
     if (preview) return;
@@ -42,6 +45,7 @@ export function CopilotCenter() {
       setError(e instanceof Error ? e.message : String(e));
       setProviders([]);
     }
+    setAuto(await invoke<AutoStatus>('copilot:auto-status').catch(() => null));
     try {
       const next = await invoke<ToolsPayload>('copilot-center:tools');
       setTools(next);
@@ -76,6 +80,12 @@ export function CopilotCenter() {
     if (result.ok) shell.markCopilotConnected();
   });
 
+  const setAutoOn = (on: boolean) => shell.run('copilot', async () => {
+    const result = await invoke<{ ok: boolean; error?: string; reopened?: boolean }>('copilot:auto-set', on);
+    setNotice(result.ok ? (result.reopened === false ? copy.reopenedFail : on ? copy.autoOnDone : copy.autoOffDone) : (result.error ?? copy.closeFirst));
+    await load();
+  });
+
   const addTool = async (id: string) => {
     setBusy(id);
     try {
@@ -103,6 +113,9 @@ export function CopilotCenter() {
     );
   }
 
+  const isAuto = (provider: DecoratedProvider) => provider.models.some((model) => model.modelId === AUTO_MODEL_ID);
+  const autoOn = Boolean(auto?.on) && (providers ?? []).some(isAuto);
+  const others = (providers ?? []).filter((provider) => !isAuto(provider));
   const serverIds = tools?.servers ? Object.keys(tools.servers) : [];
 
   return (
@@ -123,12 +136,13 @@ export function CopilotCenter() {
         <Button variant="primary" disabled={!!busy || !!shell.busy} onClick={() => void repairAll()}>{copy.repairAll}</Button>
         <p className="fine muted">{copy.repairAllHelp}</p>
       </div>
+      {auto && !missing && <AutoCard auto={auto} on={autoOn} disabled={!!busy || !!shell.busy} onChange={(on) => void setAutoOn(on)} />}
       <h3 className="subhead">{copy.providers}</h3>
       {missing && <p className="muted">{copy.providersMissing}</p>}
       {providers === null && !error && <div aria-busy="true"><Skeleton height={44} /><div style={{ height: 8 }} /><Skeleton height={44} /></div>}
-      {providers && providers.length === 0 && !missing && !error && <p className="muted">{copy.providersEmpty}</p>}
+      {providers && others.length === 0 && !missing && !error && <p className="muted">{copy.providersEmpty}</p>}
       <div className="grid">
-        {(providers ?? []).map((provider) => (
+        {others.map((provider) => (
           <article key={provider.id} className="card">
             <h3>{provider.name}</h3>
             <p className="fine">{provider.models.map((model) => model.displayName).join(', ') || '—'}</p>

@@ -1,4 +1,5 @@
 // Copilot provider list and mcp-config merge. No filesystem or process access here.
+import { AUTO_MODEL_ID } from '../copilot/auto';
 
 export interface ProviderModel {
   modelId: string;
@@ -65,8 +66,12 @@ function parseJson(text: string): unknown | Error {
 export function decorateProviders(providers: ProviderRecord[], routerV1: string, downloadedIds: ReadonlySet<string>, knownIds: ReadonlySet<string> = downloadedIds): DecoratedProvider[] {
   const wanted = normalizeUrl(routerV1);
   return providers.map((provider) => {
-    const pointsAtRouter = provider.baseUrl !== null && normalizeUrl(provider.baseUrl) === wanted;
     const ids = provider.models.map((model) => model.modelId);
+    // The Auto model has its own port on this PC, in front of the router.
+    if (ids.includes(AUTO_MODEL_ID) && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/v1$/.test(normalizeUrl(provider.baseUrl ?? ''))) {
+      return { ...provider, pointsAtRouter: true, recipeDownloaded: true, knownRecipe: true };
+    }
+    const pointsAtRouter = provider.baseUrl !== null && normalizeUrl(provider.baseUrl) === wanted;
     const knownRecipe = ids.some((id) => knownIds.has(id));
     const recipeDownloaded = ids.length > 0 && ids.every((id) => downloadedIds.has(id));
     return { ...provider, pointsAtRouter, recipeDownloaded, knownRecipe };

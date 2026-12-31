@@ -95,6 +95,8 @@ One chat model fits on the GPU at a time (4.3–41 GB each of the 55 GB of GPU m
 
 The full guide covers what happens inside a swap, the measured swap time of every recipe, what a swap costs (the prompt cache, replies in flight), swapping by hand and over HTTP, and fixes: **[docs/model-swapping.md](docs/model-swapping.md)**.
 
+**Or let Super Ultra pick.** Turn on **Auto** in the app's Copilot Center and choose “Auto” in Copilot: it stays on the loaded model whenever that one is good enough, and loads another only for an image, a longer chat, or coding that a small model should not do. How it decides, and what it costs (20 to 30 ms a request): [docs/auto-model.md](docs/auto-model.md).
+
 ## Which models fit your PC
 
 The tool sizes every model to the laptop it runs on. The router reads the PC's GPU memory and gives each model the largest context that fits (full, 128K, 64K or 32K). It leaves out any model that would not load. The app's **Models** page opens on **Fits this PC**. Nobody on a team has to tune anything.

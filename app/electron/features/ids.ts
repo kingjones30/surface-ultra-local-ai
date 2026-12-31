@@ -18,7 +18,7 @@ export const UI_CHANNELS = [
   'chat:delete', 'chat:list', 'chat:read', 'chat:rename', 'chat:write',
   'copilot-center:install', 'copilot-center:install-log', 'copilot-center:install-stop', 'copilot-center:mcp-add',
   'copilot-center:providers', 'copilot-center:remove', 'copilot-center:repair-all', 'copilot-center:tools',
-  'copilot:close', 'copilot:open', 'copilot:status',
+  'copilot:auto-set', 'copilot:auto-status', 'copilot:close', 'copilot:open', 'copilot:status',
   'dialog:modelsDir',
   'doctor:copy', 'doctor:fix', 'doctor:hash', 'doctor:hash-progress', 'doctor:last', 'doctor:progress', 'doctor:run',
   'docs:add', 'docs:ask', 'docs:create', 'docs:delete', 'docs:info', 'docs:list', 'docs:pick', 'docs:progress', 'docs:reindex', 'docs:rename',

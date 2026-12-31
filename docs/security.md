@@ -10,6 +10,7 @@ Measured speeds live in the [README](../README.md) and in `docs/recipes/`. They 
 |---|---|---|
 | Model router (`llama-server`) | `scripts\Start-Local-Models.ps1`, or the optional sign-in shortcut from `scripts\Install-Startup.ps1` | `127.0.0.1` and port 9930 by default (`ListenAddress` and `RouterPort` in `config\settings.json`) |
 | Embeddings, re-ranking, speech-to-text, text-to-speech | `scripts\Start-AI-Services.ps1` runs `services\server.py` | `127.0.0.1` and port 9940 by default (`ServicesPort`) |
+| Auto model (off until turned on) | `scripts\Start-Auto-Model.ps1` runs `scripts\auto_model.py`; the router's start script calls it when Auto is on | `127.0.0.1` only, port 9932 by default (`AutoModelPort`). Refuses any other `Host`, a foreign `Origin` and cross-site browser requests; logs which model was chosen and why, never text |
 | NPU setup | `scripts\Setup-NPU.ps1` | Does not listen. It unpacks runtimes under `bin\` and downloads weights into the services folder. |
 | Model download | `scripts\Get-Model.ps1` | Does not listen. It writes GGUF files into the models folder. |
 | Copilot provider | `scripts\copilot_provider.py` (from `scripts\Add-Copilot-Provider.ps1`) | Does not listen. It edits the Copilot app database. |
