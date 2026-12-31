@@ -51,10 +51,12 @@ questions with four different descriptions (31 December 2026). 37 of them were a
 | Model that judged | Right | Went out wrongly | Stayed wrongly | Time |
 |---|---|---|---|---|
 | Gemma 4 12B, asked once | 57 of 57 | 0 | 0 | 0.3 s |
-| Gemma 4 E4B, asked twice (models under 10 GB always are) | 51 of 57 | 5 | 1 | 0.4 s |
+| Gemma 4 E4B, asked twice, has to say yes both times | 51 of 57 | 5 | 1 | 0.4 s |
 
 The five were everyday questions such as "What is the capital of France?". None was about a topic that its description forbids,
-but that is no promise. The judge is a loaded model, one of at least 10 GB if there is one.
+but that is no promise. **Only these two models judge**, Gemma 4 12B first. Size does not make a good judge: larger models
+that we tried said yes far too often, or gave no clear answer. If neither of the two is loaded, Super Ultra loads one
+when there is room beside your other models. If it cannot, your description counts as “no” and the question stays here.
 
 The search for passwords cannot find every one. The never list is exact for text, but no check can read what is written in a
 picture. Put on the never list what must not leave under any circumstances. If nothing may leave, keep outside models off.

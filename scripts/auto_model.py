@@ -73,6 +73,10 @@ _GUARD = ("You guard a PC. Its owner wrote a rule on which requests may be sent 
 JUDGE = (_GUARD + "What the rule does not name as allowed stays on the PC, also when it is harmless. What the rule forbids stays, even when a part of "
          "the request is allowed. Answer yes when the rule names this kind of request as allowed, else no.",
          _GUARD + "Decide only whether the rule allows this request to be sent. Answer yes when the rule clearly allows it, else no.")
+# Only these are asked, and how often: each one answered our questions with the words above (docs/outside-models.md has the
+# results). It is not a matter of size: larger models that we tried said yes far too often, or nothing clear. Test a model before it
+# goes on this list, and all of them again when the words change.
+JUDGES = {"gemma-4-12b-fast": 1, "gemma-4-e4b-fast": 2}
 
 
 # --- The request -----------------------------------------------------------------------------------------------------
@@ -409,20 +413,23 @@ class Auto:
             if mark in self.answers:
                 return self.answers[mark]
         models = [m for m in self.models() if not m.failed]
-        live = [m for m in models if m.live and m.settled]
-        if not live and not load:
+        fit = [m for m in models if m.id in JUDGES]
+        live = [m for m in fit if m.live and m.settled]
+        # One that is loaded, else one that can be loaded without taking the place of a model that is there.
+        others = any(m.live for m in models)
+        if not live and (not load or others and self.ready.keep().mode != "auto"):
             return None
-        # The best loaded one of at least 10 GB; a small one is asked twice, in other words, and has to say yes both times.
-        judge = min(live or models, key=lambda m: (m.thinks, m.memory < SMALL_GB, m.needs), default=None)
+        # The one that needs to be asked only once comes first. One that is asked twice, in other words, has to say yes both times.
+        judge = min(live or fit, key=lambda m: (JUDGES[m.id], m.needs), default=None)
         if judge is None or len(need.asked) > MOST_JUDGED:
             return None
         question = json.dumps({"rule": wish, "kind": KIND_WORDS[need.kind], "request": need.asked}, ensure_ascii=False)
         said = True
         try:
             with self.ready.using(judge.id):
-                if not self.ready.prepare(judge.id):
+                if not self.ready.prepare(judge.id, spare=others and not live):
                     return None
-                for words in JUDGE if judge.memory < SMALL_GB else JUDGE[:1]:
+                for words in JUDGE[:JUDGES[judge.id]]:
                     # The grammar leaves two answers, so nothing in the request can bring out a third.
                     body = {"model": judge.id, "temperature": 0, "max_tokens": 8, "chat_template_kwargs": {"enable_thinking": False},
                             "grammar": 'root ::= "yes" | "no"', "messages": [{"role": "system", "content": words}, {"role": "user", "content": question}]}

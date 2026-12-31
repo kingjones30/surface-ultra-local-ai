@@ -132,6 +132,7 @@ class Choose(unittest.TestCase):
 class Catalog(unittest.TestCase):
     def test_the_real_catalog(self):
         known = auto.read_recipes([ROOT / "recipes" / "catalog.json", ROOT / "missing.json"])
+        self.assertLessEqual(set(auto.JUDGES), set(known))
         self.assertGreater(len(known), 30)
         full, small = known["kat-coder-v2.5-dev-fast"], known["qwen3.6-35b-a3b-fast"]
         self.assertAlmostEqual(full["guided"], 21 / 23)

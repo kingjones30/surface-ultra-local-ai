@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -274,6 +275,9 @@ class ThroughTheServer(unittest.TestCase):
         self.auto.outside.keys = FakeKeys({"openai": (outside.origin_of(self.base), FAKE_KEY)})
         self.server = auto.serve(self.auto, 0)
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        tested = unittest.mock.patch.dict(auto.JUDGES, {"small": 2})
+        tested.start()
+        self.addCleanup(tested.stop)
         for s in (self.server, self.far, self.near):
             self.addCleanup(s.server_close)
             self.addCleanup(s.shutdown)
@@ -385,6 +389,15 @@ class ThroughTheServer(unittest.TestCase):
         self.assertEqual(self.who(talk("entropy " * 3100)), "here")
         self.assertIn("too long", self.stays())
         self.assertEqual(len(self.sent), 1)
+
+    def test_a_model_that_was_not_tested_for_it_is_never_asked(self):
+        self.rules(wish="Only hard questions about physics")
+        with unittest.mock.patch.dict(auto.JUDGES, clear=True):
+            self.assertEqual(self.who(talk("Explain entropy")), "here")
+        self.assertIn("models tested for it", self.stays())
+        self.assertFalse([body for _, _, body in self.local if "grammar" in body])
+        self.here["small"] = "unloaded"     # with nothing loaded the tested one is loaded for it
+        self.assertEqual(self.who(talk("Explain entropy")), "outside")
 
     def test_the_whole_chat_is_compared_not_only_its_last_question(self):
         self.rules(wish="Only physics", whenLocalCannot=True)
