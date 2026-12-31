@@ -29,7 +29,7 @@ Every speed and size below was measured on this hardware (RTX Spark N1X, driver 
 
 Run the installer, then let the app set the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits your memory, and connects GitHub Copilot. You click one button per step, or let Copilot do the setup. If you would rather not sign in to anything, pick **Use a local model instead of Copilot**: one button downloads a builder model that fits the PC and does that work in Copilot's place, and can list your models in [Hermes Agent](docs/hermes.md) too. The nightly test builds are on [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases).
 
-The installer is not code-signed yet, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.
+The installer is signed: Windows shows **Myron Jones** as the publisher. While the signature is new, SmartScreen may still ask before the first run. If it does, check that the publisher is Myron Jones, then choose **More info** and **Run anyway**. If it shows no publisher or another one, do not run the file.
 
 ## Watch it
 
@@ -80,7 +80,7 @@ The **Super Ultra** app does everything on this page with buttons: a setup wizar
   </tr>
 </table>
 
-[Download the app](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest) (the newest stable release, Windows on Arm64). Every release and the nightly test builds are on the [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases) page. The installers are not code-signed yet, so Windows SmartScreen warns before the first run. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
+[Download the app](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest) (the newest stable release, Windows on Arm64). Every release and the nightly test builds are on the [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases) page. Installers from v1.0.11 on are signed (publisher: Myron Jones); each release's notes say whether that build is signed. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
 
 ## How model swapping works
 
