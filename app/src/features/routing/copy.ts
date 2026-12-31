@@ -104,7 +104,7 @@ export const routingCopy = {
   rulesLead: 'Everything stays here unless your rules allow it.',
   wish: 'Describe it in your own words',
   wishExample: 'Example: Hard maths and long design questions about my open-source projects. Never anything about customers, money or health.',
-  wishNote: 'Gemma 4 12B or Gemma 4 E4B on this PC compares each question with it, and what does not fit stays here, also when a rule below would allow it. Without one of the two, everything stays. So does a chat with more than 24,000 letters of yours. It can be wrong, so use the never list for what must not go out.',
+  wishNote: 'A model on this PC that passed our test, such as Gemma 4 12B or Gemma 4 E4B, compares each question with it. What does not fit stays here, also when a rule below would allow it. Without such a model everything stays. So does a chat with more than 24,000 letters of yours. It can be wrong, so use the never list for what must not go out.',
   kinds: 'Only these kinds of question',
   kindsNote: 'With none ticked, your description alone decides.',
   kindNames: { reasoning: 'Hard thinking', coding: 'Coding', long: 'Long chats', general: 'Everyday questions', vision: 'Images' } as Record<TaskKind, string>,
