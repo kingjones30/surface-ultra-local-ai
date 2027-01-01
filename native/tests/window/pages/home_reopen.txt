@@ -1,0 +1,9 @@
+# The switch shows what Windows will really do, so it is still on; off takes the shortcut away.
+wait Skip 8
+click Skip
+wait Start with Windows 8
+sleep 600
+value Start with Windows = on
+click Start with Windows
+sleep 800
+value Start with Windows = off

@@ -1,0 +1,428 @@
+{
+ "running": false,
+ "started": true,
+ "dryRun": false,
+ "stopped": false,
+ "exitCode": 1,
+ "error": "Gates still fail after 1 Copilot attempt",
+ "smartAppControl": false,
+ "events": [
+  {
+   "type": "step",
+   "at": "2026-12-28T10:00:00.000Z",
+   "step": "check_pc",
+   "status": "start"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:00:00.000Z",
+   "step": "check_pc",
+   "status": "ok",
+   "detail": "ARM64, NVIDIA GPU, 128 GB memory, 212 GB free."
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:00:00.000Z",
+   "step": "files",
+   "status": "ok"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:01:00.000Z",
+   "step": "start_router",
+   "status": "start"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:01:00.000Z",
+   "step": "start_router",
+   "status": "ok",
+   "detail": "The router answers."
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:01:00.000Z",
+   "step": "run_gates",
+   "status": "start"
+  },
+  {
+   "type": "gates",
+   "at": "2026-12-28T10:09:00.000Z",
+   "report": {
+    "recipe": "inkling-2-mini-fast",
+    "startedAt": "2026-12-29T11:30:00.000Z",
+    "finishedAt": "2026-12-29T11:41:37.000Z",
+    "pass": false,
+    "gates": [
+     {
+      "id": "files",
+      "status": "pass",
+      "measured": {
+       "files": 9
+      },
+      "threshold": {
+       "files": 9
+      },
+      "detail": "All 9 files are on this PC.",
+      "durationMs": 280
+     },
+     {
+      "id": "router",
+      "status": "pass",
+      "measured": {
+       "up": true
+      },
+      "threshold": {
+       "up": true
+      },
+      "detail": "The router answers on port 9930.",
+      "durationMs": 390
+     },
+     {
+      "id": "load",
+      "status": "fail",
+      "measured": {
+       "seconds": 180
+      },
+      "threshold": {
+       "seconds": 120
+      },
+      "detail": "The model did not load within 120 s. The router log says the engine ran out of memory; close other apps and try again.",
+      "durationMs": 120000
+     },
+     {
+      "id": "chat",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "prompt-cache",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "speed",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "quality",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "long-answer",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "copilot",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     }
+    ]
+   }
+  },
+  {
+   "type": "agent",
+   "at": "2026-12-28T10:09:00.000Z",
+   "attempt": 1,
+   "status": "start"
+  },
+  {
+   "type": "agent",
+   "at": "2026-12-28T10:21:00.000Z",
+   "attempt": 1,
+   "status": "done",
+   "summary": "Lowered the batch size, restarted the router and measured again: the model loads now.",
+   "toolCalls": 7
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:30:00.000Z",
+   "step": "run_gates",
+   "status": "fail",
+   "detail": "Load failed."
+  },
+  {
+   "type": "gates",
+   "at": "2026-12-28T10:40:00.000Z",
+   "report": {
+    "recipe": "inkling-2-mini-fast",
+    "startedAt": "2026-12-29T11:30:00.000Z",
+    "finishedAt": "2026-12-29T11:41:37.000Z",
+    "pass": false,
+    "gates": [
+     {
+      "id": "files",
+      "status": "pass",
+      "measured": {
+       "files": 9
+      },
+      "threshold": {
+       "files": 9
+      },
+      "detail": "All 9 files are on this PC.",
+      "durationMs": 280
+     },
+     {
+      "id": "router",
+      "status": "pass",
+      "measured": {
+       "up": true
+      },
+      "threshold": {
+       "up": true
+      },
+      "detail": "The router answers on port 9930.",
+      "durationMs": 390
+     },
+     {
+      "id": "load",
+      "status": "fail",
+      "measured": {
+       "seconds": 180
+      },
+      "threshold": {
+       "seconds": 120
+      },
+      "detail": "The model did not load within 120 s. The router log says the engine ran out of memory; close other apps and try again.",
+      "durationMs": 120000
+     },
+     {
+      "id": "chat",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "prompt-cache",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "speed",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "quality",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "long-answer",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "copilot",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     }
+    ]
+   }
+  },
+  {
+   "type": "rollback",
+   "at": "2026-12-28T10:41:00.000Z",
+   "reverted": 2
+  },
+  {
+   "type": "done",
+   "at": "2026-12-28T10:42:00.000Z",
+   "pass": false,
+   "summary": "Gates still fail after 1 Copilot attempt",
+   "report": {
+    "recipe": "inkling-2-mini-fast",
+    "startedAt": "2026-12-29T11:30:00.000Z",
+    "finishedAt": "2026-12-29T11:41:37.000Z",
+    "pass": false,
+    "gates": [
+     {
+      "id": "files",
+      "status": "pass",
+      "measured": {
+       "files": 9
+      },
+      "threshold": {
+       "files": 9
+      },
+      "detail": "All 9 files are on this PC.",
+      "durationMs": 280
+     },
+     {
+      "id": "router",
+      "status": "pass",
+      "measured": {
+       "up": true
+      },
+      "threshold": {
+       "up": true
+      },
+      "detail": "The router answers on port 9930.",
+      "durationMs": 390
+     },
+     {
+      "id": "load",
+      "status": "fail",
+      "measured": {
+       "seconds": 180
+      },
+      "threshold": {
+       "seconds": 120
+      },
+      "detail": "The model did not load within 120 s. The router log says the engine ran out of memory; close other apps and try again.",
+      "durationMs": 120000
+     },
+     {
+      "id": "chat",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "prompt-cache",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "speed",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "quality",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "long-answer",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     },
+     {
+      "id": "copilot",
+      "status": "skip",
+      "measured": {},
+      "threshold": {},
+      "detail": "Skipped because Load failed.",
+      "durationMs": 0
+     }
+    ]
+   }
+  }
+ ],
+ "log": [
+  "line 0: the router answered",
+  "line 1: the router answered",
+  "line 2: the router answered",
+  "line 3: the router answered",
+  "line 4: the router answered",
+  "line 5: the router answered",
+  "line 6: the router answered",
+  "line 7: the router answered",
+  "line 8: the router answered",
+  "line 9: the router answered",
+  "line 10: the router answered",
+  "line 11: the router answered",
+  "line 12: the router answered",
+  "line 13: the router answered",
+  "line 14: the router answered",
+  "line 15: the router answered",
+  "line 16: the router answered",
+  "line 17: the router answered",
+  "line 18: the router answered",
+  "line 19: the router answered",
+  "line 20: the router answered",
+  "line 21: the router answered",
+  "line 22: the router answered",
+  "line 23: the router answered",
+  "line 24: the router answered",
+  "line 25: the router answered",
+  "line 26: the router answered",
+  "line 27: the router answered",
+  "line 28: the router answered",
+  "line 29: the router answered",
+  "line 30: the router answered",
+  "line 31: the router answered",
+  "line 32: the router answered",
+  "line 33: the router answered",
+  "line 34: the router answered",
+  "line 35: the router answered",
+  "line 36: the router answered",
+  "line 37: the router answered",
+  "line 38: the router answered",
+  "line 39: the router answered",
+  "line 40: the router answered",
+  "line 41: the router answered",
+  "line 42: the router answered",
+  "line 43: the router answered",
+  "line 44: the router answered",
+  "line 45: the router answered",
+  "line 46: the router answered",
+  "line 47: the router answered",
+  "line 48: the router answered",
+  "line 49: the router answered",
+  "line 50: the router answered",
+  "line 51: the router answered",
+  "line 52: the router answered",
+  "line 53: the router answered",
+  "line 54: the router answered",
+  "line 55: the router answered",
+  "line 56: the router answered",
+  "line 57: the router answered",
+  "line 58: the router answered",
+  "line 59: the router answered"
+ ],
+ "seq": 9
+}

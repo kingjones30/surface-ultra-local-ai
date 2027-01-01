@@ -1,0 +1,21 @@
+# Larger and smaller with the keyboard; the sidebar folds when its names have no room.
+wait Skip 20
+click Skip
+size 1190 786
+shot .build/try/zoom-1.png
+key ctrl+plus
+key ctrl+plus
+key ctrl+plus
+sleep 400
+shot .build/try/zoom-150.png
+audit
+click Models
+sleep 300
+shot .build/try/zoom-models.png
+key ctrl+0
+sleep 300
+wait Voice
+key ctrl+k
+wait ~Search
+key escape
+audit

@@ -1,0 +1,3 @@
+// The installer: the same as the remover, with the files of the app inside (.build/payload.zip, tools/pack.mjs).
+#define SU_PAYLOAD "payload.zip"
+#include "setup.rc"

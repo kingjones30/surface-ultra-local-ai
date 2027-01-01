@@ -1,0 +1,16 @@
+wait Skip 20
+click Skip
+wait Home
+tree
+audit
+open Finish setup
+click Check this PC
+wait Windows on Arm64: Yes 8
+shot .try/check.png
+audit
+open Finish setup
+click AI engine
+click Other ways to get the engine (advanced)
+wait Build it myself
+shot .try/engine.png
+audit

@@ -9,8 +9,10 @@ import {
   exportChatMarkdown,
   exportFileName,
   listChats,
+  openChat,
   readChat,
   renameChat,
+  saveChat,
   summaryMatches,
   toSummary,
   writeChat,
@@ -120,6 +122,33 @@ describe('chat store', () => {
     expect(readChat(fsMem, ID)).toBeNull();
     expect(deleteChat(fsMem, ID)).toBe(false);
     expect(listChats(fsMem).chats).toEqual([]);
+  });
+
+  it('keeps what the native app wrote into a chat that is open here', () => {
+    const fsMem = memoryFs();
+    const count = () => listChats(fsMem).chats.length;
+    const add = (chat: ChatRecord, id: string, content: string): ChatRecord => ({ ...chat, messages: [...chat.messages, message({ id, role: 'user', content })] });
+    const copy = '44444444-4444-4444-8444-444444444444';
+    saveChat(fsMem, sample());
+    const open = openChat(fsMem, ID)!;
+    const mine = add(open, '77777777-7777-4777-8777-777777777777', 'written here');
+    saveChat(fsMem, mine);
+    expect(count()).toBe(1);
+
+    writeChat(fsMem, add(open, '88888888-8888-4888-8888-888888888888', 'written in the other app'));
+    listChats(fsMem); // the list reads the file too, but the chat on the screen is still the old one
+    const more = add(mine, '99999999-9999-4999-8999-999999999999', 'written here again');
+    saveChat(fsMem, more, () => copy);
+    expect(count()).toBe(2);
+    expect(readChat(fsMem, ID)?.messages).toEqual(more.messages);
+    expect(readChat(fsMem, copy)?.title).toBe('New chat (from the other app)');
+    expect(readChat(fsMem, copy)?.messages.at(-1)?.content).toBe('written in the other app');
+
+    saveChat(fsMem, open); // messages that were removed here do not come back as a chat
+    expect(count()).toBe(2);
+    writeChat(fsMem, add(open, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'new there'));
+    saveChat(fsMem, add(openChat(fsMem, ID)!, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'goes on here'));
+    expect(count()).toBe(2);
   });
 
   it('refuses a blank name and keeps an unreadable file out of the list', () => {

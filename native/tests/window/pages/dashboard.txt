@@ -1,0 +1,17 @@
+# The Dashboard against the fake router (tests/window/fake_router.py): two models, one of them loaded and unloaded.
+wait Skip 20
+click Skip
+size 1190 786
+click System
+click Dashboard
+wait Downloaded models
+wait ~Running 20
+wait ~Port 9991
+wait ~Health 20
+shot .build/try/dashboard-1190.png
+tree
+audit
+size 940 640
+sleep 400
+shot .build/try/dashboard-940.png
+audit

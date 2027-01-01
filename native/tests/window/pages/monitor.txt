@@ -1,0 +1,15 @@
+# Monitor: live readings. Sampling is read-only. After the first sample (or its error) every tile is there.
+wait Skip 20
+click Skip
+wait Home
+click System
+wait Monitor
+click Monitor
+wait Utilization
+wait Last 5 minutes 60
+sleep 24000
+size 1190 786
+shot .build/try/monitor-1190.png
+size 940 640
+shot .build/try/monitor-940.png
+audit

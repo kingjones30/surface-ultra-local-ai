@@ -45,6 +45,38 @@ jobs:
           npx --no-install electron-builder --win nsis --arm64 --config electron-builder.config.cjs --publish never
           if (-not (Test-Path 'dist/win-arm64-unpacked/resources/repo/builder/dist/cli.js')) { throw 'Copilot Build Mode was not packaged' }
 
+  native:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install CMake and Ninja (pinned wheels) and the packages of the page texts
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check --only-binary=:all: cmake==4.4.5 ninja==1.13.2
+          npm ci --prefix app
+      - name: Compile (warnings are errors) and test
+        shell: bash
+        working-directory: native
+        run: |
+          bash tools/check.sh
+          bash tools/test.sh
+      - name: Look into the finished installer (unsigned, no release)
+        shell: bash
+        working-directory: native
+        run: node tests/ship.mjs .build
+
   builder:
     runs-on: windows-11-arm
     timeout-minutes: 30

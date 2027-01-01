@@ -1,0 +1,81 @@
+# Chat page. needs a fresh data folder, and tests/window/fake_router.py listening
+# on 127.0.0.1:9991 first (the data folder's settings already point there):
+#   python tests/window/fake_router.py
+#   bash tools/drive.sh tests/window/pages/chat.txt ../../data
+# Export uses the save dialog, which this driver cannot press, so exporting is
+# proved by tests/core/library_test.cpp (chat:export) instead.
+wait Skip 8
+click Skip
+click Chat
+wait New chat 10
+wait Model 10
+size 1190 786
+shot .build/try/chat-wide.png
+pick Model = ~tiny-1
+set Write a message… = Say hello
+click Send
+wait Send 20
+wait ~Hello from the fake router 20
+wait ~Cache 4 of 5
+click Regenerate
+wait Send 20
+point Say hello
+click Rename
+set Rename = Drive chat
+key enter
+wait Drive chat 10
+set Search chats = zzz
+gone Drive chat 5
+set Search chats =
+wait Drive chat 5
+set Write a message… = [slow] take your time
+click Send
+wait Stop 10
+click Stop
+wait Send 10
+wait ~Stopped. 10
+click Edit
+set Edit = Say hello again
+click Save and resend
+wait Send 20
+wait ~Hello from the fake router 20
+set Write a message… = [boom] fail please
+click Send
+wait Send 20
+wait ~fake router failure 15
+set Write a message… = [cut] break off
+click Send
+wait Send 20
+wait ~stopped in the middle 15
+click New chat
+set Write a message… = Temp
+click Send
+wait Send 20
+point Temp
+click Delete
+wait Delete this chat? 5
+click Delete chat
+gone Temp 10
+wait Drive chat 10
+# three chats: each one opens, and what was written is still there after coming back
+click New chat
+value Model = ~tiny-1
+set Write a message… = Second talk
+click Send
+wait ~Hello from the fake router 20
+click New chat
+set Write a message… = Third talk
+click Send
+wait ~Hello from the fake router 20
+click Drive chat
+wait ~stopped in the middle 10
+click Second talk
+wait Second talk 5
+gone ~stopped in the middle 5
+click Third talk
+click Drive chat
+wait ~stopped in the middle 10
+shot .build/try/chat-after.png
+size 940 640
+shot .build/try/chat-small.png
+audit

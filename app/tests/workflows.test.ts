@@ -4,11 +4,12 @@ import * as path from 'path';
 import { parse } from 'yaml';
 
 const workflowsDir = path.resolve(__dirname, '../../.github/workflows');
-const releaseWorkflows = ['engine.yml', 'nightly.yml', 'weekly.yml'];
+const mayBeUnsigned = ['engine.yml', 'nightly.yml', 'weekly.yml'];
+const releaseWorkflows = [...mayBeUnsigned, 'native-beta.yml'];
 
 type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 type Job = { 'runs-on': string; permissions?: Record<string, string>; steps: Step[] };
-type Workflow = { name: string; permissions?: Record<string, string>; jobs: Record<string, Job> };
+type Workflow = { name: string; on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
 function load(file: string): { text: string; doc: Workflow } {
   const text = fs.readFileSync(path.join(workflowsDir, file), 'utf8');
@@ -18,8 +19,8 @@ function load(file: string): { text: string; doc: Workflow } {
 describe('GitHub Actions workflows', () => {
   const files = fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml')).sort();
 
-  it('ships the six expected workflows', () => {
-    expect(files).toEqual(['ci.yml', 'codeql.yml', 'engine.yml', 'nightly.yml', 'recipe-files.yml', 'weekly.yml']);
+  it('ships the seven expected workflows', () => {
+    expect(files).toEqual(['ci.yml', 'codeql.yml', 'engine.yml', 'native-beta.yml', 'nightly.yml', 'recipe-files.yml', 'weekly.yml']);
   });
 
   it('recipe-files.yml: the check job is read-only, only the commit job can write and it runs no project code', () => {
@@ -131,6 +132,13 @@ describe('GitHub Actions workflows', () => {
   });
 
   it('says so in the release notes when a build is unsigned', () => {
-    for (const file of releaseWorkflows) expect(load(file).text).toContain('unsigned build: Windows may warn');
+    for (const file of mayBeUnsigned) expect(load(file).text).toContain('unsigned build: Windows may warn');
+  });
+
+  it('native-beta.yml: is started by hand, never becomes the latest release and stops without the signing settings', () => {
+    const { text, doc } = load('native-beta.yml');
+    expect(Object.keys(doc.on)).toEqual(['workflow_dispatch']);
+    expect(text).toContain('--prerelease --latest=false');
+    expect(text).not.toContain('unsigned build');
   });
 });

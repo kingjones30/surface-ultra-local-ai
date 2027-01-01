@@ -1,0 +1,16 @@
+# Doctor: checking reads only (Run checks is allowed). Fixes and fingerprinting are not pressed.
+wait Skip 20
+click Skip
+wait Home
+click System
+wait Doctor
+click Doctor
+wait Run checks
+wait ~Windows on Arm64
+click Run checks
+wait ~Last report 45
+size 1190 786
+shot .build/try/doctor-1190.png
+size 940 640
+shot .build/try/doctor-940.png
+audit

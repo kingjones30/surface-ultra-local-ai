@@ -1,0 +1,6 @@
+out/
+.deps/
+.build/
+.run/
+.release/
+.try/

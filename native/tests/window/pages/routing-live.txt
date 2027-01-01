@@ -1,0 +1,16 @@
+# The Router page while the Auto model's server runs (tests/window/fake_auto.py): what is loaded, the room and the answers.
+wait Skip 20
+click Skip
+size 1190 1000
+click Router
+wait Loaded now 20
+wait tiny-1
+wait Second engine
+wait some/model-1
+point tiny-2
+shot .build/try/routing-live-1.png
+audit
+focus Type a question the way you would ask it
+sleep 400
+shot .build/try/routing-live-2.png
+audit

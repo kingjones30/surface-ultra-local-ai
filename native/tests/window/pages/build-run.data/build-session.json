@@ -1,0 +1,360 @@
+{
+ "running": false,
+ "started": true,
+ "dryRun": false,
+ "stopped": false,
+ "exitCode": 0,
+ "error": null,
+ "smartAppControl": false,
+ "events": [
+  {
+   "type": "step",
+   "at": "2026-12-28T10:00:00.000Z",
+   "step": "check_pc",
+   "status": "start"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:00:00.000Z",
+   "step": "check_pc",
+   "status": "ok",
+   "detail": "ARM64, NVIDIA GPU, 128 GB memory, 212 GB free."
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:00:00.000Z",
+   "step": "files",
+   "status": "ok"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:01:00.000Z",
+   "step": "start_router",
+   "status": "start"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:01:00.000Z",
+   "step": "start_router",
+   "status": "ok",
+   "detail": "The router answers."
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:01:00.000Z",
+   "step": "run_gates",
+   "status": "start"
+  },
+  {
+   "type": "step",
+   "at": "2026-12-28T10:30:00.000Z",
+   "step": "run_gates",
+   "status": "ok"
+  },
+  {
+   "type": "gates",
+   "at": "2026-12-28T10:40:00.000Z",
+   "report": {
+    "recipe": "qwen3.8-27b-fast",
+    "startedAt": "2026-12-28T10:00:00.000Z",
+    "finishedAt": "2026-12-28T10:42:11.000Z",
+    "pass": true,
+    "gates": [
+     {
+      "id": "files",
+      "status": "pass",
+      "measured": {
+       "files": 14
+      },
+      "threshold": {
+       "files": 14
+      },
+      "detail": "All 14 files are on this PC.",
+      "durationMs": 320
+     },
+     {
+      "id": "router",
+      "status": "pass",
+      "measured": {
+       "up": true
+      },
+      "threshold": {
+       "up": true
+      },
+      "detail": "The router answers on port 9930.",
+      "durationMs": 410
+     },
+     {
+      "id": "load",
+      "status": "pass",
+      "measured": {
+       "seconds": 21
+      },
+      "threshold": {
+       "seconds": 120
+      },
+      "detail": "Loaded in 21 s.",
+      "durationMs": 21000
+     },
+     {
+      "id": "chat",
+      "status": "pass",
+      "measured": {
+       "answer": true
+      },
+      "threshold": {
+       "answer": true
+      },
+      "detail": "The model answered the check question.",
+      "durationMs": 8400
+     },
+     {
+      "id": "prompt-cache",
+      "status": "pass",
+      "measured": {
+       "reuse": 0.98
+      },
+      "threshold": {
+       "reuse": 0.5
+      },
+      "detail": "",
+      "durationMs": 12000
+     },
+     {
+      "id": "speed",
+      "status": "warn",
+      "measured": {
+       "tok/s": 38.2
+      },
+      "threshold": {
+       "tok/s": 42
+      },
+      "detail": "38.2 tok/s is below the 42 tok/s target. Other apps running at the same time, or running on battery, can slow it down.",
+      "durationMs": 60000
+     },
+     {
+      "id": "quality",
+      "status": "pass",
+      "measured": {
+       "score": "11 of 12"
+      },
+      "threshold": {
+       "score": "10 of 12"
+      },
+      "detail": "",
+      "durationMs": 90000
+     },
+     {
+      "id": "long-answer",
+      "status": "pass",
+      "measured": {
+       "kept": true
+      },
+      "threshold": {
+       "kept": true
+      },
+      "detail": "",
+      "durationMs": 45000
+     },
+     {
+      "id": "copilot",
+      "status": "pass",
+      "measured": {
+       "registered": true
+      },
+      "threshold": {
+       "registered": true
+      },
+      "detail": "Added to Copilot as qwen3.8-27b-fast.",
+      "durationMs": 5200
+     }
+    ]
+   }
+  },
+  {
+   "type": "done",
+   "at": "2026-12-28T10:42:00.000Z",
+   "pass": true,
+   "summary": "Every check passed. Speed is below its target.",
+   "report": {
+    "recipe": "qwen3.8-27b-fast",
+    "startedAt": "2026-12-28T10:00:00.000Z",
+    "finishedAt": "2026-12-28T10:42:11.000Z",
+    "pass": true,
+    "gates": [
+     {
+      "id": "files",
+      "status": "pass",
+      "measured": {
+       "files": 14
+      },
+      "threshold": {
+       "files": 14
+      },
+      "detail": "All 14 files are on this PC.",
+      "durationMs": 320
+     },
+     {
+      "id": "router",
+      "status": "pass",
+      "measured": {
+       "up": true
+      },
+      "threshold": {
+       "up": true
+      },
+      "detail": "The router answers on port 9930.",
+      "durationMs": 410
+     },
+     {
+      "id": "load",
+      "status": "pass",
+      "measured": {
+       "seconds": 21
+      },
+      "threshold": {
+       "seconds": 120
+      },
+      "detail": "Loaded in 21 s.",
+      "durationMs": 21000
+     },
+     {
+      "id": "chat",
+      "status": "pass",
+      "measured": {
+       "answer": true
+      },
+      "threshold": {
+       "answer": true
+      },
+      "detail": "The model answered the check question.",
+      "durationMs": 8400
+     },
+     {
+      "id": "prompt-cache",
+      "status": "pass",
+      "measured": {
+       "reuse": 0.98
+      },
+      "threshold": {
+       "reuse": 0.5
+      },
+      "detail": "",
+      "durationMs": 12000
+     },
+     {
+      "id": "speed",
+      "status": "warn",
+      "measured": {
+       "tok/s": 38.2
+      },
+      "threshold": {
+       "tok/s": 42
+      },
+      "detail": "38.2 tok/s is below the 42 tok/s target. Other apps running at the same time, or running on battery, can slow it down.",
+      "durationMs": 60000
+     },
+     {
+      "id": "quality",
+      "status": "pass",
+      "measured": {
+       "score": "11 of 12"
+      },
+      "threshold": {
+       "score": "10 of 12"
+      },
+      "detail": "",
+      "durationMs": 90000
+     },
+     {
+      "id": "long-answer",
+      "status": "pass",
+      "measured": {
+       "kept": true
+      },
+      "threshold": {
+       "kept": true
+      },
+      "detail": "",
+      "durationMs": 45000
+     },
+     {
+      "id": "copilot",
+      "status": "pass",
+      "measured": {
+       "registered": true
+      },
+      "threshold": {
+       "registered": true
+      },
+      "detail": "Added to Copilot as qwen3.8-27b-fast.",
+      "durationMs": 5200
+     }
+    ]
+   }
+  }
+ ],
+ "log": [
+  "line 0: the router answered",
+  "line 1: the router answered",
+  "line 2: the router answered",
+  "line 3: the router answered",
+  "line 4: the router answered",
+  "line 5: the router answered",
+  "line 6: the router answered",
+  "line 7: the router answered",
+  "line 8: the router answered",
+  "line 9: the router answered",
+  "line 10: the router answered",
+  "line 11: the router answered",
+  "line 12: the router answered",
+  "line 13: the router answered",
+  "line 14: the router answered",
+  "line 15: the router answered",
+  "line 16: the router answered",
+  "line 17: the router answered",
+  "line 18: the router answered",
+  "line 19: the router answered",
+  "line 20: the router answered",
+  "line 21: the router answered",
+  "line 22: the router answered",
+  "line 23: the router answered",
+  "line 24: the router answered",
+  "line 25: the router answered",
+  "line 26: the router answered",
+  "line 27: the router answered",
+  "line 28: the router answered",
+  "line 29: the router answered",
+  "line 30: the router answered",
+  "line 31: the router answered",
+  "line 32: the router answered",
+  "line 33: the router answered",
+  "line 34: the router answered",
+  "line 35: the router answered",
+  "line 36: the router answered",
+  "line 37: the router answered",
+  "line 38: the router answered",
+  "line 39: the router answered",
+  "line 40: the router answered",
+  "line 41: the router answered",
+  "line 42: the router answered",
+  "line 43: the router answered",
+  "line 44: the router answered",
+  "line 45: the router answered",
+  "line 46: the router answered",
+  "line 47: the router answered",
+  "line 48: the router answered",
+  "line 49: the router answered",
+  "line 50: the router answered",
+  "line 51: the router answered",
+  "line 52: the router answered",
+  "line 53: the router answered",
+  "line 54: the router answered",
+  "line 55: the router answered",
+  "line 56: the router answered",
+  "line 57: the router answered",
+  "line 58: the router answered",
+  "line 59: the router answered"
+ ],
+ "seq": 9
+}

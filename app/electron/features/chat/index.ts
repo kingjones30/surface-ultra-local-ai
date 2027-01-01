@@ -5,7 +5,7 @@ import { sanitizeCompletion } from './body';
 import { nodeChatFs } from './files';
 import { errorText, isAbortError } from './http';
 import { fetchRouterModelList, postChatStream, streamFailure } from './proxy';
-import { chatsFolderName, deleteChat, exportChatMarkdown, exportFileName, isChatId, listChats, readChat, renameChat, writeChat } from './store';
+import { chatsFolderName, deleteChat, exportChatMarkdown, exportFileName, isChatId, listChats, openChat, readChat, renameChat, saveChat } from './store';
 
 const streams = new Map<string, AbortController>();
 
@@ -67,7 +67,7 @@ export function register(ipc: IpcMain, ctx: Host) {
 
   ipc.handle('chat:read', (_event, id: unknown) => {
     try {
-      const chat = readChat(storeOf(ctx), String(id ?? ''));
+      const chat = openChat(storeOf(ctx), String(id ?? ''));
       if (!chat) return { ok: false as const, error: 'That chat is not on this PC.' };
       return { ok: true as const, chat };
     } catch (error) {
@@ -77,7 +77,7 @@ export function register(ipc: IpcMain, ctx: Host) {
 
   ipc.handle('chat:write', (_event, chat: unknown) => {
     try {
-      return { ok: true as const, chat: writeChat(storeOf(ctx), chat) };
+      return { ok: true as const, chat: saveChat(storeOf(ctx), chat) };
     } catch (error) {
       return { ok: false as const, error: errorText(error) };
     }

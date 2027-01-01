@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"run_gates","arguments":{"recipe":"tiny","gates":["speed","chat"]}}}

@@ -1,0 +1,7 @@
+# Reopening finds the saved chat again. Run chat.txt first in the same folder:
+#   bash tools/drive.sh tests/window/pages/chat_reopen.txt ../../data
+wait Skip 8
+click Skip
+click Chat
+wait Drive chat 10
+audit

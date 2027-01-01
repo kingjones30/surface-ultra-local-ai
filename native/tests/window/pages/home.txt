@@ -1,0 +1,15 @@
+# Home: what runs, what is loaded, and starting with Windows (the shortcut goes into the test's own folder).
+wait Skip 8
+click Skip
+size 1280 900
+wait ~Running 8
+audit
+wait Start with Windows 5
+value Start with Windows = off
+click Start with Windows
+sleep 800
+value Start with Windows = on
+audit
+size 760 900
+audit
+shot .try/home.png

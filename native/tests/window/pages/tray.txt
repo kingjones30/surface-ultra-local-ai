@@ -1,0 +1,48 @@
+# The panel beside the clock (app/glimpse.cpp), against a router of its own that is only played: port 9992, see pages.sh.
+wait Skip 20
+click Skip
+wait ~Running 20
+tray
+wait Super Ultra models 5
+wait Port 9992 10
+wait ~Graphics memory 10
+wait Unload Gemma 4 E4B fast 10
+sleep 600
+shot .build/try/tray-1.png
+audit
+click Swap to Gemma 4 12B fast
+wait Unload Gemma 4 12B fast 20
+gone Unload Gemma 4 E4B fast 10
+wait Swap to Gemma 4 E4B fast 10
+shot .build/try/tray-2.png
+audit
+click Put Gemma 4 E4B fast on ice
+wait Take Gemma 4 E4B fast off the ice 10
+gone Swap to Gemma 4 E4B fast 10
+shot .build/try/tray-3.png
+click Take Gemma 4 E4B fast off the ice
+wait Swap to Gemma 4 E4B fast 10
+click Keep Gemma 4 12B fast always on
+wait Do not keep Gemma 4 12B fast loaded 10
+click Do not keep Gemma 4 12B fast loaded
+wait Keep Gemma 4 12B fast always on 10
+click Unload Gemma 4 12B fast
+wait ~Nothing is loaded 10
+key escape
+window
+sleep 400
+tray
+wait ~Load Gemma 4 E4B 10
+click Skins
+sleep 600
+window
+wait Black and red 10
+click Black and red
+sleep 400
+tray
+sleep 900
+shot .build/try/tray-4.png
+click Open Super Ultra
+sleep 500
+window
+click Dark

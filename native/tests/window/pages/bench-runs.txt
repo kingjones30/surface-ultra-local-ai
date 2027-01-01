@@ -1,0 +1,22 @@
+# Bench Lab with four finished runs in its folder: one with a failed part, one stopped, one of a recipe that is gone.
+wait Skip 20
+click Skip
+wait Home
+click Build
+click Benchmark Lab
+wait Run benchmark
+wait request failed
+wait Stopped before the benchmark finished.
+wait a-model-that-is-gone
+wait ~67%
+size 1190 1400
+shot .build/try/bench-runs-1190.png
+pick This PC and the documented speed = Long prompt
+key end
+sleep 400
+shot .build/try/bench-runs-end.png
+size 940 640
+sleep 300
+shot .build/try/bench-runs-940.png
+tree
+audit

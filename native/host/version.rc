@@ -1,0 +1,24 @@
+// What Windows shows about each of the app's programs. The updater compares ProductVersion (core/updates.cpp).
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION SU_VERSION_NUMBERS
+PRODUCTVERSION SU_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "King Jones"
+      VALUE "FileDescription", SU_WHAT
+      VALUE "ProductName", "Super Ultra"
+      VALUE "FileVersion", SU_VERSION
+      VALUE "ProductVersion", SU_VERSION
+      VALUE "LegalCopyright", "King Jones. MIT licence."
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -1,0 +1,16 @@
+# Bench Lab: list, standards and status are read-only. Run, Stop and the exports are not pressed.
+wait Skip 20
+click Skip
+wait Home
+click Build
+wait Benchmark Lab
+click Benchmark Lab
+wait Run benchmark
+wait No runs on this PC yet.
+pick This PC and the documented speed = Code edit
+pick This PC and the documented speed = Prose
+size 1190 786
+shot .build/try/bench-1190.png
+size 940 640
+shot .build/try/bench-940.png
+audit

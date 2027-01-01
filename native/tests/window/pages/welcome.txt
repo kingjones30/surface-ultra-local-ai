@@ -1,0 +1,32 @@
+# Get started: the five paths, each path's content, then back. Starts with the first-run tour.
+wait Skip 20
+click Skip
+open Finish setup
+click Get started
+wait How would you like to set up?
+size 1190 786
+tree
+audit
+click Choose Use a local model instead of Copilot
+focus Continue
+click Continue
+wait Also use your models in Hermes Agent?
+click All options
+wait How would you like to set up?
+click Choose Guided, step by step
+focus Continue
+click Continue
+wait Guided setup
+click All options
+click Choose Manual, in PowerShell
+focus Continue
+click Continue
+wait Manual setup in PowerShell
+focus ~Copy: .\scripts\Setup.ps1
+click ~Copy: .\scripts\Setup.ps1
+sleep 800
+shot .build/try/welcome-1190.png
+size 940 640
+sleep 400
+shot .build/try/welcome-940.png
+audit

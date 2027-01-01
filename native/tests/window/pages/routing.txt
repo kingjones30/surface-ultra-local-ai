@@ -1,0 +1,58 @@
+# The Router page: models kept ready, outside models with their keys, and the rules. No key is saved and nothing is sent:
+# the only address is this PC's own.
+wait Skip 20
+click Skip
+size 1190 786
+click Router
+wait Models kept ready 20
+wait Outside models
+wait What may leave this PC
+shot .build/try/routing-1190.png
+click Super Ultra decides
+wait Not saved yet
+pick At most this many = 4
+pick Memory to leave free = Set it myself
+set GB = 1
+set GB = 12
+click Load the usual models when the router starts
+wait Caution
+shot .build/try/routing-auto.png
+audit
+click Undo changes
+gone Not saved yet
+click Outside models
+pick Add a provider = Another one…
+set A short name = my-server
+set Address = http://127.0.0.1:1/v1
+click Add
+wait my-server
+set my-server: Key = not-a-real-key
+value my-server: Key = ••••••••••••••
+set my-server: Or type its exact name = some/model-1
+click Add some/model-1
+wait some/model-1
+set some/model-1: Price in = 0.5
+set some/model-1: Price out = 2
+shot .build/try/routing-provider.png
+audit
+click Its models run on this PC
+gone some/model-1: Price in
+click Remove some/model-1
+gone some/model-1
+click Remove provider my-server
+gone my-server
+pick Add a provider = OpenRouter
+click Add
+wait No key yet
+click Hard thinking
+set Dollars a day = 2.5
+set Never list = Project Falcon
+wait Save first: this uses the saved rules.
+key end
+sleep 300
+shot .build/try/routing-rules.png
+audit
+size 940 640
+sleep 300
+shot .build/try/routing-940.png
+audit

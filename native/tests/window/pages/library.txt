@@ -1,0 +1,18 @@
+# Library page: stats, files, your recipes, the import form.
+wait Skip 20
+click Skip
+wait Home
+click System
+wait Library
+click Library
+wait Import a model
+click Import a model
+wait Import your own model
+set Name = my model
+click Save recipe
+tree
+size 1190 786
+shot .build/try/library-1190.png
+size 940 640
+shot .build/try/library-940.png
+audit

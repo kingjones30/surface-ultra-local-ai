@@ -1,0 +1,47 @@
+wait Skip 8
+click Skip
+size 1280 900
+click System
+click Settings
+wait Models folder
+value Router port = 9991
+set Router port = 99999999
+click Save settings
+wait ~port 5
+shot .try/settings-port.png
+set Router port = 9991
+click Save settings
+wait Saved. 5
+audit
+click Skins
+wait Black and red
+shot .try/skins.png
+click Light
+sleep 200
+shot .try/settings-light.png
+click Black and red
+sleep 200
+shot .try/skins-black-red.png
+audit
+click Change these colours
+wait Your own colours
+value Colour as a number, such as #E3202C = #E3202C
+audit
+focus Main colour: hue
+key right
+sleep 200
+set Colour as a number, such as #E3202C = nothing
+wait ~That is not a colour 3
+set Colour as a number, such as #E3202C = 22C55E
+sleep 200
+click Background
+sleep 100
+click Take #FFFFFF
+sleep 300
+shot .try/skins-own.png
+click Dark
+click Updates
+wait ~Current version: 5
+wait ~beta of the native app 5
+shot .try/settings-updates.png
+audit

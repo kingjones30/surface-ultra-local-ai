@@ -1,0 +1,15 @@
+# Ask your documents: services state, collections, files, asking.
+# The docs:* calls are not in the core yet, so Create answers with its error text.
+wait Skip 20
+click Skip
+wait Home
+click Ask your documents
+wait New collection
+set Name = test collection
+click Create
+tree
+size 1190 786
+shot .build/try/docs-1190.png
+size 940 640
+shot .build/try/docs-940.png
+audit
