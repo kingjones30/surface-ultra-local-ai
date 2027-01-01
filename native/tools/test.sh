@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.." || exit 1
 bin=${1:-.build}; out=$(mktemp -d); failed=0
 part() {
   local name=$1; shift
-  timeout ${PART_MAX:-900} "$@" > "$out/$name.txt" 2>&1; local r=$?
-  [ $r != 124 ] || echo "FAIL it did not end in ${PART_MAX:-900} s" >> "$out/$name.txt"
+  timeout ${PART_MAX:-1500} "$@" > "$out/$name.txt" 2>&1; local r=$?
+  [ $r != 124 ] || echo "FAIL it did not end in ${PART_MAX:-1500} s" >> "$out/$name.txt"
   [ $r = 0 ] || echo "$name" >> "$out/failed"
 }
 part core bash tools/test-core.sh "$bin" &

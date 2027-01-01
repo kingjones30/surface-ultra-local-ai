@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# All sections of the core's tests side by side, as many at once as the PC has processors, each at most a minute (four on
-# a small PC). tools/test-core.sh [folder with the programs]
+# All sections of the core's tests side by side, as many at once as the PC has processors, each at most a minute
+# (fifteen on a small PC, where one start of PowerShell can take ten seconds). tools/test-core.sh [folder with the programs]
 cd "$(dirname "$0")/.." || exit 1
 bin=${1:-.build}; work=$(cygpath -m "$(mktemp -d)")
-cores=$(nproc); most=$((cores < 4 ? 4 : cores)); limit=$((cores < 8 ? 240 : 60))
+cores=$(nproc); most=$((cores < 4 ? 4 : cores)); limit=$((cores < 8 ? 900 : 60))
 node tests/core/archive_cases.mjs "$work/cases" "$bin/fake_engine.exe" && cp "$bin/fake_engine.exe" "$work/engine.exe"
 one() {
   local r; timeout $limit "$bin/$1.exe" "$work/$2" $3 > "$work/$2.txt" 2>&1; r=$?
