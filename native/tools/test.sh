@@ -17,6 +17,7 @@ part guard "$bin/guard_test.exe" "$bin/SuperUltra.exe" &
 part parity node tests/parity.mjs &
 part layers node tests/layers.mjs &
 part wiring node tests/wiring.mjs &
+part signing pwsh -NoProfile -NonInteractive -File tests/signing.ps1 &
 wait
 for f in "$out"/*.txt; do
   name=$(basename "$f" .txt)
