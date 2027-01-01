@@ -68,7 +68,7 @@ function Add-Signature([string[]]$Files) {
     try {
         foreach ($name in $login.Keys) { [Environment]::SetEnvironmentVariable($name, $login[$name]) }
         Invoke-TrustedSigning -Endpoint $signing[0] -CodeSigningAccountName $signing[1] -CertificateProfileName $signing[2] `
-            -Files $Files -FileDigest SHA256 -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256
+            -Files ($Files -join ',') -FileDigest SHA256 -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256
     } finally {
         foreach ($name in $login.Keys) { [Environment]::SetEnvironmentVariable($name, $null) }
     }
