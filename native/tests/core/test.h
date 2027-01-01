@@ -22,6 +22,7 @@ inline int good = 0, bad = 0;
 inline void check(bool ok, const std::string& what) {
   if (ok) {
     good++;
+    printf("ok %s\n", what.substr(0, what.find('\n')).c_str());  // so a test that hangs says how far it came
     return;
   }
   bad++;

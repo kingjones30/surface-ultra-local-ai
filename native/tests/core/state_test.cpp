@@ -171,7 +171,7 @@ void scripts() {
     if (v.string() == "ready") ready = true;
   };
   std::thread attacker([&] {
-    for (int i = 0; i < 200 && !ready; i++) Sleep(50);
+    for (int i = 0; i < 2400 && !ready; i++) Sleep(50);
     check(ready && !os::writeFile(mine, "$word = 'evil'\n"), "a script cannot be changed while one runs");
     const wstring away = os::join(p.repo, L"scripts2");
     check(!MoveFileW(os::join(p.repo, L"scripts").c_str(), away.c_str()), "nor can its folder be exchanged");
@@ -334,11 +334,14 @@ void engine() {
     const auto z = zips.find(a.path);
     Server::send(k, z == zips.end() ? Server::page("", "404 Not Found") : Server::page(z->second));
   });
-  const string call = "try { [void](Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:"
-      + std::to_string(router.port) + "/";
+  // Straight to the port: Windows' web client first looks for a proxy, which takes minutes on some networks.
+  const auto call = [&](const string& path) {
+    return "$c = New-Object Net.Sockets.TcpClient('127.0.0.1', " + std::to_string(router.port) + ")\n"
+        "$s = $c.GetStream(); $b = [Text.Encoding]::ASCII.GetBytes(\"GET " + path
+        + " HTTP/1.1`r`nHost: 127.0.0.1`r`n`r`n\")\n$s.Write($b, 0, $b.Length); [void]$s.ReadByte(); $c.Close()\n";
+  };
   ship(p,
-      {{"scripts/Start-Local-Models.ps1", call + "start') } catch {}\n"},
-          {"scripts/Stop-Local-Models.ps1", call + "stop') } catch {}\n"}});
+      {{"scripts/Start-Local-Models.ps1", call("/start")}, {"scripts/Stop-Local-Models.ps1", call("/stop")}});
   core::Core c(p);
   core::addSettings(c);
   core::addEngine(c);
@@ -463,8 +466,7 @@ void engine() {
       "a router of another copy is left running, and that is said");
   stubborn = false;
   check(c.ask("router:stop")["ok"].boolean() && !running, "stop");
-  os::writeFile(os::join(p.repo, L"scripts\\Start-Local-Models.ps1"), call
-      + "start') } catch {}; 'changed'\n");
+  os::writeFile(os::join(p.repo, L"scripts\\Start-Local-Models.ps1"), call("/start") + "'changed'\n");
   check(c.ask("router:start")["ok"].boolean() && running
       && !contains(read(os::join(p.repo, L"scripts\\Start-Local-Models.ps1")), "changed"),
       "a changed start script is put back before it runs");

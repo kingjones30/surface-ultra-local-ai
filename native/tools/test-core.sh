@@ -6,7 +6,8 @@ bin=${1:-.build}; work=$(cygpath -m "$(mktemp -d)")
 cores=$(nproc); most=$((cores < 4 ? 4 : cores)); limit=$((cores < 8 ? 240 : 60))
 node tests/core/archive_cases.mjs "$work/cases" "$bin/fake_engine.exe" && cp "$bin/fake_engine.exe" "$work/engine.exe"
 one() {
-  timeout $limit "$bin/$1.exe" "$work/$2" $3 > "$work/$2.txt" 2>&1 || echo "FAILED $2: exit code $? (124: longer than $limit s)" >> "$work/failed"
+  local r; timeout $limit "$bin/$1.exe" "$work/$2" $3 > "$work/$2.txt" 2>&1; r=$?
+  [ $r = 0 ] || echo "FAILED $2: exit code $r (124: longer than $limit s), last: $(grep '^ok ' "$work/$2.txt" | tail -1)" >> "$work/failed"
 }
 run() {  # program, name, section (the name when it is left out)
   while [ "$(jobs -rp | wc -l)" -ge $most ]; do wait -n; done
@@ -23,7 +24,7 @@ run library_test library
 run setup_test setup
 for s in files paths programs links values patterns net archive trust updates download; do run core_test $s; done
 for s in files filters protection letters lines drawings hostile; do run pdf_test pdf-$s $s; done
-wait; cat "$work"/*.txt
+wait; grep -hv "^ok " "$work"/*.txt
 for t in "$work"/*.txt; do grep -qE "[1-9][0-9]* (passed|checks)" "$t" || echo "FAILED $(basename "$t" .txt): it checked nothing" >> "$work/failed"; done
 [ ! -f "$work/failed" ]; r=$?
 [ $r = 0 ] || cat "$work/failed"

@@ -928,6 +928,9 @@ static void testCenterCalls() {
   // With no python on PATH the guarded change reports it, and the app is never touched.
   {
     const EnvGuard path(L"PATH", e.dir);  // an empty folder: no python, no uv
+    const EnvGuard user(L"USERPROFILE", e.dir);
+    os::makeFolders(e.dir + L"\\.copilot");
+    check(os::writeFile(e.dir + L"\\.copilot\\data.db", ""), "a played copilot database");
     const Json remove = e.c->ask("copilot-center:remove", {Json("p1")});
     check(!remove["ok"].boolean() && remove["error"].string().find("Python") != string::npos,
           "remove without python errors");
