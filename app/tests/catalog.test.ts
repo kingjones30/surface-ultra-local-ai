@@ -98,9 +98,9 @@ describe('catalog validator', () => {
     expect(isCatalogNewer(plain, reordered)).toBe(false);
   });
   it('parses GitHub repo URLs and builds the raw catalog URL', () => {
-    expect(parseGitHubRepo('https://github.com/KingJones/surface-ultra-local-ai')).toEqual({ owner: 'KingJones', repo: 'surface-ultra-local-ai' });
+    expect(parseGitHubRepo('https://github.com/KingJones/super-ultra')).toEqual({ owner: 'KingJones', repo: 'super-ultra' });
     expect(parseGitHubRepo('https://github.com/')).toBeNull();
-    expect(rawCatalogUrl('https://github.com/KingJones/surface-ultra-local-ai')).toBe('https://raw.githubusercontent.com/KingJones/surface-ultra-local-ai/main/recipes/catalog.json');
+    expect(rawCatalogUrl('https://github.com/KingJones/super-ultra')).toBe('https://raw.githubusercontent.com/KingJones/super-ultra/main/recipes/catalog.json');
   });
 
   it('accepts a measured builder record and nothing unmeasured', () => {

@@ -23,8 +23,8 @@ const newZip = packStoredZip([
   { name: 'ggml-cuda.dll', data: Buffer.from('dll bytes 2') },
   { name: 'mtmd.dll', data: Buffer.from('new dll') },
 ]);
-const OLD_URL_PATH = '/kingjones30/surface-ultra-local-ai/releases/download/engine-100-1/super-ultra-engine-win-arm64.zip';
-const NEW_URL_PATH = '/kingjones30/surface-ultra-local-ai/releases/download/engine-100-2/super-ultra-engine-win-arm64.zip';
+const OLD_URL_PATH = '/kingjones30/super-ultra/releases/download/engine-100-1/super-ultra-engine-win-arm64.zip';
+const NEW_URL_PATH = '/kingjones30/super-ultra/releases/download/engine-100-2/super-ultra-engine-win-arm64.zip';
 const sha = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
 
 let server: http.Server;
@@ -223,7 +223,7 @@ describe('updating an engine this app installed', () => {
   }
 
   it('reads the release tag from an engine release address', () => {
-    expect(engineTag('https://github.com/kingjones30/surface-ultra-local-ai/releases/download/engine-12974-4/super-ultra-engine-win-arm64.zip')).toBe('engine-12974-4');
+    expect(engineTag('https://github.com/kingjones30/super-ultra/releases/download/engine-12974-4/super-ultra-engine-win-arm64.zip')).toBe('engine-12974-4');
     expect(engineTag('https://github.com/o/r/releases/download/engine-12613/x.zip')).toBe('engine-12613');
     expect(engineTag('https://github.com/o/r/releases/download/v1.0.7/x.zip')).toBeNull();
     expect(engineTag('')).toBeNull();

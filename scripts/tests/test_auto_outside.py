@@ -274,6 +274,7 @@ class ThroughTheServer(unittest.TestCase):
         self.auto = auto.Auto(f"http://127.0.0.1:{self.near.server_address[1]}", [], self.root / "auto-model.json", self.root / "log.jsonl")
         self.auto.outside.keys = FakeKeys({"openai": (outside.origin_of(self.base), FAKE_KEY)})
         self.server = auto.serve(self.auto, 0)
+        self.server.daemon_threads = False  # closing waits for the last request, which still writes into the folder
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         tested = unittest.mock.patch.dict(auto.JUDGES, {"small": 2})
         tested.start()

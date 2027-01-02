@@ -87,7 +87,7 @@ Only what the main process loads ships in `app.asar`: `electron-updater`, `mammo
 
 ## Reporting a vulnerability
 
-Use GitHub private vulnerability reporting on [kingjones30/surface-ultra-local-ai](https://github.com/kingjones30/surface-ultra-local-ai/security/advisories/new). Please include the app version, what you expected, and a way to reproduce the issue. Give the maintainer time to ship a fix before publishing the details.
+Use GitHub private vulnerability reporting on [kingjones30/super-ultra](https://github.com/kingjones30/super-ultra/security/advisories/new). Please include the app version, what you expected, and a way to reproduce the issue. Give the maintainer time to ship a fix before publishing the details.
 
 ## Packaging
 

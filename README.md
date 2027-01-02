@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/codeql.yml/badge.svg"></a>
-  <a href="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/nightly.yml"><img alt="Nightly build" src="https://github.com/kingjones30/surface-ultra-local-ai/actions/workflows/nightly.yml/badge.svg"></a>
+  <a href="https://github.com/kingjones30/super-ultra/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kingjones30/super-ultra/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/kingjones30/super-ultra/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/kingjones30/super-ultra/actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="https://github.com/kingjones30/super-ultra/actions/workflows/nightly.yml"><img alt="Nightly build" src="https://github.com/kingjones30/super-ultra/actions/workflows/nightly.yml/badge.svg"></a>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <a href="docs/copilot.md"><b>Copilot wiring</b></a> ·
   <a href="docs/hermes.md"><b>Hermes Agent</b></a> ·
   <a href="docs/npu.md"><b>NPU</b></a> ·
-  <a href="https://github.com/kingjones30/surface-ultra-local-ai/releases/latest"><b>Download the app</b></a>
+  <a href="https://github.com/kingjones30/super-ultra/releases/latest"><b>Download the app</b></a>
 </p>
 
 **Super Ultra** runs capable chat, vision and speech models entirely on your Surface Laptop Ultra: no account, no uploads, and nothing leaves the PC unless you turn on [outside models](docs/outside-models.md). Measured on this machine, a code edit generates at up to 285.8 tok/s with a ready-made recipe (Gemma 4 26B-A4B with n-gram and MTP drafting), and prompts are read at up to 3,230 tok/s (Flint on the CUDA build). Every model is served through one local router that the GitHub Copilot app talks to like any other model provider.
@@ -25,9 +25,9 @@ Every speed and size below was measured on this hardware (RTX Spark N1X, driver 
 
 ## Install
 
-**[Download Super Ultra (Windows 11 on Arm64)](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest)**: the newest stable release. The download link for the installer is at the top of its notes.
+**[Download Super Ultra (Windows 11 on Arm64)](https://github.com/kingjones30/super-ultra/releases/latest)**: the newest stable release. The download link for the installer is at the top of its notes.
 
-Run the installer, then let the app set the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits your memory, and connects GitHub Copilot. You click one button per step, or let Copilot do the setup. If you would rather not sign in to anything, pick **Use a local model instead of Copilot**: one button downloads a builder model that fits the PC and does that work in Copilot's place, and can list your models in [Hermes Agent](docs/hermes.md) too. The nightly test builds are on [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases).
+Run the installer, then let the app set the PC up: it checks the PC, installs the essentials and the AI engine, downloads a model that fits your memory, and connects GitHub Copilot. You click one button per step, or let Copilot do the setup. If you would rather not sign in to anything, pick **Use a local model instead of Copilot**: one button downloads a builder model that fits the PC and does that work in Copilot's place, and can list your models in [Hermes Agent](docs/hermes.md) too. The nightly test builds are on [Releases](https://github.com/kingjones30/super-ultra/releases).
 
 The installer is signed: Windows shows **Myron Jones** as the publisher. While the signature is new, SmartScreen may still ask before the first run. If it does, check that the publisher is Myron Jones, then choose **More info** and **Run anyway**. If it shows no publisher or another one, do not run the file.
 
@@ -48,7 +48,7 @@ Super Ultra comes as two apps. They have the same pages and features, and they u
 | PDF, Word files and pictures from outside | Read inside the app | Read by a separate process that has no rights on your PC |
 | Skins | Dark and light | 17, and your own from a colour picker |
 | Models from the icon beside the clock | A menu | A small panel: what is running and how much memory is free, with swap, keep loaded, unload and ice on every model |
-| Get it | [Newest stable release](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest) | [Native beta](https://github.com/kingjones30/surface-ultra-local-ai/releases/tag/native-beta) |
+| Get it | [Newest stable release](https://github.com/kingjones30/super-ultra/releases/latest) | [Native beta](https://github.com/kingjones30/super-ultra/releases/tag/native-beta) |
 
 **Not sure? Take the standard app.** You can install the native one beside it at any time: nothing is downloaded twice, and removing one leaves the other alone. The memory it saves is small next to a model, which takes 7 GB and more. What you notice is how fast it opens and reacts.
 
@@ -103,7 +103,7 @@ The **Super Ultra** app does everything on this page with buttons: a setup wizar
   </tr>
 </table>
 
-[Download the app](https://github.com/kingjones30/surface-ultra-local-ai/releases/latest) (the newest stable release, Windows on Arm64). Every release and the nightly test builds are on the [Releases](https://github.com/kingjones30/surface-ultra-local-ai/releases) page. Installers from v1.0.11 on are signed (publisher: Myron Jones); each release's notes say whether that build is signed. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
+[Download the app](https://github.com/kingjones30/super-ultra/releases/latest) (the newest stable release, Windows on Arm64). Every release and the nightly test builds are on the [Releases](https://github.com/kingjones30/super-ultra/releases) page. Installers from v1.0.11 on are signed (publisher: Myron Jones); each release's notes say whether that build is signed. How builds are made, protected and updated: [docs/releases.md](docs/releases.md).
 
 ## How model swapping works
 
