@@ -43,7 +43,7 @@ describe('window policy', () => {
   });
 
   it('opens only allow-listed https addresses from the window', () => {
-    expect(externalOpenAllowed('https://github.com/kingjones30/surface-ultra-local-ai')).toBe(true);
+    expect(externalOpenAllowed('https://github.com/kingjones30/super-ultra')).toBe(true);
     expect(externalOpenAllowed('https://developer.nvidia.com/tensorrt/download')).toBe(true);
     expect(externalOpenAllowed('https://user:pass@github.com/x')).toBe(false);
     expect(externalOpenAllowed('http://github.com/x')).toBe(false);
@@ -130,7 +130,7 @@ describe('path jail', () => {
 describe('downloads and updates', () => {
   it('allows GitHub and Hugging Face, and the test loopback', () => {
     expect(downloadUrlAllowed('https://huggingface.co/org/repo/resolve/main/file.gguf')).toBe(true);
-    expect(downloadUrlAllowed('https://raw.githubusercontent.com/kingjones30/surface-ultra-local-ai/main/recipes/catalog.json')).toBe(true);
+    expect(downloadUrlAllowed('https://raw.githubusercontent.com/kingjones30/super-ultra/main/recipes/catalog.json')).toBe(true);
     expect(downloadUrlAllowed('http://127.0.0.1:9/file')).toBe(true);
     expect(downloadUrlAllowed('https://example.com/file')).toBe(false);
     expect(downloadUrlAllowed('file:///C:/Windows/win.ini')).toBe(false);
@@ -195,7 +195,7 @@ describe('hostile model text', () => {
     expect(html).toContain('&lt;script&gt;');
     expect(html).toContain('javascript:alert(1)');
     expect(html).toContain('file:///C:/Windows/win.ini');
-    const link = renderToStaticMarkup(<MarkdownView text="[docs](https://github.com/kingjones30/surface-ultra-local-ai)" />);
+    const link = renderToStaticMarkup(<MarkdownView text="[docs](https://github.com/kingjones30/super-ultra)" />);
     expect(link).not.toContain('<a ');
     expect(link).toContain('ext-link');
     expect(link).not.toContain('href=');

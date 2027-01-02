@@ -21,7 +21,12 @@ $brand.repoUrl = "https://github.com/$Repository"
 if ($EngineJson) {
   $engine = Get-Content -LiteralPath $EngineJson -Raw | ConvertFrom-Json
   $prefix = "https://github.com/$Repository/releases/download/engine-"
+  # Until 2027-01-02 this repository was called surface-ultra-local-ai, and the engine releases from before then still
+  # say so. They are the same releases, so their address gets the name of today.
   $url = [string]$engine.url
+  if ($Repository -ceq 'kingjones30/super-ultra') {
+    $url = $url -creplace '^https://github\.com/kingjones30/surface-ultra-local-ai/', "https://github.com/$Repository/"
+  }
   $sha = ([string]$engine.sha256).ToLowerInvariant()
   if (-not $url.StartsWith($prefix, [StringComparison]::Ordinal) -or $url -match '\s|\.\.|[?#]') {
     throw "engine.json url is not a release download of $Repository"

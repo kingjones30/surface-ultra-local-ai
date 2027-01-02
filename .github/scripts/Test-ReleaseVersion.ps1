@@ -77,26 +77,34 @@ try {
   $sha = 'a' * 64
 
   [IO.File]::WriteAllText($brandPath, $freshBrand)
-  & $brandScript -BrandPath $brandPath -Repository 'kingjones30/surface-ultra-local-ai'
+  & $brandScript -BrandPath $brandPath -Repository 'kingjones30/super-ultra'
   $b = Get-Content $brandPath -Raw | ConvertFrom-Json
-  Assert-Equal $b.repoUrl 'https://github.com/kingjones30/surface-ultra-local-ai' 'brand repoUrl is set'
+  Assert-Equal $b.repoUrl 'https://github.com/kingjones30/super-ultra' 'brand repoUrl is set'
   Assert-Equal $b.engineUrl '' 'no engine release leaves engineUrl empty'
 
-  [IO.File]::WriteAllText($engine, "{ `"url`": `"https://github.com/kingjones30/surface-ultra-local-ai/releases/download/engine-12613/super-ultra-engine-win-arm64.zip`", `"sha256`": `"$($sha.ToUpper())`" }")
-  & $brandScript -BrandPath $brandPath -Repository 'kingjones30/surface-ultra-local-ai' -EngineJson $engine
+  [IO.File]::WriteAllText($engine, "{ `"url`": `"https://github.com/kingjones30/super-ultra/releases/download/engine-12613/super-ultra-engine-win-arm64.zip`", `"sha256`": `"$($sha.ToUpper())`" }")
+  & $brandScript -BrandPath $brandPath -Repository 'kingjones30/super-ultra' -EngineJson $engine
   $b = Get-Content $brandPath -Raw | ConvertFrom-Json
   Assert-Equal $b.engineSha256 $sha 'engine sha256 is stored lower case'
   Assert-Equal ([IO.File]::ReadAllBytes($brandPath)[0] -ne 0xEF) $true 'brand.json is written without a BOM'
 
+  # The engine releases from before the repository was renamed.
+  $former = 'kingjones30/surface-ultra-local-ai/releases/download/engine-12974-4/super-ultra-engine-win-arm64.zip'
+  [IO.File]::WriteAllText($engine, "{ `"url`": `"https://github.com/$former`", `"sha256`": `"$sha`" }")
+  & $brandScript -BrandPath $brandPath -Repository 'kingjones30/super-ultra' -EngineJson $engine
+  $b = Get-Content $brandPath -Raw | ConvertFrom-Json
+  Assert-Equal $b.engineUrl 'https://github.com/kingjones30/super-ultra/releases/download/engine-12974-4/super-ultra-engine-win-arm64.zip' 'an engine release from before the rename gets the name of today'
+
   foreach ($case in @(
+      @{ name = 'engine url of a name that only starts like the former one is refused'; url = 'https://github.com/kingjones30/surface-ultra-local-ai-x/releases/download/engine-1/x.zip'; sha = $sha },
       @{ name = 'engine url from another repository is refused'; url = 'https://github.com/someone/else/releases/download/engine-1/x.zip'; sha = $sha },
-      @{ name = 'engine url over http is refused'; url = 'http://github.com/kingjones30/surface-ultra-local-ai/releases/download/engine-1/x.zip'; sha = $sha },
-      @{ name = 'engine url with .. is refused'; url = 'https://github.com/kingjones30/surface-ultra-local-ai/releases/download/engine-1/../../x.zip'; sha = $sha },
-      @{ name = 'engine sha256 that is not 64 hex is refused'; url = 'https://github.com/kingjones30/surface-ultra-local-ai/releases/download/engine-1/x.zip'; sha = 'abc' })) {
+      @{ name = 'engine url over http is refused'; url = 'http://github.com/kingjones30/super-ultra/releases/download/engine-1/x.zip'; sha = $sha },
+      @{ name = 'engine url with .. is refused'; url = 'https://github.com/kingjones30/super-ultra/releases/download/engine-1/../../x.zip'; sha = $sha },
+      @{ name = 'engine sha256 that is not 64 hex is refused'; url = 'https://github.com/kingjones30/super-ultra/releases/download/engine-1/x.zip'; sha = 'abc' })) {
     [IO.File]::WriteAllText($brandPath, $freshBrand)
     [IO.File]::WriteAllText($engine, "{ `"url`": `"$($case.url)`", `"sha256`": `"$($case.sha)`" }")
     $threw = $false
-    try { & $brandScript -BrandPath $brandPath -Repository 'kingjones30/surface-ultra-local-ai' -EngineJson $engine } catch { $threw = $true }
+    try { & $brandScript -BrandPath $brandPath -Repository 'kingjones30/super-ultra' -EngineJson $engine } catch { $threw = $true }
     Assert-Equal $threw $true $case.name
   }
 

@@ -44,10 +44,14 @@ const rows = files.map((file) => {
 });
 
 const text = (s) => `"${String(s).replace(/[\\"]/g, '\\$&')}"`;
-// A release takes the newest published engine: tools/release.ps1 sets these two.
+// A release takes the newest published engine: tools/release.ps1 sets these two. Until 2027-01-02 the repository had
+// another name, and the engine releases from before then still say so. They are the same releases.
+const repoUrl = brand.repoUrl.replace(/\/+$/, '');
+const former = 'https://github.com/kingjones30/surface-ultra-local-ai/', ours = 'https://github.com/kingjones30/super-ultra';
+const engineUrl = process.env.SU_ENGINE_URL ?? brand.engineUrl;
 const known = {
-  repoUrl: brand.repoUrl.replace(/\/+$/, ''),
-  engineUrl: process.env.SU_ENGINE_URL ?? brand.engineUrl,
+  repoUrl,
+  engineUrl: repoUrl === ours && engineUrl.startsWith(former) ? `${repoUrl}/${engineUrl.slice(former.length)}` : engineUrl,
   engineSha256: process.env.SU_ENGINE_SHA256 ?? brand.engineSha256,
 };
 if (known.engineUrl && (!known.engineUrl.startsWith(`${known.repoUrl}/releases/download/engine-`) || /\s|\.\.|[?#]/.test(known.engineUrl))) {
